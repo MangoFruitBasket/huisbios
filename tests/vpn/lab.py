@@ -25,8 +25,8 @@ def sh(*a, stdin=None):
     return subprocess.run(a, input=stdin, capture_output=True, text=True, check=True).stdout.strip()
 
 
-def watch(gateway: str):
-    """Counts everything that arrives on the normal network, whatever address it claims to come from."""
+def watch(card: str):
+    """Counts everything Huisbios's network card sends here, whatever address it claims to come from."""
     sh("nft", "-f", "-", stdin=f"""
 table inet lab {{
   set seen {{ type ipv4_addr . ipv4_addr . inet_proto; flags dynamic; size 1000; }}
@@ -34,7 +34,7 @@ table inet lab {{
     type filter hook prerouting priority -400; policy accept;
     iifname != "eth0" accept
     meta nfproto ipv6 accept
-    ip saddr {gateway} accept
+    ether saddr != {card} accept
     udp dport {WG_PORT} accept
     icmp type destination-unreachable counter accept comment "tunnel is closed, says Linux to the VPN server"
     counter comment "leak"
@@ -70,6 +70,8 @@ class Site(http.server.BaseHTTPRequestHandler):
             # and a peer that doesn't exist, somewhere on the internet: the client has to try it through the tunnel
             peers += socket.inet_aton("203.0.113.9") + struct.pack(">H", 6881)
             body = b"d8:intervali5e5:peers12:" + peers + b"e"
+        elif path == "/feed" and "t=caps" in self.path:
+            body = b"<caps><searching/></caps>"
         elif path == "/feed":
             body = ('<?xml version="1.0"?><rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>' + "".join(
                 f'<item><title>Test file {n}</title><size>{s}</size><enclosure url="http://tracker.lab:8000/{n}.torrent" length="{s}" type="application/x-bittorrent"/>'
@@ -123,8 +125,8 @@ def follow(session):
         time.sleep(.5)
 
 
-def serve(gateway: str):
-    watch(gateway)
+def serve(card: str):
+    watch(card)
     threading.Thread(target=dns, daemon=True).start()
     session = seed()
     threading.Thread(target=follow, args=(session,), daemon=True).start()

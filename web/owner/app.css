@@ -3,6 +3,8 @@
 .side .brand { font: 800 1.5rem/1 var(--display); letter-spacing: -.02em; padding: 0 .75rem; }
 .side nav { display: grid; gap: .25rem; }
 .side nav a { color: var(--dim); text-decoration: none; padding: .65rem .75rem; border-radius: 6px; font-weight: 600; display: flex; justify-content: space-between; }
+.side nav a.sub { padding: .4rem .75rem .4rem 1.75rem; font-weight: 400; }
+.more { display: none; }
 .side nav a:hover { color: var(--screen); }
 .side nav a[aria-current] { background: var(--seat); color: var(--screen); }
 .count { background: var(--ticket); color: var(--ink); border-radius: 1rem; padding: 0 .5rem; font-size: .85rem; line-height: 1.5rem; min-width: 1.5rem; text-align: center; }
@@ -37,8 +39,13 @@ code.link { display: block; background: var(--night); padding: .75rem; border-ra
   .frame { display: block; }
   .side { position: fixed; inset: auto 0 0; height: auto; padding: .25rem .25rem calc(.25rem + env(safe-area-inset-bottom)); z-index: 5; border-top: 1px solid var(--seat); }
   .side .brand, .side > button { display: none; }
-  .side nav { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0; }
-  .side nav a { font-size: .68rem; justify-content: center; padding: .9rem 0; position: relative; }
+  .side nav { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; }
+  .side nav .extra { display: none; }
+  .side nav.open { grid-auto-flow: row; }
+  .side nav.open .extra { display: flex; grid-column: 1 / -1; justify-content: start; order: -1; font-size: 1rem; padding: .8rem 1rem; }
+  .side nav.open .extra.sub { padding-left: 2rem; }
+  .more { display: block; border: 0; padding: .9rem 0; font-size: .75rem; color: var(--dim); }
+  .side nav a { font-size: .75rem; justify-content: center; padding: .9rem 0; position: relative; }
   .side .count { position: absolute; top: 0; right: .25rem; font-size: .7rem; line-height: 1.1rem; min-width: 1.1rem; padding: 0 .25rem; }
   .page { padding-bottom: 7rem; }
   .programme { grid-template-columns: 1fr; }

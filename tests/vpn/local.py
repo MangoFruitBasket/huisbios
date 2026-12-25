@@ -69,8 +69,9 @@ def main():
             os.chmod(d, 0o775)
     UP.write_text("up")
     env = {k: v for k, v in os.environ.items() if "PROXY" not in k.upper() and k != "SSL_CERT_FILE"} | {"CONFIG_DIR": "/tmp/hb-config", "DOWNLOADS": "/tmp/hb-down", "IP_CHECK": "", "DNS_LIB": "/tmp/hbdns.so", "PYTHONDONTWRITEBYTECODE": "1"}
+    card = lab.sh("ip", "netns", "exec", "hbhome", "cat", "/sys/class/net/eth0/address")
     ns = lambda n, *a: subprocess.Popen(["ip", "netns", "exec", n, sys.executable, *a], cwd=ROOT, env=env)
-    procs = [ns("hblab", "-c", "from tests.vpn import lab; lab.serve('198.51.100.254')")]
+    procs = [ns("hblab", "-c", f"from tests.vpn import lab; lab.serve('{card}')")]
     while not Path("/tmp/lab/ready").exists():
         time.sleep(.2)
     procs.append(ns("hbhome", "-m", "tests.vpn.local", "boot"))

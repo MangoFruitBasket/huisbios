@@ -1,13 +1,14 @@
-"""Finding torrents: through Prowlarr, and through RSS or Torznab feeds of your own."""
+"""Your indexers, and finding torrents with them."""
 from __future__ import annotations
 
+import asyncio
 import base64
 import ipaddress
 import secrets
 import time
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
-from urllib.parse import urlencode, urlsplit, urlunsplit
+from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
 
 import httpx
 
@@ -15,7 +16,8 @@ from ..connectors import ConnectorError
 from ..hub import Hub
 from .vpn import Vpn
 
-TORZNAB = "{http://torznab.com/schemas/2015/feed}attr"
+ATTR = ("{http://torznab.com/schemas/2015/feed}attr", "{http://www.newznab.com/DTD/2010/feeds/attributes/}attr")
+MAX_ANSWER = 20 * 1024 * 1024
 CATEGORIES = {"films": 2000, "audio": 3000, "software": 4000, "series": 5000, "books": 7000, "games": 1000, "other": 8000}
 
 
@@ -43,10 +45,10 @@ def parse_feed(data: bytes) -> list[dict]:
     except ET.ParseError:
         raise ConnectorError("This address doesn't give a feed.") from None
     if root.tag == "error":
-        raise ConnectorError("The feed says: " + root.get("description", "error")[:200])
+        raise ConnectorError("The indexer says: " + root.get("description", "error")[:200])
     out = []
     for i in root.iter("item"):
-        attr = {a.get("name"): a.get("value") for a in i.iter(TORZNAB)}
+        attr = {a.get("name"): a.get("value") for tag in ATTR for a in i.iter(tag)}
         enclosure = i.find("enclosure")
         links = [attr.get("magneturl"), enclosure.get("url") if enclosure is not None else None, i.findtext("link"), i.findtext("guid")]
         links = [x.strip() for x in links if x and x.strip().startswith(("magnet:", "http://", "https://"))]
@@ -67,52 +69,158 @@ def parse_feed(data: bytes) -> list[dict]:
     return out
 
 
+def add_query(url: str, **extra) -> str:
+    p = urlsplit(url)
+    return urlunsplit(p._replace(query="&".join(x for x in (p.query, urlencode(extra)) if x)))
+
+
 class Browser:
+    """Your indexers. They are stored in Huisbios.
+
+    kind: rss, torznab or newznab talk to the site directly. "prowlarr" is a bridge for sites that
+    only Prowlarr can read for now; those go once Huisbios can read them itself.
+    """
+
     def __init__(self, hub: Hub, vpn: Vpn):
         self.hub, self.vpn = hub, vpn
         self.found: dict[str, tuple[float, dict]] = {}      # links can contain keys, so the browser only gets a ticket
 
-    def feeds(self) -> list[dict]:
-        return self.hub.store.get("feeds", [])
+    # the list
+    def indexers(self) -> list[dict]:
+        return self.hub.store.get("indexers", [])
 
-    async def open(self, url: str) -> dict:
-        """Your own network directly, everything else only through the VPN."""
-        if not at_home(url):
-            return await self.vpn.ask("POST", "/fetch", json={"url": url})
-        try:
-            async with httpx.AsyncClient(timeout=60, trust_env=False) as web:
-                r = await web.get(url)
-        except (httpx.HTTPError, httpx.InvalidURL):
-            raise ConnectorError("This address can't be reached.") from None
-        if r.is_redirect:
-            target = r.headers["location"]
-            if target.startswith("magnet:"):
-                return {"magnet": target}
-            if target.startswith(("http://", "https://")) and not at_home(target):
-                return await self.vpn.ask("POST", "/fetch", json={"url": target})
-            raise ConnectorError("This address points to another one that can't be used.")
-        if r.status_code >= 400:
-            raise ConnectorError(f"The address answered with error {r.status_code}.")
-        return {"data": base64.b64encode(r.content).decode()}
+    def store(self, rows: list[dict]) -> None:
+        self.hub.store.put("indexers", rows)
 
-    async def browse(self, source: str, query: str, category: str) -> list[dict]:
-        number_ = CATEGORIES.get(category)
-        if source == "prowlarr":
-            rows = await self.hub.use("indexers").search(query, number_)
+    def one(self, id: str) -> dict:
+        found = next((x for x in self.indexers() if x["id"] == id), None)
+        if not found:
+            raise ConnectorError("This indexer no longer exists.")
+        return found
+
+    @staticmethod
+    def public(x: dict) -> dict:
+        """Addresses can contain keys, so only the host name leaves the server."""
+        return {k: x.get(k) for k in ("id", "name", "protocol", "kind", "on", "vpn")} | {
+            "host": urlsplit(x.get("url") or "").hostname, "home": bool(x.get("url")) and at_home(x["url"]),
+            "direct": x["kind"] != "prowlarr", "suggest": (x.get("suggest") or "") if x["kind"] == "prowlarr" else ""}
+
+    async def bring_in(self) -> int:
+        """Copies the indexers from Prowlarr. Ones that are already here stay as you set them."""
+        rows = self.indexers()
+        known = {x.get("prowlarr_id") for x in rows}
+        new = [x for x in await self.hub.use("indexers").details() if x["prowlarr_id"] not in known]
+        self.store([*self.indexers(), *({"id": secrets.token_hex(4), "kind": "prowlarr", "vpn": False} | x for x in new)])
+        self.hub.store.put("indexers_brought_in", True)
+        return len(new)
+
+    async def test(self, x: dict) -> dict:
+        """Tries the address as given and with /api behind it, and returns the version that works."""
+        if x["kind"] == "rss":
+            parse_feed(await self.read(x, x["url"]))
+            return x
+        p = urlsplit(x["url"])
+        longer = urlunsplit(p._replace(path=p.path.rstrip("/") + "/api"))
+        options = [x["url"]] if p.path.rstrip("/").endswith("/api") else [longer, x["url"]]
+        problem = None
+        for url in options:
+            try:
+                key = {"apikey": x["api_key"]} if x.get("api_key") else {}
+                answer = await self.read(x, add_query(url, t="caps", **key))
+                if b"<caps" not in answer[:5000]:
+                    raise ConnectorError("This address doesn't answer like an indexer. Check the address and the type.")
+                parse_feed(await self.read(x, add_query(url, t="search", q="", limit=1, **key)))     # caps often works without a key
+                return x | {"url": url}
+            except ConnectorError as e:
+                problem = problem or e
+        raise problem
+
+    async def put(self, x: dict, id: str | None = None) -> None:
+        x = x | {"vpn": x["vpn"] and not at_home(x["url"]), "protocol": "usenet" if x["kind"] == "newznab" else "torrent"}
+        old = self.one(id) if id else {"id": secrets.token_hex(4)}
+        x = {"on": True} | await self.test(x) | {"id": old["id"], "prowlarr_id": old.get("prowlarr_id")}
+        rows = self.indexers()
+        self.store([x if r["id"] == id else r for r in rows] if id else [*rows, x])
+
+    def change(self, id: str, **what) -> None:
+        x = self.one(id)
+        if what.get("vpn") and x["kind"] == "prowlarr":
+            raise ConnectorError("Prowlarr connects to this site itself, so Huisbios can't send it through the VPN.")
+        if what.get("vpn") and at_home(x["url"]):
+            raise ConnectorError("This indexer is on your own network, which the VPN can't reach.")
+        self.store([r | what if r["id"] == id else r for r in self.indexers()])
+
+    def remove(self, id: str) -> None:
+        self.store([r for r in self.indexers() if r["id"] != id])
+
+    # reading
+    async def open(self, url: str, vpn: bool) -> dict:
+        """Through the VPN when that was chosen. If the VPN is off this fails: it never falls back."""
+        for _ in range(6):
+            if url.startswith("magnet:"):
+                return {"magnet": url}
+            if vpn and not at_home(url):
+                return await self.vpn.ask("POST", "/fetch", json={"url": url})
+            try:
+                async with httpx.AsyncClient(timeout=60, trust_env=False, headers={"user-agent": "Mozilla/5.0 Huisbios"}) as web:
+                    async with web.stream("GET", url) as r:
+                        if r.is_redirect:
+                            target = urljoin(url, r.headers.get("location", ""))
+                            if not target.startswith(("magnet:", "http://", "https://")) or at_home(target) and not at_home(url):
+                                raise ConnectorError("This address points to another one that can't be used.")
+                            url = target
+                            continue
+                        if r.status_code in (401, 403):
+                            raise ConnectorError("The indexer rejected the login or API key.")
+                        if r.status_code >= 400:
+                            raise ConnectorError(f"The indexer answered with error {r.status_code}.")
+                        data = bytearray()
+                        async for part in r.aiter_bytes():
+                            data += part
+                            if len(data) > MAX_ANSWER:
+                                raise ConnectorError("The answer is too large.")
+                        return {"data": base64.b64encode(data).decode()}
+            except (httpx.HTTPError, httpx.InvalidURL):
+                raise ConnectorError("This address can't be reached.") from None
+        raise ConnectorError("The address keeps redirecting.")
+
+    async def read(self, x: dict, url: str) -> bytes:
+        return base64.b64decode((await self.open(url, x["vpn"])).get("data", ""))
+
+    async def search_one(self, x: dict, query: str, category: int | None) -> list[dict]:
+        if x["kind"] == "rss":
+            words = query.casefold().split()
+            rows = [r for r in parse_feed(await self.read(x, x["url"])) if all(w in r["title"].casefold() for w in words)]
         else:
-            feed = next((f for f in self.feeds() if f["id"] == source), None)
-            if not feed:
-                raise ConnectorError("This feed no longer exists.")
-            url = feed["url"]
-            if feed["kind"] == "torznab":
-                p = urlsplit(url)
-                extra = {"t": "search", "q": query} | ({"cat": number_} if number_ else {})
-                url = urlunsplit(p._replace(query="&".join(x for x in (p.query, urlencode(extra)) if x)))
-            rows = parse_feed(base64.b64decode((await self.open(url)).get("data", "")))
-            if feed["kind"] == "rss" and query:
-                words = query.casefold().split()
-                rows = [r for r in rows if all(w in r["title"].casefold() for w in words)]
-            rows = [r | {"source": feed["name"]} for r in rows]
+            extra = {"t": "search", "q": query} | ({"cat": category} if category else {}) | ({"apikey": x["api_key"]} if x.get("api_key") else {})
+            rows = parse_feed(await self.read(x, add_query(x["url"], **extra)))
+        return [r | {"source": x["name"], "vpn": x["vpn"]} for r in rows]
+
+    async def browse(self, source: str, query: str, category: str) -> dict:
+        number_ = CATEGORIES.get(category)
+        chosen = [x for x in self.indexers() if x["protocol"] == "torrent" and (x["on"] if source == "all" else x["id"] == source)]
+        if not chosen:
+            raise ConnectorError("There is no indexer to search. Add one, or turn one on, under Indexers.")
+        jobs, names = [], []
+        for x in chosen:
+            if x["kind"] != "prowlarr":
+                jobs.append(self.search_one(x, query, number_))
+                names.append(x["name"])
+        bridge = [x["prowlarr_id"] for x in chosen if x["kind"] == "prowlarr"]
+        if bridge:
+            async def through_prowlarr():
+                return await self.hub.use("indexers").search(query, number_, bridge)
+            jobs.append(through_prowlarr())
+            names.append("Prowlarr")
+        rows, errors = [], []
+        for name, r in zip(names, await asyncio.gather(*jobs, return_exceptions=True)):
+            if isinstance(r, ConnectorError):
+                errors.append(f"{name}: {r}")
+            elif isinstance(r, BaseException):
+                raise r
+            else:
+                rows += r
+        rows.sort(key=(lambda r: -(r["seeds"] or 0)) if query else (lambda r: r["date"] or ""), reverse=not query)
         now = time.monotonic()
         self.found = {k: v for k, v in self.found.items() if v[0] > now}
         out = []
@@ -120,7 +228,7 @@ class Browser:
             ticket = secrets.token_urlsafe(9)
             self.found[ticket] = (now + 3600, r)
             out.append({k: r.get(k) for k in ("title", "source", "size", "seeds", "leeches", "date")} | {"ticket": ticket})
-        return out
+        return {"items": out, "errors": errors}
 
     async def add(self, ticket: str) -> str:
         hit = self.found.get(ticket)
@@ -130,7 +238,7 @@ class Browser:
         got = {"magnet": r["magnet"]} if r.get("magnet") else None
         if r.get("url"):
             try:
-                got = await self.open(r["url"])
+                got = await self.open(r["url"], r.get("vpn", True))
             except ConnectorError:
                 if not got:
                     raise

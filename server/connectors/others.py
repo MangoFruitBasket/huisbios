@@ -48,9 +48,21 @@ class Prowlarr(Indexers):
                  "failed": numbers.get(i["id"], {}).get("numberOfFailedQueries", 0)} for i in rows]
 
 
-    async def search(self, query: str, category: int | None = None) -> list[dict]:
+    async def details(self) -> list[dict]:
+        """What Huisbios needs to take an indexer over. Prowlarr hides the API keys."""
+        out = []
+        for i in await self.get("indexer"):
+            field = {f.get("name"): f.get("value") for f in i.get("fields") or []}
+            suggest = ""
+            if i.get("implementation") in ("Torznab", "Newznab") and str(field.get("baseUrl") or "").startswith("http"):
+                suggest = field["baseUrl"].rstrip("/") + "/" + str(field.get("apiPath") or "/api").strip("/")
+            out.append({"prowlarr_id": i["id"], "name": i["name"], "protocol": "usenet" if i.get("protocol") == "usenet" else "torrent",
+                        "on": bool(i.get("enable")), "suggest": suggest})
+        return out
+
+    async def search(self, query: str, category: int | None = None, only: list[int] | None = None) -> list[dict]:
         """Torrents only. Without a query, most indexers answer with their latest."""
-        params = {"query": query, "type": "search", "indexerIds": [-2], "limit": 200}
+        params = {"query": query, "type": "search", "indexerIds": only or [-2], "limit": 200}
         if category:
             params["categories"] = [category]
         rows = await self.api.call("GET", "/api/v1/search", params=params, timeout=120)
@@ -68,7 +80,7 @@ class Prowlarr(Indexers):
                 url = self.own(url)
             out.append({"title": r["title"], "source": r.get("indexer"), "size": r.get("size") or 0, "seeds": r.get("seeders"),
                         "leeches": r.get("leechers"), "date": r.get("publishDate"), "magnet": magnet, "url": url})
-        return sorted(out, key=lambda r: -(r["seeds"] or 0)) if query else out
+        return out
 
     def own(self, url: str) -> str:
         there, here = urlsplit(url), urlsplit(self.config["url"])

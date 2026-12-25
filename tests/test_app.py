@@ -122,7 +122,6 @@ def test_library(owner):
     sub = m["subtitles"]["data"]["items"][0]
     lang = sub["languages"][0]
     assert owner.post("/api/subtitles", json={"kind": "series", "id": sub["id"], "series_id": sub["series_id"], "code": lang["code"]}).status_code == 200
-    assert owner.get("/api/indexers").json()[1]["paused_until"]
 
 
 def test_friend_request_flow(owner):
@@ -210,17 +209,36 @@ def test_torrents_without_the_vpn_part(owner):
     assert owner.get("/api/vpn").json()["state"] == "unavailable"
     for r in (owner.get("/api/torrents"), owner.post("/api/torrents", json={"magnet": "magnet:?xt=urn:btih:" + "a" * 40}), owner.post("/api/vpn", json={"on": True})):
         assert r.status_code == 502
-    found = owner.get("/api/browse", params={"source": "prowlarr", "q": "open", "category": "software"})
-    assert [r["title"] for r in found.json()] == ["Open Island 1.4 amd64", "Harbour Sounds field recordings"]
+    rows = owner.get("/api/indexers").json()["rows"]       # brought in by itself the first time
+    assert [(r["name"], r["protocol"], r["direct"], bool(r["suggest"])) for r in rows] == [("Example Indexer", "usenet", False, True), ("Second Indexer", "torrent", False, False)]
+    nzb, second = rows
+    found = owner.get("/api/browse", params={"q": "open", "category": "software"})
+    items = found.json()["items"]
+    assert [r["title"] for r in items] == ["Open Island 1.4 amd64", "Harbour Sounds field recordings"]
     assert "secret-key" not in found.text and "prowlarr.local" not in found.text
-    r = owner.post("/api/torrents", json={"ticket": found.json()[1]["ticket"]})
+    r = owner.post("/api/torrents", json={"ticket": items[1]["ticket"]})
     assert r.status_code == 502 and "VPN is not connected" in r.text
     assert owner.post("/api/torrents", json={}).status_code == 422
-    assert owner.post("/api/browse/feeds", json={"name": "F", "url": "https://example.com/rss?key=hidden", "kind": "rss"}).status_code == 200
-    sources = owner.get("/api/browse/sources")
-    assert sources.json()["feeds"][0]["name"] == "F" and "hidden" not in sources.text
-    assert "VPN is not connected" in owner.get("/api/browse", params={"source": sources.json()["feeds"][0]["id"]}).text
-    assert client(FRIENDS).get("/api/torrents").status_code == 404 and client(FRIENDS).get("/api/vpn").status_code == 404
+    # an indexer of your own: tested before it is saved
+    mine = lambda **b: {"name": "Mine", "kind": "torznab", "url": f"http://127.0.0.1:{PORTS['bazarr']}/_nzb", "api_key": "own-key"} | b
+    assert "Incorrect user" in owner.post("/api/indexers", json=mine(api_key="wrong")).text
+    assert "VPN is not connected" in owner.post("/api/indexers", json=mine(url="https://indexer.example.com")).text       # chosen VPN is off: no fallback
+    assert owner.post("/api/indexers", json=mine()).status_code == 200
+    # taking one over from Prowlarr
+    assert owner.put(f"/api/indexers/{nzb['id']}", json=mine(name="Example", kind="newznab", url=nzb["suggest"])).status_code == 200
+    r = owner.get("/api/indexers")
+    assert [(x["name"], x["direct"], x["protocol"]) for x in r.json()["rows"]] == [("Example", True, "usenet"), ("Mine", True, "torrent"), ("Second Indexer", False, "torrent")] and "own-key" not in r.text
+    assert owner.post("/api/indexers/prowlarr").json() == {"added": 0}
+    assert [x["source"] for x in owner.get("/api/browse", params={"q": "a"}).json()["items"]] == ["Mine", "Second Indexer", "Second Indexer"]
+    assert "Prowlarr connects" in owner.patch(f"/api/indexers/{second['id']}", json={"vpn": True}).text
+    owner.patch(f"/api/indexers/{second['id']}", json={"on": False})
+    assert [x["name"] for x in owner.get("/api/browse/sources").json()["indexers"]] == ["Mine"]
+    # works without Prowlarr
+    old = next(c for c in owner.get("/api/connections").json() if c["role"] == "indexers")["config"]
+    owner.delete("/api/connections/indexers")
+    assert len(owner.get("/api/browse").json()["items"]) == 1
+    owner.put("/api/connections/indexers", json={"engine": "prowlarr", "url": old["url"], "api_key": KEY})
+    assert client(FRIENDS).get("/api/torrents").status_code == 404 and client(FRIENDS).get("/api/indexers").status_code == 404
 
 
 def test_change_password(owner):

@@ -70,12 +70,12 @@ def main(firewall):
     file.write_text(json.dumps({"services": {"huisbios": service}, "networks": {"hb": {"external": True}}}))
     sh("docker", "compose", "-f", str(file), "up", "-d")
     mine = ip("huisbios")
-    gateway = sh("docker", "network", "inspect", "-f", "{{range .IPAM.Config}}{{.Gateway}}{{end}}", "hb")
+    card = sh("docker", "exec", "huisbios", "cat", "/sys/class/net/eth0/address")
     sh("docker", "run", "-d", "--name", "lab", "--network", "hb", "--user", "0", "--cap-add", "NET_ADMIN", "-v", f"{ROOT}/tests:/srv/tests:ro",
-       "-e", f"LAB_PRIVATE={keys[0]}", "-e", f"LAB_CLIENT={pubs[1]}", IMAGE, "python", "-m", "tests.vpn.lab", "serve", gateway)
+       "-e", f"LAB_PRIVATE={keys[0]}", "-e", f"LAB_CLIENT={pubs[1]}", IMAGE, "python", "-m", "tests.vpn.lab", "serve", card)
     sh("sudo", "nft", "-f", "-", stdin=f"""table inet hbtrap {{ chain c {{ type filter hook prerouting priority -400; policy accept;
         iifname != "br-{net}" accept
-        ip saddr {ip('lab')} accept
+        ether saddr != {card} accept      # the test VPN server passes tunnel traffic on, as a real one does
         ip daddr {ip('lab')} accept
         ip saddr {mine} tcp sport {{ 8700, 8701 }} accept
         meta nfproto ipv4 counter log prefix "HBLEAK "

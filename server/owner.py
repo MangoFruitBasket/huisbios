@@ -11,7 +11,7 @@ from fastapi import Depends, HTTPException, Request, Response
 from fastapi import Path as PathParam
 from pydantic import BaseModel, Field
 
-from .connectors import ENGINES
+from .connectors import ENGINES, ConnectorError
 from .hub import KINDS, Hub, outcome
 from .requests import Requests
 from .store import Store, hash_password
@@ -148,10 +148,17 @@ class TorrentSettings(BaseModel):
     active: int = Field(ge=1, le=100)
 
 
-class Feed(BaseModel):
+class Indexer(BaseModel):
     name: str = Field(min_length=1, max_length=60)
+    kind: Literal["torznab", "rss", "newznab"]
     url: str = Field(max_length=1000)
-    kind: Literal["rss", "torznab"]
+    api_key: str = Field("", max_length=300)
+    vpn: bool = True
+
+
+class IndexerSwitch(BaseModel):
+    on: bool | None = None
+    vpn: bool | None = None
 
 
 def clean_url(url: str) -> str:
@@ -377,21 +384,42 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
 
     @app.get("/api/browse/sources", dependencies=[me])
     async def sources():
-        # feed addresses often contain a key, so only their names go to the browser
-        return {"prowlarr": hub.config("indexers") is not None, "categories": list(CATEGORIES),
-                "feeds": [{k: f[k] for k in ("id", "name", "kind")} for f in browser.feeds()]}
+        return {"categories": list(CATEGORIES), "indexers": [{"id": x["id"], "name": x["name"]} for x in browser.indexers() if x["protocol"] == "torrent" and x["on"]]}
 
     @app.get("/api/browse", dependencies=[me])
-    async def browse(source: str, q: str = "", category: str = ""):
+    async def browse(source: str = "all", q: str = "", category: str = ""):
         return await browser.browse(source, q.strip()[:200], category)
 
-    @app.post("/api/browse/feeds", dependencies=[me])
-    async def add_feed(body: Feed):
-        store.put("feeds", [*browser.feeds(), {"id": secrets.token_hex(4), "name": body.name.strip(), "url": clean_url(body.url), "kind": body.kind}])
+    # indexers
+    @app.get("/api/indexers", dependencies=[me])
+    async def indexers():
+        connected, problem = hub.config("indexers") is not None, ""
+        if connected and not store.get("indexers_brought_in"):
+            try:
+                await browser.bring_in()
+            except ConnectorError as e:
+                problem = str(e)
+        return {"rows": sorted(map(browser.public, browser.indexers()), key=lambda x: x["name"].casefold()), "prowlarr": connected, "problem": problem}
 
-    @app.delete("/api/browse/feeds/{id}", dependencies=[me])
-    async def remove_feed(id: str):
-        store.put("feeds", [f for f in browser.feeds() if f["id"] != id])
+    @app.post("/api/indexers", dependencies=[me])
+    async def add_indexer(body: Indexer):
+        await browser.put(body.model_dump() | {"url": clean_url(body.url)})
+
+    @app.post("/api/indexers/prowlarr", dependencies=[me])
+    async def from_prowlarr():
+        return {"added": await browser.bring_in()}
+
+    @app.put("/api/indexers/{id}", dependencies=[me])
+    async def replace_indexer(id: str, body: Indexer):
+        await browser.put(body.model_dump() | {"url": clean_url(body.url)}, id)
+
+    @app.patch("/api/indexers/{id}", dependencies=[me])
+    async def change_indexer(id: str, body: IndexerSwitch):
+        browser.change(id, **body.model_dump(exclude_none=True))
+
+    @app.delete("/api/indexers/{id}", dependencies=[me])
+    async def remove_indexer(id: str):
+        browser.remove(id)
 
     # requests and friends
     @app.get("/api/requests", dependencies=[me])
@@ -478,9 +506,5 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     async def disconnect(role: str):
         if role in ENGINES:
             await hub.reconnect(role, None)
-
-    @app.get("/api/indexers", dependencies=[me])
-    async def indexers():
-        return await hub.use("indexers").indexers()
 
     return app

@@ -74,15 +74,14 @@ def check(side: Side):
     assert side.lab("reach", "8700") == "0" and side.lab("reach", "8701") == "0"
     step("from the VPN only the torrent port is reachable, not Huisbios")
 
-    web.post("/api/browse/feeds", json={"name": "Lab", "url": "http://tracker.lab:8000/feed", "kind": "torznab"}).raise_for_status()
-    feed = web.get("/api/browse/sources").json()["feeds"][0]
-    find = lambda name: next(x for x in web.get("/api/browse", params={"source": feed["id"], "q": "test"}).json() if x["title"].endswith(name))
+    web.post("/api/indexers", json={"name": "Lab", "url": "http://tracker.lab:8000/feed", "kind": "torznab", "vpn": True}).raise_for_status()
+    find = lambda name: next(x for x in web.get("/api/browse", params={"q": "test"}).json()["items"] if x["title"].endswith(name))
     hit = find("small")
     assert hit["seeds"] == 1 and "tracker.lab" not in str(hit)
     web.post("/api/torrents", json={"ticket": hit["ticket"]}).raise_for_status()
     until("small file", lambda: rows().get("small.bin", {}).get("done") == SIZES["small"], 60)
     done("small")
-    step("found through a feed, with the VPN's DNS, and downloaded")
+    step("found with an indexer, with the VPN's DNS, and downloaded")
     ask = "import httpx;c=httpx.Client(transport=httpx.HTTPTransport(uds='/tmp/huisbios/agent/agent.sock'),base_url='http://x');"
     for place, folder in (("film", "Movie Downloads"), ("series", "TV Downloads")):
         assert side.inside(ask + f"h=c.post('/torrents',json={{'place':{place!r},'magnet':{magnet!r}}}).json()['hash'];"

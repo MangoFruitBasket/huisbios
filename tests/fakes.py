@@ -232,8 +232,9 @@ prowlarr = make("prowlarr")
 
 @prowlarr.get("/api/v1/{what}")
 async def p(what: str):
-    return {"health": [], "indexer": [{"id": 1, "name": "Example Indexer", "protocol": "usenet", "enable": True},
-                                      {"id": 2, "name": "Second Indexer", "protocol": "torrent", "enable": True}],
+    return {"health": [], "indexer": [{"id": 1, "name": "Example Indexer", "protocol": "usenet", "enable": True, "implementation": "Newznab",
+                                       "fields": [{"name": "baseUrl", "value": f"http://127.0.0.1:{PORTS['bazarr']}/_nzb"}, {"name": "apiPath", "value": "/api"}, {"name": "apiKey", "value": "********"}]},
+                                      {"id": 2, "name": "Second Indexer", "protocol": "torrent", "enable": True, "implementation": "Cardigann", "fields": []}],
             "indexerstatus": [{"id": 1, "indexerId": 2, "disabledTill": iso(hours=2)}],
             "search": [{"title": "Open Island 1.4 amd64", "indexer": "Second Indexer", "protocol": "torrent", "size": 2_600_000_000, "seeders": 210, "leechers": 4, "publishDate": iso(days=-3),
                         "downloadUrl": "http://prowlarr.local:9696/2/download?apikey=secret-key&link=abc&file=x"},
@@ -305,6 +306,17 @@ async def b_mov():
 async def b_fetch(seriesid: int, episodeid: int, language: str, forced: str, hi: str):
     if (language, forced, hi) != ("nl", "False", "False"):
         raise HTTPException(400)
+
+
+@bazarr.get("/_nzb/api")       # an indexer that talks Newznab itself, on whatever port was free
+async def newznab(t: str, apikey: str = "", q: str = ""):
+    from fastapi import Response
+    if t == "caps":
+        return Response("<caps/>", media_type="text/xml")
+    if apikey != "own-key":
+        return Response('<error code="100" description="Incorrect user credentials"/>', media_type="text/xml")
+    return Response('<rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><item><title>Quiet Canal photo set</title><link>magnet:?xt=urn:btih:' + "b" * 40 +
+                    '</link><torznab:attr name="seeders" value="900"/></item></channel></rss>', media_type="text/xml")
 
 
 async def main():

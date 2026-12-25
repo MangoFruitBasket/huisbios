@@ -143,7 +143,10 @@ class Indexers(Connector):
     @abc.abstractmethod
     async def indexers(self) -> list[dict]: ...
 
-    async def search(self, query: str, category: int | None = None) -> list[dict]:
+    async def details(self) -> list[dict]:
+        return []
+
+    async def search(self, query: str, category: int | None = None, only: list[int] | None = None) -> list[dict]:
         """Torrents: title, source, size, seeds, leeches, date, magnet and url."""
         raise ConnectorError("This app can't search for torrents.")
 
