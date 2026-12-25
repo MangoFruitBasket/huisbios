@@ -136,6 +136,9 @@ pip install -r requirements.txt pytest      # NZB tests also need rar, unrar, pa
 python -m pytest tests
 ```
 
+On GitHub every update gets these tests. The VPN leak test (12 minutes) runs every Monday, and with updates
+that touch the connection; `tools/needs_vpn_test.sh` decides. Put `[vpn]` in a commit message to ask for it.
+
 `python -m tests.fakes` starts stand-ins with invented titles, so you can try things without touching your real setup.
 
 ## License
