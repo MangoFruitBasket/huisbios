@@ -25,13 +25,14 @@ import sabctools
 from . import nzb as nzbfile
 from .nzb import safe_name
 
+STUCK = 1800            # seconds in which unpacking does nothing at all
 PLACES = {"film": "Movie Downloads", "series": "TV Downloads", "manual": "Manual downloads"}
 AHEAD, AHEAD_STAT = 4, 60           # requests under way per connection
 IDLE = 30                           # seconds before an unused connection is closed
 PAR2_MAGIC, RAR_MAGIC = b"PAR2\0PKT", b"Rar!\x1a\x07"
 SEVEN, ZIP = b"7z\xbc\xaf\x27\x1c", b"PK\x03\x04"
 LEFTOVER = re.compile(r"\.(par2|nzb|sfv|srr|srs)$", re.I)
-RAR_PART = re.compile(r"^(.*)\.(?:part(\d+)\.rar|rar|[r-z]\d\d)$", re.I)
+RAR_PART = re.compile(r"^(.*?)\.(?:part(\d+)\.rar|rar|[r-z]\d\d)$", re.I)
 SPLIT = re.compile(r"^(.*)\.(\d{3})$")
 KNOWN = re.compile(r"\.(rar|[r-z]\d\d|\d{3}|7z|zip|mkv|mp4|avi|ts|iso|mp3|flac|epub|pdf|nfo|srt|sfv|jpg|png|txt|exe|img|bin)$", re.I)
 RANDOM = re.compile(r"^(?:[0-9a-f]{16,}|[A-Za-z0-9]{18,}|[A-Za-z0-9_-]{24,})$")
@@ -71,6 +72,26 @@ class Work:
     @property
     def path(self) -> Path:
         return self.job.data / f"{self.number:05}.part"
+
+
+def written(folder: Path) -> int:
+    """What is really on the disk, so space that was only reserved doesn't count."""
+    total = 0
+    for p in folder.rglob("*"):
+        try:
+            total += p.lstat().st_blocks * 512
+        except OSError:
+            pass            # moved or removed in the meantime
+    return total
+
+
+def effort(pid: int) -> int:
+    """Processor time a program has used. Checking a large file writes nothing, but does work."""
+    try:
+        parts = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        return int(parts[11]) + int(parts[12])
+    except (OSError, IndexError, ValueError):
+        return 0
 
 
 class Job:
@@ -824,14 +845,33 @@ class Engine:
     def extract(self, job: Job, source: Path, out: Path) -> set[Path]:
         used: set[Path] = set()
         for kind, first, parts in self.archives(source):
+            if first in used:
+                continue                    # already unpacked, as a part of another one
             target = out if source != out else first.parent
             # "-p-" makes the tools fail instead of asking for a password
             if kind == "rar":
-                command = ["unrar", "x", "-idq", "-y", "-o+", "-ol-", "-p" + (job.password or "-"), "--", str(first), str(target) + "/"]
+                command = ["unrar", "x", "-idcdp", "-y", "-o+", "-ol-", "-p" + (job.password or "-"), "--", str(first), str(target) + "/"]
             else:
                 command = ["7z", "x", "-y", "-bd", "-snl-", "-p" + job.password, "-o" + str(target), "--", str(first)]
             self.child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
-            text = self.child.communicate()[0]
+            before, total = written(target), sum(p.stat().st_size for p in parts) or 1
+            job.stage, mark, since = 0, None, time.monotonic()
+            while True:
+                try:
+                    text = self.child.communicate(timeout=1)[0]
+                    break
+                except subprocess.TimeoutExpired:
+                    done = written(target)
+                    # video hardly gets smaller in an archive, so this is close; the last step is never shown too early
+                    job.stage = min(99, 100 * max(0, done - before) / total)
+                    now = (done, effort(self.child.pid))
+                    if now != mark:
+                        mark, since = now, time.monotonic()
+                    elif time.monotonic() - since > STUCK:
+                        self.child.kill()
+                        self.child.communicate()
+                        self.child = None
+                        raise Trouble(f"Unpacking stood still for {STUCK // 60} minutes, so it was stopped.") from None
             code, self.child = self.child.returncode, None
             if job not in self.jobs:
                 raise Trouble("Stopped.")
@@ -845,6 +885,8 @@ class Engine:
                     continue                # an odd file inside; leave it as it is
                 raise Trouble(f"{first.name} could not be unpacked: {text.strip().splitlines()[-1][:200] if text.strip() else f'error {code}'}")
             used |= set(parts)
+            if kind == "rar":               # unrar says which files it really used
+                used |= {Path(m) for m in re.findall(r"^Extracting from (.+?)\s*$", text, re.M)}
         return used
 
     @staticmethod

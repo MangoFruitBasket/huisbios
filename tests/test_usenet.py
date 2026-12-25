@@ -1,4 +1,5 @@
 """The NZB engine against a news server of its own, with everything that goes wrong in real life."""
+import os
 import random
 import shutil
 import subprocess
@@ -207,6 +208,50 @@ def test_only_ssl(world):
     assert "certificate is not valid" in why(host="127.0.0.1")
     assert "rejected" in why(password="wrong")
     assert "failed" in why(port=25998)
+
+
+def test_parts_belong_together(world, tmp_path):
+    """All parts of an archive are one archive, in the new and the old way of naming."""
+    from server.usenet.engine import RAR_MAGIC
+    for names in (["a.b.part01.rar", "a.b.part02.rar", "a.b.part10.rar"], ["x.S01.rar", "x.S01.r00", "x.S01.r01", "x.S01.s00"], ["one.rar"]):
+        folder = tmp_path / names[0]
+        folder.mkdir()
+        for n in names:
+            (folder / n).write_bytes(RAR_MAGIC + b"x" * 20)
+        assert [(k, f.name, [p.name for p in ps]) for k, f, ps in world.engine.archives(folder)] == [("rar", names[0], names)]
+
+
+def test_progress_while_unpacking(world, tmp_path, monkeypatch):
+    from server.usenet import engine as module
+    e, tools, folder = world.engine, tmp_path / "bin", tmp_path / "files"
+    tools.mkdir()
+    folder.mkdir()
+    data = post([world.main], upload(world, folder))
+    real = shutil.which("unrar")
+    monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
+
+    def unrar(script):
+        (tools / "unrar").write_text(f"#!/bin/bash\n{script}\n")
+        (tools / "unrar").chmod(0o755)
+    # half of it, a pause, and then the rest
+    unrar(f'printf x >> {tmp_path}/times; to="${{@: -1}}"; head -c 1500000 /dev/urandom > "$to/film.mkv"; sleep 3; exec {real} "$@"')
+    id, seen = e.add(data, "Slow", "manual"), set()
+    end = time.monotonic() + 20
+    while (j := next(j for j in e.listing() if j["id"] == id))["state"] not in ("done", "failed") and time.monotonic() < end:
+        if j["state"] == "unpacking":
+            seen.add(j["stage"])
+        time.sleep(.05)
+    assert (tmp_path / "times").read_text() == "x", "each part of the archive was unpacked on its own"
+    assert j["state"] == "done" and any(35 < x < 65 for x in seen), (j, seen)
+    assert result(e, j) == {"film.mkv": world.video}
+    # one that really hangs is stopped, and nothing stays running
+    monkeypatch.setattr(module, "STUCK", 2)
+    unrar("exec sleep 60")
+    j = finish(e, e.add(data, "Hangs", "manual"))
+    assert j["state"] == "failed" and "stood still" in j["message"]
+    # and what comes after it goes on
+    unrar(f'exec {real} "$@"')
+    assert finish(e, e.add(data, "After", "manual"))["state"] == "done"
 
 
 def test_restart_in_the_middle(world, tmp_path):
