@@ -228,6 +228,8 @@ def judge(row: dict, parsed: Parsed | None, series: dict | None, found: list[dic
     if wanted_only and not (series["monitored"] and any(e["monitored"] for e in found)):
         no("These episodes aren't followed.")
     files = [e["file"] for e in found]
+    if wanted_only and any(f and f.get("manual") for f in files):
+        no("You chose the file you have yourself, so it stays.")
     if all(files):
         if not all(better(q, parsed.group, f) for f in files if f):
             no("What you have is as good or better.")

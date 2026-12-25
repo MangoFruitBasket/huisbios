@@ -138,7 +138,7 @@ const views = {
       h("p.dim.small", {}, m[k].data.total > m[k].data.items.length ? `${m[k].data.total} in total, showing ${m[k].data.items.length}.` : `${m[k].data.total} in total.`),
       m[k].data.items.length > 0 && h("ul.list", {}, m[k].data.items.map(row))]);
     const video = i => h("li", {}, h(".grow", {}, h("strong", {}, i.title), h("p.dim.small", {}, i.detail, i.date && `, ${date(i.date)}`)),
-      h("button", { onclick: () => releases(i.kind, i.title_id, i.episode_id ? { episode: i.episode_id } : {}, `${i.title} ${i.detail}`) }, "Choose release"));
+      h("button", { onclick: () => releases(i.kind, i.title_id, i.episode_id ? { episode: i.episode_id } : {}, `${i.title} ${i.detail}`) }, "Manual search"));
     return [h("h1", {}, "Missing"), block("series", "Episodes", video), block("film", "Films", video),
       block("subtitles", "Subtitles", i => h("li", {}, h(".grow", {}, h("strong", {}, i.title), i.detail && h("p.dim.small", {}, i.detail)),
         i.languages.map(l => h("button", { onclick: act(() => api("POST", "subtitles", { kind: i.kind, id: i.id, series_id: i.series_id, code: l.code, forced: l.forced, hi: l.hi }), `Bazarr searched for ${l.name} subtitles.`) }, `Search ${l.name}${l.forced ? " (forced)" : l.hi ? " (HI)" : ""}`))))];
@@ -492,13 +492,13 @@ async function title(kind, id) {
     const eps = t.episodes.filter(e => e.season === s.number).sort((a, b) => b.number - a.number);
     return h("details", {}, h("summary", {}, s.number ? `Season ${s.number}` : "Specials", h("span.dim.num", {}, `  ${s.have}/${s.total}${s.monitored ? "" : ", not followed"}`)),
       h(".row", {}, h("button", { onclick: act(async () => { await api("PUT", `library/series/${id}/season/${s.number}`, { on: !s.monitored }); d.close(); title(kind, id); }) }, s.monitored ? "Stop following" : "Follow and search"),
-        h("button", { onclick: () => releases(kind, id, { season: s.number }, `${t.title} season ${s.number}`) }, "Choose release")),
+        h("button", { onclick: () => releases(kind, id, { season: s.number }, `${t.title} season ${s.number}`) }, "Manual search")),
       h("ul.eps", {}, eps.map(e => h("li", {}, h("span.num.dim", {}, e.number), h("span", {}, e.title, h("span.small", { class: e.have ? "good" : "dim" }, e.have ? "  In library" : e.date ? `  ${date(e.date)}` : "")),
-        !e.have && h("button.plain", { onclick: () => releases(kind, id, { episode: e.id }, `${t.title} S${s.number}E${e.number}`) }, "Choose release")))));
+        h("button.plain", { onclick: () => releases(kind, id, { episode: e.id }, `${t.title} S${s.number}E${e.number}`) }, "Manual search")))));
   };
   const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.year, size(t.size)].filter(Boolean).join(", ")), stateOf(t.busy ? "downloading" : t.state))), h("p", {}, t.overview),
     h(".row", {}, h("button.main", { onclick: act(() => api("POST", `library/${kind}/${id}/search`, {}), "Search started.") }, kind === "film" ? "Search now" : "Search all missing"),
-      kind === "film" && h("button", { onclick: () => releases(kind, id, {}, t.title) }, "Choose release"), h("button", { onclick: () => d.close() }, "Close")),
+      (kind === "film" || t.own) && h("button", { onclick: () => releases(kind, id, {}, t.title) }, "Manual search"), h("button", { onclick: () => d.close() }, "Close")),
     t.own && h("label", {}, "Quality", h("select", { onchange: async e => { try { await api("PUT", "series/" + id, { profile: +e.target.value }); toast("Quality saved."); } catch (x) { lost(x); } } }, t.own.profiles.map(p => h("option", { value: p.id, selected: p.id === t.own.profile }, p.name)))),
     t.own && h("label", {}, "Language", h("select", { onchange: async e => { try { await api("PUT", "series/" + id, { language: e.target.value }); toast("Language saved."); } catch (x) { lost(x); } } },
       [["", `Original version${t.own.language ? ` (${t.own.language})` : ""}`], ...t.own.languages.filter(l => l !== t.own.language).map(l => [l, l]), ["any", "Any language"]].map(([k, v]) => h("option", { value: k, selected: k === t.own.wanted_language }, v)))),
@@ -510,10 +510,20 @@ async function releases(kind, id, where, name) {
   const box = h("div", {}, h("p.dim", { role: "status" }, "Asking all indexers. This can take a minute."));
   const d = modal(h(".stack", {}, h(".row.apart", {}, h("h2", {}, name), h("button", { onclick: () => d.close() }, "Close")), box));
   try {
-    const rows = await api("GET", `library/${kind}/${id}/releases?` + new URLSearchParams(where));
-    box.replaceChildren(rows.length ? h("ul.list", {}, rows.slice(0, 100).map(r => h("li", {}, h(".grow", {}, h("strong.small", {}, r.title),
-      h("p.dim.small", {}, [r.quality, size(r.size), one(r.age, "day") + " old", r.indexer, r.languages.join(" and "), r.seeders != null && `${r.seeders} seeders`].filter(Boolean).join(", ")), r.why.map(w => h("p.small.bad", {}, w))),
-      h("button", { class: r.ok ? "main" : "", onclick: act(async () => { await api("POST", `library/${kind}/grab`, { guid: r.guid, indexer_id: r.indexer_id }); d.close(); }, "Sent to the downloader.") }, r.ok ? "Download" : "Download anyway")))) : h("p.dim", {}, "No releases found."));
+    const { rows, errors: wrong } = await api("GET", `library/${kind}/${id}/releases?` + new URLSearchParams(where));
+    const both = new Set(rows.map(r => r.protocol)).size > 1, list = h("div"); let limit = 60;
+    const type = h("select", { "aria-label": "Type", onchange: () => draw() }, [["", "NZB and torrents"], ["usenet", "Only NZB"], ["torrent", "Only torrents"]].map(([k, v]) => h("option", { value: k }, v)));
+    const order = h("select", { "aria-label": "Order", onchange: () => draw() }, [["", "Best first"], ["size", "Largest first"], ["small", "Smallest first"], ["seeders", "Most seeders"], ["age", "Newest first"]].map(([k, v]) => h("option", { value: k }, v)));
+    const by = { size: (a, b) => b.size - a.size, small: (a, b) => a.size - b.size, seeders: (a, b) => (b.seeders ?? -1) - (a.seeders ?? -1), age: (a, b) => a.age - b.age };
+    const draw = more => {
+      if (!more) limit = 60;
+      const found = rows.filter(r => !type.value || r.protocol === type.value); if (order.value) found.sort(by[order.value]);
+      list.replaceChildren(found.length ? h("ul.list", {}, found.slice(0, limit).map(r => h("li", {}, h(".grow", {}, h("strong.small", {}, r.title),
+        h("p.dim.small", {}, [r.protocol === "torrent" ? "Torrent" : "NZB", r.quality, size(r.size), one(r.age, "day") + " old", r.indexer, r.languages.join(" and "), r.seeders != null && `${r.seeders} seeders`].filter(Boolean).join(", ")), r.why.map(w => h("p.small.bad", {}, w))),
+        h("button", { class: r.ok ? "main" : "", onclick: act(async () => { await api("POST", `library/${kind}/grab`, { guid: r.guid, indexer_id: r.indexer_id }); d.close(); }, "Sent to the downloader.") }, r.ok ? "Download" : "Download anyway")))) : h("p.dim", {}, "No releases found."),
+        found.length > limit ? h("button", { onclick: () => { limit += 100; draw(true); } }, `Show more (${found.length - limit} left)`) : "");
+    };
+    box.replaceChildren(...errors(wrong).filter(Boolean), rows.length ? h(".row.filters", {}, both && type, order) : "", list); draw();
   } catch (e) { box.replaceChildren(h("p.note", {}, e.message)); }
 }
 function friend(p) {

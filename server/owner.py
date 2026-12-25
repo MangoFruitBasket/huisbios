@@ -317,7 +317,11 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
 
     @app.get("/api/library/{kind}/{id}/releases", dependencies=[me])
     async def releases(kind: Kind, id: int, season: int | None = None, episode: int | None = None):
-        return await hub.library(kind).releases(id, season, episode)
+        if hub.built_in(kind):
+            rows, errors = await hub.own_series.by_hand(id, season, episode)
+        else:
+            rows, errors = await hub.library(kind).releases(id, season, episode), []
+        return {"rows": rows, "errors": errors}
 
     @app.post("/api/library/{kind}/grab", dependencies=[me])
     async def grab(kind: Kind, body: Grab):

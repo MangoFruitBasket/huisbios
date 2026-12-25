@@ -60,6 +60,8 @@ class BuiltinSeries(Library):
         self.copying: dict | None = None
         with store.lock:
             store.db.executescript(SCHEMA)
+            if "manual" not in {r[1] for r in store.db.execute("PRAGMA table_info(grabs)")}:
+                store.db.execute("ALTER TABLE grabs ADD COLUMN manual INTEGER NOT NULL DEFAULT 0")
             if "wanted_language" not in {r[1] for r in store.db.execute("PRAGMA table_info(series)")}:
                 store.db.execute("ALTER TABLE series ADD COLUMN wanted_language TEXT NOT NULL DEFAULT ''")      # empty: the original version
         self.disk, self.tidying, self.tasks = asyncio.Lock(), asyncio.Lock(), set()
@@ -257,15 +259,30 @@ class BuiltinSeries(Library):
                 for e in self.parts(id)]
 
     async def releases(self, id, season=None, episode_id=None) -> list[dict]:
+        return (await self.by_hand(id, season, episode_id))[0]
+
+    async def by_hand(self, id, season=None, episode_id=None) -> tuple[list[dict], list[str]]:
+        """Everything the indexers have, also what wouldn't be chosen. For an episode, a season or the whole series."""
         s, eps = self.one(id), self.parts(id)
-        wanted = [e for e in eps if e["id"] == episode_id] if episode_id is not None else [e for e in eps if e["season"] == season]
-        if not wanted:
-            raise ConnectorError("Choose a season or episode first.")
-        choices, _ = await self.look(s, eps, wanted, whole=episode_id is None, by_hand=True)
-        here = {e["id"] for e in wanted}
-        rows = [c for c in choices if c.parsed and (not c.episodes or here & {e["id"] for e in c.episodes})]
-        return [{"guid": self.browser.ticket(c.row), "indexer_id": 0, "indexer": c.row.get("source"), "title": c.row["title"], "size": c.row["size"], "age": self.age(c.row), "quality": c.parsed.quality.label,
-                 "languages": [x for x in c.parsed.languages if x != "Unknown"], "protocol": c.row["protocol"], "seeders": c.row.get("seeds"), "score": 0, "ok": c.ok, "why": c.why} for c in rows]
+        wanted = [e for e in eps if e["id"] == episode_id] if episode_id is not None else [e for e in eps if e["season"] == season] if season is not None else []
+        if not wanted and (episode_id is not None or season is not None):
+            raise ConnectorError("This season or episode is no longer in the list.")
+        if wanted:
+            ask = self.questions(s, wanted, whole=episode_id is None)
+            ask += [q for q in self.questions(s, wanted, whole=True) if q not in ask]          # a whole season can hold it too
+        else:
+            ask = [self.plain_title(s)]
+        choices, errors = await self.look(s, eps, wanted, whole=False, by_hand=True, ask=ask)
+        here, rows = {e["id"] for e in wanted}, []
+        for c in choices:
+            if wanted and c.episodes and not here & {e["id"] for e in c.episodes}:
+                continue                    # clearly something else than what was asked for
+            q = c.parsed.quality if c.parsed else names.quality(c.row["title"])
+            clear = bool(c.episodes)
+            rows.append({"guid": self.browser.ticket(c.row | {"meant": [e["id"] for e in wanted], "series_id": id}), "indexer_id": 0, "indexer": c.row.get("source"), "title": c.row["title"],
+                         "size": c.row["size"], "age": self.age(c.row), "quality": q.label, "languages": [x for x in (c.parsed.languages if c.parsed else []) if x != "Unknown"],
+                         "protocol": c.row["protocol"], "seeders": c.row.get("seeds"), "score": 0, "ok": c.ok, "why": c.why, "clear": clear or episode_id is not None})
+        return sorted(rows, key=lambda r: (not r["ok"], not r["clear"])), errors
 
     @staticmethod
     def age(row: dict) -> int:
@@ -278,12 +295,18 @@ class BuiltinSeries(Library):
         hit = self.browser.found.get(guid)
         if not hit:
             raise ConnectorError("This result is too old. Search again.")
-        c = self.judge(hit[1])
+        row = hit[1]
+        target = self.one(row["series_id"]) if row.get("series_id") else None
+        c = self.judge(row, [target] if target else None)
+        if not c.episodes and target:
+            # chosen by hand for this episode or season, so that is what it is
+            c.episodes = [e for e in self.parts(target["id"]) if e["id"] in row["meant"]]
         if not c.episodes:
-            raise ConnectorError("It isn't clear which episodes this is, so it can't be filed. Add it on the Torrents or NZB page instead.")
+            raise ConnectorError("The name doesn't say which episodes this is. Use the manual search of the season or episode it belongs to.")
         if self.mode != "on":
             raise ConnectorError("The trial doesn't download anything.")
-        await self.take(c)
+        c.parsed = c.parsed or names.Parsed(quality=names.quality(row["title"]))
+        await self.take(c, by_hand=True)
 
     async def queue(self) -> list[QueueItem]:
         out, jobs = [], await self.jobs()
@@ -422,10 +445,13 @@ class BuiltinSeries(Library):
         if count:
             self.note(s["title"], "Asked for again", f"{count} refused release{'s' if count != 1 else ''} may be tried again.")
 
+    @staticmethod
+    def plain_title(s: dict) -> str:
+        return " ".join(names.R["PunctuationRegex"].sub(" ", s["title"].replace("'", "").replace("&", "and")).split())
+
     def questions(self, s: dict, wanted: list[dict], whole: bool) -> list[str]:
         """What to ask the indexers. Scene numbers when they exist, because uploads carry those."""
-        title = " ".join(names.R["PunctuationRegex"].sub(" ", s["title"].replace("'", "").replace("&", "and")).split())
-        titles = [title]
+        titles = [self.plain_title(s)]
         for name, season in self.guide.scene_names(s["tvdb"]):
             if any(e["season"] == season for e in wanted):
                 titles.append(" ".join(names.R["PunctuationRegex"].sub(" ", name).split()))
@@ -455,14 +481,15 @@ class BuiltinSeries(Library):
                 errors.append(str(e))
         return rows, errors
 
-    async def look(self, s: dict, eps: list[dict], wanted: list[dict], whole: bool, by_hand: bool = False) -> tuple[list[choose.Choice], list[str]]:
+    async def look(self, s: dict, eps: list[dict], wanted: list[dict], whole: bool, by_hand: bool = False, ask: list[str] | None = None) -> tuple[list[choose.Choice], list[str]]:
         seen, errors = {}, []
-        for q in self.questions(s, wanted, whole):
+        for q in ask or self.questions(s, wanted, whole):
             rows, e = await self.find(q)
             errors += e
             for r in rows:
                 seen.setdefault((r["title"], r.get("source")), r)
-        every, cache = self.every(), {s["id"]: eps}
+        # by hand the series is known, so a name that also fits another one is fine
+        every, cache = [s] if by_hand else self.every(), {s["id"]: eps}
         choices = [self.judge(r, every, cache, by_hand, s) for r in seen.values()]
         return sorted(choices, key=lambda c: (c.ok, c.score or (-1,)), reverse=True), list(dict.fromkeys(errors))
 
@@ -508,7 +535,7 @@ class BuiltinSeries(Library):
                 self.note("", "Could not start", f"{c.row['title']}: {e}")
         return 0
 
-    async def take(self, c: choose.Choice) -> None:
+    async def take(self, c: choose.Choice, by_hand: bool = False) -> None:
         s = self.one(c.episodes[0]["series_id"])
         where = ", ".join(f"S{e['season']:02}E{e['number']:02}" for e in c.episodes[:3]) + (f" and {len(c.episodes) - 3} more" if len(c.episodes) > 3 else "")
         q, state = c.parsed.quality, "downloading"
@@ -521,9 +548,9 @@ class BuiltinSeries(Library):
             got = await self.browser.torrent_of(c.row)
             job = (await self.vpn.ask("POST", "/torrents", json={"place": "series", "magnet": got.get("magnet"), "file": got.get("data")}))["hash"]
         now = time.time()
-        self.store.run("INSERT INTO grabs (series_id,episodes,release,protocol,job,source,size,quality,state,created,moved) VALUES (?,?,?,?,?,?,?,?,?,?,?)", s["id"], json.dumps([e["id"] for e in c.episodes]),
-                       c.row["title"], c.row["protocol"], job, c.row.get("source") or "", c.row["size"], json.dumps({"quality": q.name, "version": q.version, "real": q.real, "group": c.parsed.group or ""}), state, now, now)
-        self.note(s["title"], f"{'Would download' if state == 'trial' else 'Downloading'} {where}", f"{c.row['title']} from {c.row.get('source')}")
+        self.store.run("INSERT INTO grabs (series_id,episodes,release,protocol,job,source,size,quality,state,created,moved,manual) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", s["id"], json.dumps([e["id"] for e in c.episodes]),
+                       c.row["title"], c.row["protocol"], job, c.row.get("source") or "", c.row["size"], json.dumps({"quality": q.name, "version": q.version, "real": q.real, "group": c.parsed.group or ""}), state, now, now, int(by_hand))
+        self.note(s["title"], f"{'Would download' if state == 'trial' else 'Downloading'} {where}", f"{c.row['title']} from {c.row.get('source')}" + (". You chose this one." if by_hand else ""))
 
     # ---- downloads
     async def jobs(self) -> dict[str, dict]:
@@ -647,7 +674,7 @@ class BuiltinSeries(Library):
                 hit = wanted            # one video for what we asked: the file's own name may be nonsense
                 if p and p.title and p.episodes and not p.full_season and (own := choose.match_series(p, [s], self.extra_names)):
                     said = choose.match_episodes(p, s, eps, own[1])
-                    if said and not {e["id"] for e in said} & meant:
+                    if said and not {e["id"] for e in said} & meant and not g["manual"]:
                         raise files.Unusable(f"The file says it is S{said[0]['season']:02}E{said[0]['number']:02}, which is not what was asked for.")
             elif p and not p.full_season:
                 own = choose.match_series(p, [s], self.extra_names) if p.title else None
@@ -659,10 +686,14 @@ class BuiltinSeries(Library):
             q = p.quality if p and p.quality.source_from == "Name" else whole.quality if whole else names.quality(path.name)
             old = [e["file"] for e in hit if e["file"]]
             group = (p.group if p else None) or (whole.group if whole else None)
-            if old and not any(choose.better(q, group, f) for f in old):
+            if old and not g["manual"] and (any(f.get("manual") for f in old) or not any(choose.better(q, group, f) for f in old)):
                 enough = True
                 continue
             plan.append((path, hit, q, group, (p or whole).languages if p or whole else []))
+        if not plan and g["manual"] and len(wanted) == 1:       # the names say nothing, but you did
+            path = max(found, key=lambda p: p.stat().st_size)
+            left.remove(path.name)
+            plan.append((path, wanted, whole.quality if whole else names.quality(g["release"]), whole.group if whole else None, whole.languages if whole else []))
         if not plan and enough:
             return 0, left
         if not plan:
@@ -678,7 +709,7 @@ class BuiltinSeries(Library):
             taken |= ids
         for path, hit, q, group, languages in plan:
             target = files.place(path, s, hit, q, self.root, move)
-            f = files.describe(target, self.root, q, group, languages, g["release"])
+            f = files.describe(target, self.root, q, group, languages, g["release"]) | ({"manual": True} if g["manual"] else {})
             for e in hit:
                 self.store.run("UPDATE episodes SET file=? WHERE id=?", json.dumps(f), e["id"])
         return sum(len(x[1]) for x in plan), left

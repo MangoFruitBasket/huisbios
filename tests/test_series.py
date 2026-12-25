@@ -599,6 +599,58 @@ async def test_trial_touches_nothing(w):
 
 
 @run
+async def test_manual_search(w):
+    old = video(w.root / "Signal Box (2021)/Season 1", "Signal Box - S01E01 - Part 1 WEBDL-1080p.mkv")
+    id = await add(w, 1006)
+    await add(w, 1002)
+    harbor = await add(w, 1003)
+    w.browser.asked.clear()
+    huge, tiny, other = row("Signal.Box.S01E01.2160p.WEB-DL-BIG", 90000), row("Signal.Box.S01E01.720p.WEB-DL-TINY", 5, "torrent", seeds=0), row("Signal.Box.S01E02.1080p.WEB-DL-GRP")
+    vague, pack = row("Signal Box first part", 700), row("Signal.Box.S01.1080p.WEB-DL-GRP", 6000)
+    w.browser.rows = [huge, tiny, other, vague, pack]
+    eps_ = await w.e.episodes(id)
+    one = next(e["id"] for e in eps_ if e["season"] == 1 and e["number"] == 1)
+    found = {r["title"]: r for r in await w.e.releases(id, episode_id=one)}
+    assert set(found) == {r["title"] for r in (huge, tiny, vague, pack)}           # everything but the other episode
+    assert {found[r["title"]]["protocol"] for r in (huge, tiny)} == {"usenet", "torrent"} and [t for t, r in found.items() if r["ok"]] == [pack["title"]]
+    assert w.browser.asked == ["Signal Box S01E01"] * 2 + ["Signal Box S01"] * 2
+    everything = await w.e.releases(id)
+    assert len(everything) == 5
+    # one with a name that says nothing is only possible where you say what it is
+    with pytest.raises(ConnectorError, match="manual search of the season"):
+        await w.e.grab(next(r["guid"] for r in everything if r["title"] == vague["title"]), 0)
+    # a lower quality, far too small, with nobody sharing it: chosen is chosen, and it replaces what was there
+    await w.e.releases(id, episode_id=one)
+    await w.e.grab(tiny["title"], 0)
+    f = video(w.down / "Torrent downloads/TV Downloads/Signal.Box.S01E01.720p.WEB-DL-TINY", "completely.different.S01E03.mkv")
+    next(iter(w.vpn)).update(state="seeding")
+    await round_(w)
+    now = have(w, id)[(1, 1)]
+    assert now["quality"] == "WEBDL720p" and now["manual"] and not old.exists() and f.exists()
+    assert any(p.name == old.name for p in (w.root / files.RECYCLE).rglob("*"))
+    # and nothing replaces it by itself
+    w.browser.rows = [row("Signal.Box.S01E01.1080p.WEB-DL-NEW")]
+    await w.e.news()
+    assert "You chose" in judged(w, "Signal.Box.S01E01.1080p.WEB-DL-NEW").why[0] and "WEB-DL-NEW" not in str(grabbed(w))
+    # the vague one, for this episode
+    w.browser.rows = [vague]
+    await w.e.releases(id, episode_id=one)
+    await w.e.grab(vague["title"], 0)
+    folder = w.down / "NzbDownloads/TV Downloads/Signal Box first part"
+    video(folder, "aaa.mkv")
+    video(folder, "bbb.mkv", 100_000)
+    next(j for j in w.nzb if j["name"] == vague["title"]).update(state="done")
+    await round_(w)
+    assert have(w, id)[(1, 1)]["size"] == 300_000 and have(w, id)[(1, 1)]["quality"] == "Unknown"
+    # a name that two series have is clear once you search from one of them
+    w.browser.rows = [row("Harbor.S01E02.1080p.WEB-DL-GRP")]
+    assert not judged(w, "Harbor.S01E02.1080p.WEB-DL-GRP").episodes
+    assert (await w.e.releases(harbor))[0]["ok"]
+    await w.e.grab("Harbor.S01E02.1080p.WEB-DL-GRP", 0)
+    assert w.store.one("SELECT series_id s FROM grabs ORDER BY id DESC LIMIT 1")["s"] == harbor
+
+
+@run
 async def test_the_rest_of_the_contract(w):
     id = await add(w, 1006, "future")
     assert not w.browser.asked and not any(e["monitored"] for e in w.e.parts(id))
