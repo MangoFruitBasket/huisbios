@@ -126,6 +126,19 @@ def arr(name, plural, table, new, key):
             return [x for x in pool if str(x[key]) == term.split(":")[1]]
         return [x for x in pool if term.lower() in x["title"].lower()]
 
+    id_name = "seriesId" if plural == "series" else "movieId"
+    app.state.blocked = [{"id": n, id_name: n % 2 + 1, "sourceTitle": f"Broken {n}"} for n in range(1, 5)]
+
+    @app.get("/api/v3/blocklist")
+    async def blocklist():          # like an older version: takes no notice of the filter
+        return {"totalRecords": len(app.state.blocked), "records": app.state.blocked}
+
+    @app.delete("/api/v3/blocklist/bulk")
+    async def lift(request: Request):
+        ids = (await request.json())["ids"]
+        app.state.blocked = [b for b in app.state.blocked if b["id"] not in ids]
+        app.state.log.append(["LIFT", ids])
+
     @app.get(f"/api/v3/{plural}/{{id}}")
     async def one(id: int):
         return table[id]

@@ -94,7 +94,7 @@ const card = i => h("button.film", { onclick: () => open(i) }, poster(i), h("spa
   h("span.dim.small", {}, `${t[i.kind]} ${i.year ?? ""} `), (i.asked || i.state) && stateOf(i.asked ? "pending" : i.state));
 
 function open(i) {
-  const can = !i.asked && (!i.state || i.state === "partial");
+  const can = !i.asked && ["partial", "wanted", null, undefined].includes(i.state);
   const scope = h("select", {}, ["all", "first", "last"].map(s => h("option", { value: s }, t[s])));
   const pick = can && !i.state && i.kind === "series" && i.seasons > 1;
   const go = h("button.main", { onclick: async () => {

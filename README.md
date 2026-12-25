@@ -84,8 +84,11 @@ Huisbios can follow, find, download and file series itself. Under Settings, open
 3. Start a trial. Huisbios chooses what it would download and compares it with Sonarr. It changes nothing.
 4. Switch to Huisbios, and stop the Sonarr container. You can go back at any time.
 
-After filing or a failure, Huisbios clears the files of its own download. Torrents keep sharing, and a video it
-does not recognise stays. Your manual downloads are never cleared.
+Nothing that Huisbios downloads by itself stays in the downloads folder. After filing or a failure everything of
+that download goes, unknown files included. Torrents are shared first, until your ratio or for at most 14 days.
+What you download by hand is never cleared.
+
+A release that failed is not chosen again, until someone asks for the title once more.
 
 A replaced or removed file goes to `.huisbios-recycle` in the series folder and stays there for 30 days.
 Bazarr depends on Sonarr, so new episodes don't get subtitles from it any more.

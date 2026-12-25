@@ -32,10 +32,12 @@ CREATE TABLE IF NOT EXISTS grabs (
   source TEXT NOT NULL DEFAULT '', size INTEGER NOT NULL DEFAULT 0, quality TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'downloading', problem TEXT NOT NULL DEFAULT '',
   created REAL NOT NULL, moved REAL NOT NULL, done INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS refused_releases (release TEXT NOT NULL, source TEXT NOT NULL, why TEXT NOT NULL, created REAL NOT NULL, PRIMARY KEY (release, source));
+CREATE TABLE IF NOT EXISTS leftovers (protocol TEXT NOT NULL, job TEXT NOT NULL, PRIMARY KEY (protocol, job));
 CREATE TABLE IF NOT EXISTS series_log (id INTEGER PRIMARY KEY, created REAL NOT NULL, series TEXT NOT NULL, what TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', trial INTEGER NOT NULL DEFAULT 0);
 """
-QUARTER, HALF_DAY = 900, 43200
+QUARTER, HALF_DAY, RETRY = 900, 43200, 1800
 STALLED = 12          # hours, until the owner chooses another number
+SHARE_DAYS = 14        # torrents that never reach the ratio stop after this
 
 
 def aired(e: dict, grace: float = 0) -> bool:
@@ -200,6 +202,7 @@ class BuiltinSeries(Library):
             if scope == "future":
                 self.store.run("UPDATE episodes SET monitored=0 WHERE series_id=? AND COALESCE(date,'9999') < ?", id, time.strftime("%Y-%m-%d"))
         await self.look_at_files(id)
+        await self.lift(id)
         if scope != "future":
             self.later(self.search(id))
         return id
@@ -215,12 +218,14 @@ class BuiltinSeries(Library):
     async def want_all(self, id) -> None:
         self.store.run("UPDATE series SET monitored=1 WHERE id=?", id)
         self.store.run("UPDATE episodes SET monitored=1 WHERE series_id=? AND season>0", id)
+        await self.lift(id)
         await self.search_now(id)
 
     async def watch_season(self, id, season, on) -> None:
         self.store.run("UPDATE episodes SET monitored=? WHERE series_id=? AND season=?", int(on), id, season)
         if on:
             self.store.run("UPDATE series SET monitored=1 WHERE id=?", id)
+            await self.lift(id)
             await self.search_now(id, season)
 
     async def remove(self, id, delete_files) -> None:
@@ -228,6 +233,8 @@ class BuiltinSeries(Library):
         if delete_files and self.mode == "on":
             async with self.disk:
                 await asyncio.to_thread(self._recycle_all, s)
+        for g in self.store.all("SELECT * FROM grabs WHERE series_id=? AND state!='cleared'", id):
+            self.discard(g)
         self.store.run("DELETE FROM series WHERE id=?", id)
         self.note(s["title"], "Removed from the library", "The files went to the bin folder." if delete_files else "The files are still there.")
 
@@ -278,7 +285,7 @@ class BuiltinSeries(Library):
 
     async def queue(self) -> list[QueueItem]:
         out, jobs = [], await self.jobs()
-        for g in self.store.all("SELECT g.*, s.title FROM grabs g JOIN series s ON s.id=g.series_id WHERE state NOT IN ('done','trial') ORDER BY g.id"):
+        for g in self.store.all("SELECT g.*, s.title FROM grabs g JOIN series s ON s.id=g.series_id WHERE state NOT IN ('done','cleared','trial') ORDER BY g.id"):
             j = jobs.get(g["job"], {})
             eps = [e for e in self.parts(g["series_id"]) if e["id"] in json.loads(g["episodes"])]
             size, left = j.get("size") or g["size"], max(0, (j.get("size") or g["size"]) - (j.get("done") or 0))
@@ -292,8 +299,9 @@ class BuiltinSeries(Library):
         g = self.store.one("SELECT * FROM grabs WHERE id=?", queue_id)
         if not g:
             raise ConnectorError("This download is no longer in the list.")
-        await self.forget_job(g, files_too=True)
+        self.discard(g)
         self.store.run("DELETE FROM grabs WHERE id=?", queue_id)
+        await self.clear_up()
         if retry:
             self.refuse(g, "You chose to try another one.")
             self.later(self.search(g["series_id"], only=json.loads(g["episodes"])))
@@ -400,6 +408,17 @@ class BuiltinSeries(Library):
 
     def refuse(self, g: dict, why: str) -> None:
         self.store.run("INSERT OR REPLACE INTO refused_releases VALUES (?,?,?,?)", g["release"], g["source"], why, time.time())
+
+    async def lift(self, id: int) -> None:
+        """Someone wants this after all: every release that was refused before may be tried again."""
+        s, count = self.one(id), 0
+        for r in self.store.all("SELECT release, source FROM refused_releases"):
+            p = names.parse(r["release"])
+            if p and choose.match_series(p, [s], self.extra_names):
+                self.store.run("DELETE FROM refused_releases WHERE release=? AND source=?", r["release"], r["source"])
+                count += 1
+        if count:
+            self.note(s["title"], "Asked for again", f"{count} refused release{'s' if count != 1 else ''} may be tried again.")
 
     def questions(self, s: dict, wanted: list[dict], whole: bool) -> list[str]:
         """What to ask the indexers. Scene numbers when they exist, because uploads carry those."""
@@ -517,16 +536,36 @@ class BuiltinSeries(Library):
                     pass
         return out
 
-    async def forget_job(self, g: dict, files_too: bool) -> None:
-        try:
-            if g["protocol"] == "usenet":
-                await self.usenet.ask("DELETE", f"/jobs/{g['job']}", params={"files": files_too})
-            else:
-                await self.vpn.ask("DELETE", f"/torrents/{g['job']}", params={"files": files_too})
-        except ConnectorError:
-            pass            # already gone, or the VPN is off; then it stays on the Torrents page
+    def discard(self, g: dict) -> None:
+        """Whatever this download put in the downloads folder has to go. Remembered until that has worked."""
+        if g["job"]:
+            self.store.run("INSERT OR IGNORE INTO leftovers VALUES (?,?)", g["protocol"], g["job"])
+
+    async def clear_up(self) -> None:
+        """Nothing that was downloaded automatically stays behind. Torrents share first, up to the ratio or the number of days."""
+        shared = self.store.all("SELECT * FROM grabs WHERE state='done' AND protocol='torrent'")
+        if shared:
+            try:
+                jobs = {j["hash"]: j for j in await self.vpn.ask("GET", "/torrents")}
+            except ConnectorError:
+                jobs = None
+            days = self.store.get("series_share_days", SHARE_DAYS)
+            for g in shared if jobs is not None else []:
+                j = jobs.get(g["job"])
+                if not j or j["state"] == "done" or time.time() - g["moved"] > days * 86400:
+                    self.discard(g)
+                    self.store.run("UPDATE grabs SET state='cleared' WHERE id=?", g["id"])
+        for x in self.store.all("SELECT * FROM leftovers"):
+            client, path = (self.usenet, "/jobs") if x["protocol"] == "usenet" else (self.vpn, "/torrents")
+            try:
+                if any((j.get("id") or j["hash"]) == x["job"] for j in await client.ask("GET", path)):
+                    await client.ask("DELETE", f"{path}/{x['job']}", params={"files": True})
+                self.store.run("DELETE FROM leftovers WHERE protocol=? AND job=?", x["protocol"], x["job"])
+            except ConnectorError:
+                pass            # the VPN is off, for example; next time then
 
     async def follow_downloads(self) -> None:
+        self.store.run("UPDATE grabs SET state='downloading' WHERE state='attention' AND moved < ?", time.time() - RETRY)
         jobs = await self.jobs()
         for g in self.store.all("SELECT * FROM grabs WHERE state='downloading'"):
             if g["protocol"] not in jobs:
@@ -552,37 +591,47 @@ class BuiltinSeries(Library):
 
     async def failed(self, g: dict, why: str) -> None:
         self.refuse(g, why)
+        self.discard(g)
         self.store.run("DELETE FROM grabs WHERE id=?", g["id"])
-        await self.forget_job(g, files_too=True)
-        self.note(self.one(g["series_id"])["title"], "Download failed, looking for another", f"{g['release']}: {why}")
-        self.later(self.search(g["series_id"], only=json.loads(g["episodes"])))
+        self.note(self.one(g["series_id"])["title"], "Download failed" + (", looking for another" if self.mode == "on" else ""), f"{g['release']}: {why}")
+        if self.mode == "on":
+            self.later(self.search(g["series_id"], only=json.loads(g["episodes"])))
 
     async def bring_in(self, g: dict, source: Path, move: bool) -> None:
         self.store.run("UPDATE grabs SET state='importing' WHERE id=?", g["id"])
         s = self.one(g["series_id"])
         try:
             async with self.disk:
-                count, left = await asyncio.to_thread(self.import_files, g, s, source, move)
-        except files.NoVideo as e:
+                count, extra = await asyncio.to_thread(self.import_files, g, s, source, move)
+        except files.Unusable as e:
             await self.failed(g, str(e))
             return
-        except (files.ImportProblem, OSError) as e:
-            self.store.run("UPDATE grabs SET state='attention', problem=? WHERE id=?", str(e), g["id"])
-            self.note(s["title"], "Downloaded, but not filed", f"{g['release']}: {e}")
+        except (files.ImportProblem, OSError) as e:         # something here, like a full disk; tried again later
+            self.store.run("UPDATE grabs SET state='attention', problem=?, moved=? WHERE id=?", str(e), time.time(), g["id"])
+            if g["problem"] != str(e):
+                self.note(s["title"], "Downloaded, but not filed yet", f"{g['release']}: {e}")
             return
-        self.store.run("UPDATE grabs SET state='done', problem='' WHERE id=?", g["id"])
+        self.store.run("UPDATE grabs SET state=?, problem='', moved=? WHERE id=?", "done" if g["protocol"] == "torrent" else "cleared", time.time(), g["id"])
         if g["protocol"] == "usenet":
-            await self.forget_job(g, files_too=not left)       # samples and the like go; a video we don't know stays
-        self.note(s["title"], f"Filed {count} episode{'s' if count != 1 else ''}", g["release"] + (f". Not recognised and left in the downloads folder: {', '.join(left[:5])}" if left else ""))
+            self.discard(g)
+        meant = set(json.loads(g["episodes"]))
+        missed = [e["id"] for e in self.parts(s["id"]) if e["id"] in meant and not e["file"]]
+        if missed:              # otherwise the same incomplete one would be chosen again
+            self.refuse(g, "It didn't hold every episode it promised.")
+            if self.mode == "on":
+                self.later(self.search(s["id"], only=missed))
+        self.note(s["title"], f"Filed {count} episode{'s' if count != 1 else ''}" if count else "Not filed: what you have is as good",
+                  g["release"] + (f". Not an episode that was asked for: {', '.join(extra[:5])}" if extra else ""))
 
     def import_files(self, g: dict, s: dict, source: Path, move: bool) -> tuple[int, list[str]]:
         if not source.exists():
-            raise files.ImportProblem("The downloaded files can't be found.")
+            there = any(p.is_dir() and any(p.iterdir()) for p in (self.downloads / "NzbDownloads", self.downloads / "Torrent downloads"))
+            raise (files.Unusable if there else files.ImportProblem)("The downloaded files can't be found.")
         meant, eps = set(json.loads(g["episodes"])), self.parts(s["id"])
         whole = names.parse(g["release"])
-        found, plan, left = files.videos(source), [], []
+        found, plan, left, enough = files.videos(source), [], [], False
         if not found:
-            raise files.NoVideo("There is no video in this download.")
+            raise files.Unusable("There is no video in this download.")
         wanted = [e for e in eps if e["id"] in meant]
         for path in found:
             p = names.parse_path(str(path))
@@ -597,7 +646,7 @@ class BuiltinSeries(Library):
                 if p and p.title and p.episodes and not p.full_season and (own := choose.match_series(p, [s], self.extra_names)):
                     said = choose.match_episodes(p, s, eps, own[1])
                     if said and not {e["id"] for e in said} & meant:
-                        raise files.ImportProblem(f"The file says it is S{said[0]['season']:02}E{said[0]['number']:02}, which is not what was asked for.")
+                        raise files.Unusable(f"The file says it is S{said[0]['season']:02}E{said[0]['number']:02}, which is not what was asked for.")
             elif p and not p.full_season:
                 own = choose.match_series(p, [s], self.extra_names) if p.title else None
                 hit = [e for e in choose.match_episodes(p, s, eps, own[1] if own else None) if e["id"] in meant]
@@ -609,10 +658,13 @@ class BuiltinSeries(Library):
             old = [e["file"] for e in hit if e["file"]]
             group = (p.group if p else None) or (whole.group if whole else None)
             if old and not any(choose.better(q, group, f) for f in old):
+                enough = True
                 continue
             plan.append((path, hit, q, group, (p or whole).languages if p or whole else []))
+        if not plan and enough:
+            return 0, left
         if not plan:
-            raise files.ImportProblem("None of the files could be matched with the episodes that were asked for.")
+            raise files.Unusable("None of the files could be matched with the episodes that were asked for.")
         # two videos for one episode: the largest is the episode
         plan.sort(key=lambda x: -x[0].stat().st_size)
         taken: set[int] = set()
@@ -678,9 +730,10 @@ class BuiltinSeries(Library):
         news = upkeep = 0.0
         while True:
             try:
+                # what was started before a switch back to Sonarr is still finished and cleared
+                await self.follow_downloads()
+                await self.clear_up()
                 if self.mode != "off":
-                    if self.mode == "on":
-                        await self.follow_downloads()
                     if time.monotonic() > news:
                         news = time.monotonic() + QUARTER
                         await self.news()

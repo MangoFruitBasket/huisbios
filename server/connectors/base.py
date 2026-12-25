@@ -114,6 +114,9 @@ class Library(Connector):
     @abc.abstractmethod
     async def options(self) -> dict: ...
 
+    async def lift(self, id: int) -> None:
+        """Someone wants this after all: forget which releases were blocked."""
+
     async def episodes(self, id: int) -> list[dict]:
         return []
 

@@ -120,6 +120,9 @@ class Client:
             return None
         return list(self.jobs.values())
 
+    def __iter__(self):
+        return iter(self.jobs.values())
+
 
 def row(title, size=2000, protocol="usenet", seeds=20, days=3, **kw):
     return {"title": title, "size": size * MB, "protocol": protocol, "seeds": seeds if protocol == "torrent" else None, "leeches": 0, "source": "Test", "date": stamp(-days), **kw}
@@ -160,6 +163,13 @@ def video(folder: Path, name: str, size=300_000):
     return folder / name
 
 
+async def round_(w):
+    """What happens every ten seconds."""
+    await w.e.follow_downloads()
+    await w.e.clear_up()
+    await settle(w.e)
+
+
 def grabbed(w):
     return [j["name"] for c in (w.nzb, w.vpn) for j in c.jobs.values()]
 
@@ -196,7 +206,7 @@ async def test_whole_series_goes_by_seasons(w):
     (folder / "lighthouse.north.s01e01.1080p.web-dl.h264-grp.en.srt").write_text("hello")
     video(folder / "Sample", "lighthouse.north.s01e01.sample.mkv", 1000)
     w.nzb.jobs["job0"].update(state="done", done=100)
-    await w.e.follow_downloads()
+    await round_(w)
     season = w.root / "Lighthouse North (2021)/Season 1"
     assert sorted(p.name for p in season.iterdir()) == [
         "Lighthouse North - S01E01 - Part 1 of 1 WEBDL-1080p.en.srt", "Lighthouse North - S01E01 - Part 1 of 1 WEBDL-1080p.mkv", "Lighthouse North - S01E02 - Part 2 of 1 WEBDL-1080p.mkv",
@@ -222,7 +232,7 @@ async def test_upgrade_goes_through_the_bin(w):
     await w.e.news()
     video(w.down / "NzbDownloads/TV Downloads/Lighthouse.North.S01E01.1080p.WEB-DL-GRP", "abcdef0123.mkv")
     w.nzb.jobs["job0"].update(state="done")
-    await w.e.follow_downloads()
+    await round_(w)
     # the folder style that was there is kept
     assert [p.name for p in (w.root / "Lighthouse North (2021)/Season 01").iterdir()] == ["Lighthouse North - S01E01 - Part 1 of 1 WEBDL-1080p.mkv"]
     bin_ = [p for p in (w.root / files.RECYCLE).rglob("*") if p.is_file()]
@@ -245,7 +255,7 @@ async def test_torrents_keep_sharing(w):
     source = video(w.down / "Torrent downloads/TV Downloads", "Signal.Box.S01E02.1080p.WEB-DL-GRP")
     source.rename(source.with_name(source.name + ".mkv"))
     w.vpn.jobs["job0"].update(state="seeding", name=source.name + ".mkv")
-    await w.e.follow_downloads()
+    await round_(w)
     assert set(have(w, id)) == {(1, 2)} and source.with_name(source.name + ".mkv").exists() and w.vpn.jobs
 
 
@@ -343,7 +353,7 @@ async def test_failure_takes_the_next(w):
     assert grabbed(w) == ["Signal.Box.S01E01.1080p.WEB-DL-TWO"]         # the first couldn't be fetched
     w.nzb.jobs["job0"].update(state="failed", message="Too much is missing.")
     w.browser.broken = {"Signal.Box.S01E01.1080p.WEB-DL-ONE"}
-    await w.e.follow_downloads()
+    await round_(w)
     await settle(w.e)
     assert grabbed(w) == ["Signal.Box.S01E01.720p.WEB-DL-THREE"]
     # a fake without a video is a failure as well
@@ -351,22 +361,22 @@ async def test_failure_takes_the_next(w):
     folder.mkdir(parents=True)
     (folder / "setup.exe").write_text("x")
     next(iter(w.nzb.jobs.values())).update(state="done")
-    await w.e.follow_downloads()
+    await round_(w)
     await settle(w.e)
     assert grabbed(w) == ["Signal.Box.S01E01.720p.HDTV-FOUR"] and not have(w, id)
     assert "Signal.Box.S01E01.720p.WEB-DL-THREE" in w.nzb.cleaned
 
 
 @run
-async def test_unknown_videos_are_kept(w):
+async def test_unknown_videos_go_too(w):
     w.browser.rows = [row("Signal.Box.S01E01-E02.1080p.WEB-DL-GRP", 4000)]
     id = await add(w, 1006)
     folder = w.down / "NzbDownloads/TV Downloads/Signal.Box.S01E01-E02.1080p.WEB-DL-GRP"
     for name in ("Signal.Box.S01E01.1080p.WEB-DL-GRP.mkv", "Signal.Box.S01E02.1080p.WEB-DL-GRP.mkv", "Making of.mkv"):
         video(folder, name)
     w.nzb.jobs["job0"].update(state="done")
-    await w.e.follow_downloads()
-    assert set(have(w, id)) == {(1, 1), (1, 2)} and w.nzb.gone and not w.nzb.cleaned
+    await round_(w)
+    assert set(have(w, id)) == {(1, 1), (1, 2)} and w.nzb.cleaned
     assert (folder / "Making of.mkv").exists() and len([p for p in w.root.rglob("*") if p.is_file()]) == 2
 
 
@@ -378,7 +388,7 @@ async def test_two_videos_for_one_episode(w):
     video(folder, "Signal.Box.S01E01.1080p.WEB-DL-GRP.mkv")
     small = video(folder, "Signal.Box.S01E01.1080p.WEB-DL-GRP.Trailer.mkv", 90_000)
     w.nzb.jobs["job0"].update(state="done")
-    await w.e.follow_downloads()
+    await round_(w)
     assert have(w, id)[(1, 1)]["size"] == 300_000 and small.exists()
 
 
@@ -386,25 +396,25 @@ async def test_two_videos_for_one_episode(w):
 async def test_torrents_that_stand_still(w):
     w.browser.rows = [row("Signal.Box.S01E01.1080p.WEB-DL-ONE", protocol="torrent")]
     await add(w, 1006)
-    await w.e.follow_downloads()
+    await round_(w)
     old = lambda: w.store.run("UPDATE grabs SET moved=?", time.time() - 13 * 3600)
     old()
     w.vpn.off = True
-    await w.e.follow_downloads()
+    await round_(w)
     w.vpn.off = False
     w.e.watched = {k: v - 13 * 3600 for k, v in w.e.watched.items()}      # the VPN was down all night
-    await w.e.follow_downloads()
+    await round_(w)
     assert grabbed(w)
     old()
     w.store.put("series_stalled", 24)
-    await w.e.follow_downloads()
+    await round_(w)
     assert grabbed(w)
     w.store.put("series_stalled", 12)
     w.vpn.jobs["job0"]["done"] = 2                                          # something came in
-    await w.e.follow_downloads()
+    await round_(w)
     assert grabbed(w)
     old()
-    await w.e.follow_downloads()
+    await round_(w)
     await settle(w.e)
     assert w.vpn.cleaned == ["Signal.Box.S01E01.1080p.WEB-DL-ONE"] and not grabbed(w)
 
@@ -415,9 +425,97 @@ async def test_wrong_contents_are_not_filed(w):
     id = await add(w, 1006)
     f = video(w.down / "NzbDownloads/TV Downloads/Signal.Box.S01E01.1080p.WEB-DL-ONE", "Signal.Box.S01E03.1080p.WEB-DL-ONE.mkv")
     w.nzb.jobs["job0"].update(state="done")
-    await w.e.follow_downloads()
-    q = await w.e.queue()
-    assert q[0].state == "import waiting" and "S01E03" in q[0].problems[0] and f.exists() and not have(w, id)
+    await round_(w)
+    assert f.exists() and not have(w, id) and "S01E03" in w.e.log()[1]["detail"] + w.e.log()[0]["detail"]
+    assert w.nzb.cleaned == ["Signal.Box.S01E01.1080p.WEB-DL-ONE"] and not await w.e.queue()
+
+
+@run
+async def test_full_disk_is_tried_again(w):
+    w.browser.rows = [row("Signal.Box.S01E01.1080p.WEB-DL-ONE")]
+    id = await add(w, 1006)
+    video(w.down / "NzbDownloads/TV Downloads/Signal.Box.S01E01.1080p.WEB-DL-ONE", "x.mkv")
+    w.nzb.jobs["job0"].update(state="done")
+    real, files.shutil.disk_usage = files.shutil.disk_usage, lambda p: type("D", (), {"free": 0})
+    try:
+        await round_(w)
+        await round_(w)
+        assert (await w.e.queue())[0].state == "import waiting" and not w.nzb.gone
+    finally:
+        files.shutil.disk_usage = real
+    w.store.run("UPDATE grabs SET moved=moved-3600")
+    await round_(w)
+    assert set(have(w, id)) == {(1, 1)} and w.nzb.cleaned
+
+
+@run
+async def test_torrents_go_after_sharing(w):
+    w.browser.rows = [row(f"Signal.Box.S01E0{n}.1080p.WEB-DL-GRP", protocol="torrent") for n in (1, 2)]
+    id = await add(w, 1006)
+    for n in (1, 2):
+        name = f"Signal.Box.S01E0{n}.1080p.WEB-DL-GRP.mkv"
+        video(w.down / "Torrent downloads/TV Downloads", name)
+    for j in w.vpn:
+        j.update(state="seeding", name=j["name"] + ".mkv")
+    await round_(w)
+    assert set(have(w, id)) == {(1, 1), (1, 2)} and not w.vpn.cleaned
+    first, second = list(w.vpn)
+    first["state"] = "done"                             # reached the ratio
+    await round_(w)
+    assert w.vpn.cleaned == [first["name"]]
+    w.store.run("UPDATE grabs SET moved=moved-15*86400")
+    w.vpn.off = True
+    await round_(w)
+    assert w.vpn.cleaned == [first["name"]]             # not reachable now, so later
+    w.vpn.off = False
+    await round_(w)
+    assert w.vpn.cleaned == [first["name"], second["name"]] and set(have(w, id)) == {(1, 1), (1, 2)}
+    assert not w.store.all("SELECT * FROM leftovers")
+
+
+@run
+async def test_removing_a_series_stops_its_downloads(w):
+    w.browser.rows = [row("Signal.Box.S01E01.1080p.WEB-DL-ONE")]
+    id = await add(w, 1006)
+    w.nzb.jobs["mine"] = {"id": "mine", "name": "My own", "state": "done", "size": 1, "done": 1, "result": "Manual downloads/My own"}
+    await w.e.remove(id, False)
+    await round_(w)
+    assert w.nzb.cleaned == ["Signal.Box.S01E01.1080p.WEB-DL-ONE"] and list(w.nzb.jobs) == ["mine"]
+
+
+@run
+async def test_incomplete_season_is_not_taken_twice(w):
+    w.browser.rows = [row("Lighthouse.North.S01.1080p.WEB-DL-GRP", 16000)]
+    id = await add(w, 1001)
+    video(w.down / "NzbDownloads/TV Downloads/Lighthouse.North.S01.1080p.WEB-DL-GRP", "Lighthouse.North.S01E01.1080p.WEB-DL-GRP.mkv")
+    w.nzb.jobs["job0"].update(state="done")
+    await round_(w)
+    await w.e.search(id)
+    assert set(have(w, id)) == {(1, 1)} and not grabbed(w)
+
+
+@run
+async def test_asking_again_lifts_the_block(w):
+    title = "Signal.Box.S01E01.1080p.WEB-DL-ONE"
+    w.browser.rows = [row(title)]
+    id = await add(w, 1006)
+    w.e.refuse({"release": "Harbor.2022.S01E01.1080p.WEB-DL-GRP", "source": "Test"}, "x")
+
+    async def fail():
+        next(iter(w.nzb)).update(state="failed", message="Broken")
+        await round_(w)
+        assert not grabbed(w)
+    await fail()
+    await w.e.search(id)
+    assert not grabbed(w)                               # by itself it stays blocked
+    await w.e.want_all(id)
+    await settle(w.e)
+    assert grabbed(w) == [title]
+    await fail()
+    await w.e.remove(id, False)
+    await add(w, 1006)
+    assert grabbed(w) == [title]
+    assert [r["release"] for r in w.store.all("SELECT release FROM refused_releases")] == ["Harbor.2022.S01E01.1080p.WEB-DL-GRP"]
 
 
 @run

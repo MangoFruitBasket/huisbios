@@ -31,7 +31,9 @@ class Requests:
     async def create(self, user: dict, kind: str, ref: str, scope: str) -> dict:
         have = {t.ref: t for t in await self.hub.titles(kind)}
         known = have.get(ref)
-        if known and known.state != "partial":
+        # asking again for something that is still missing gives it a new chance
+        waiting = known and known.state == "wanted" and known.id not in await self.hub.busy(kind)
+        if known and known.state != "partial" and not waiting:
             raise RequestError("already_there", "This title is already in the library.")
         if known:
             scope, title = "all", known

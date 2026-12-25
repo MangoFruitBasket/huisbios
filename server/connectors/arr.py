@@ -88,6 +88,17 @@ class Arr(Library):
     async def grab(self, guid: str, indexer_id: int) -> None:
         await self.send("POST", "release", {"guid": guid, "indexerId": indexer_id}, timeout=60)
 
+    async def lift(self, id: int) -> None:
+        key = "seriesId" if self.kind == "series" else "movieId"
+        try:
+            page = await self.get("blocklist", page=1, pageSize=1000, **{key + "s": id})
+            # older versions ignore the filter, so look again: nothing of another title may go
+            mine = [b["id"] for b in page.get("records", []) if b.get(key) == id]
+            if mine:
+                await self.send("DELETE", "blocklist/bulk", {"ids": mine})
+        except ConnectorError:
+            pass            # searching goes on without it
+
     async def command(self, name: str, **body) -> None:
         await self.send("POST", "command", {"name": name, **body})
 
@@ -173,6 +184,7 @@ class Sonarr(Arr):
             if x["seasonNumber"] > 0:
                 x["monitored"] = True
         await self.send("PUT", f"series/{id}", s)
+        await self.lift(id)
         await self.search_now(id)
 
     async def watch_season(self, id: int, season: int, on: bool) -> None:
@@ -184,6 +196,7 @@ class Sonarr(Arr):
             s["monitored"] = True
         await self.send("PUT", f"series/{id}", s)
         if on:
+            await self.lift(id)
             await self.search_now(id, season)
 
     async def remove(self, id, delete_files) -> None:
@@ -258,6 +271,7 @@ class Radarr(Arr):
         m = await self.get(f"movie/{id}")
         if not m.get("monitored"):
             await self.send("PUT", f"movie/{id}", m | {"monitored": True})
+        await self.lift(id)
         await self.search_now(id)
 
     async def remove(self, id, delete_files) -> None:

@@ -24,8 +24,8 @@ class ImportProblem(Exception):
     """Why a download was left where it is, in words for the owner."""
 
 
-class NoVideo(ImportProblem):
-    """There is nothing to watch in it: a fake, or the wrong thing."""
+class Unusable(ImportProblem):
+    """The download itself is no good: a fake, or the wrong thing. Another one is needed."""
 
 
 def safe(text: str) -> str:

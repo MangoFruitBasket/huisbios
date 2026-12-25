@@ -177,6 +177,16 @@ def test_friend_request_flow(owner):
     assert owner.get("/api/requests").json()[0]["status"] == "pending"
 
 
+def test_asking_again_lifts_blocks(owner):
+    """A friend may ask again for something that is still missing, and then old refusals don't count."""
+    cas = friend(owner, "Cas", auto_approve=True)
+    assert cas.post("/api/requests", json={"kind": "film", "ref": "tmdb:502", "scope": "all"}).status_code == 200
+    assert ["LIFT", [1, 3]] in log("radarr")
+    assert cas.post("/api/requests", json={"kind": "film", "ref": "tmdb:501", "scope": "all"}).json()["code"] == "already_there"
+    owner.post("/api/library/series/1/search", json={})
+    assert ["LIFT", [2, 4]] in log("sonarr")
+
+
 def test_auto_approve(owner):
     c = friend(owner, "Chris", auto_approve=True)
     assert c.post("/api/requests", json={"kind": "film", "ref": "tmdb:601"}).status_code == 200
@@ -346,6 +356,7 @@ def test_series_without_sonarr(owner, world):
     assert owner.get("/api/series").json()["stalled"] == 12
     assert owner.put("/api/series", json={"stalled": 0}).status_code == 422
     assert owner.put("/api/series", json={"stalled": 36}).status_code == 200 and owner.get("/api/series").json()["stalled"] == 36
+    assert owner.put("/api/series", json={"share_days": 7}).status_code == 200 and owner.get("/api/series").json()["share_days"] == 7
     # a friend's request goes to the new engine, with no change for the friend
     bea = friend(owner, "Bea", auto_approve=True)
     assert bea.post("/api/requests", json={"kind": "series", "ref": "tvdb:2003", "scope": "all"}).status_code == 200
