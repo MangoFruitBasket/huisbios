@@ -1,0 +1,7 @@
+.wrap { max-width: 64rem; margin: 0 auto; padding: 1.25rem 1.25rem 4rem; }
+header { padding: 1rem 0 1.5rem; }
+.find { margin-top: 1.5rem; }
+.find input { font-size: 1.25rem; padding: .9rem 1rem; background: var(--screen); color: var(--night); border-color: var(--screen); }
+.find input::placeholder { color: #4b6366; }
+.find label { color: var(--screen); font: 700 1.6rem/1.2 var(--display); gap: .75rem; }
+#quota { margin-top: .75rem; }

@@ -1,0 +1,123 @@
+"""What the two web apps share: login, safety headers, error answers, files."""
+from __future__ import annotations
+
+import os
+import time
+from collections import defaultdict, deque
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from .connectors import ConnectorError
+from .requests import RequestError
+from .store import Store
+
+WEB = Path(__file__).parent.parent / "web"
+NAME = os.environ.get("APP_NAME", "Huisbios")
+CSP = ("default-src 'self'; img-src 'self' https: data:; object-src 'none'; base-uri 'none'; "
+       "form-action 'self'; frame-ancestors 'none'")
+
+
+class Limiter:
+    def __init__(self, times: int, seconds: float):
+        self.times, self.seconds = times, seconds
+        self.seen: dict[str, deque] = defaultdict(deque)
+
+    def full(self, key: str) -> bool:
+        now, q = time.monotonic(), self.seen[key]
+        while q and q[0] < now - self.seconds:
+            q.popleft()
+        if not q:
+            del self.seen[key]
+        return len(q) >= self.times
+
+    def hit(self, key: str) -> None:
+        if len(self.seen) > 5000:
+            self.seen.clear()
+        self.seen[key].append(time.monotonic())
+
+
+class Door:
+    """Login for one web app. Owner and friend sessions never work on each other's port."""
+
+    def __init__(self, store: Store, role: str, days: int):
+        self.store, self.role, self.days = store, role, days
+        self.cookie = f"huisbios_{role}"
+        self.by_name, self.overall = Limiter(8, 900), Limiter(60, 900)
+
+    def user(self, request: Request) -> dict:
+        u = self.store.session_user(request.cookies.get(self.cookie), self.role)
+        if not u:
+            raise HTTPException(401, "Log in first.")
+        return u
+
+    def enter(self, request: Request, response: Response, user_id: int) -> None:
+        secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+        response.set_cookie(self.cookie, self.store.open_session(user_id, self.days), max_age=self.days * 86400,
+                            httponly=True, samesite="lax", secure=secure)
+
+    def login(self, request: Request, response: Response, name: str, password: str) -> dict:
+        key = name.casefold()
+        if self.by_name.full(key) or self.overall.full("all"):
+            raise HTTPException(429, "Too many attempts. Try again in 15 minutes.")
+        u = self.store.login(name, password, self.role)
+        if not u:
+            self.by_name.hit(key)
+            self.overall.hit("all")
+            raise HTTPException(401, "That name and password don't match.")
+        self.enter(request, response, u["id"])
+        return u
+
+    def leave(self, request: Request, response: Response) -> None:
+        self.store.close_session(request.cookies.get(self.cookie))
+        response.delete_cookie(self.cookie)
+
+
+def base_app(folder: str) -> FastAPI:
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        # other websites can't send this header, so they can't act on your behalf
+        if request.method not in ("GET", "HEAD") and request.headers.get("x-app") != "huisbios":
+            return JSONResponse({"detail": "Blocked."}, 403)
+        response = await call_next(request)
+        response.headers["Content-Security-Policy"] = CSP
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Cache-Control"] = "no-store" if request.url.path.startswith("/api/") else "no-cache"
+        return response
+
+    @app.exception_handler(ConnectorError)
+    async def connector_error(_, e: ConnectorError):
+        return JSONResponse({"detail": str(e)}, 502)
+
+    @app.exception_handler(RequestError)
+    async def request_error(_, e: RequestError):
+        return JSONResponse({"detail": str(e), "code": e.code}, 409)
+
+    @app.get("/healthz")
+    async def healthz():
+        return {"ok": True}
+
+    @app.get("/")
+    async def index():
+        return FileResponse(WEB / folder / "index.html")
+
+    @app.get("/sw.js")
+    async def worker():
+        return FileResponse(WEB / folder / "sw.js", media_type="text/javascript")
+
+    @app.get("/manifest.webmanifest")
+    async def manifest():
+        return JSONResponse({
+            "name": NAME, "short_name": NAME, "start_url": "/", "display": "standalone",
+            "background_color": "#14262b", "theme_color": "#14262b",
+            "icons": [{"src": f"/shared/icon-{s}.png", "sizes": f"{s}x{s}", "type": "image/png",
+                       "purpose": "any maskable"} for s in (192, 512)]}, media_type="application/manifest+json")
+
+    app.mount("/shared", StaticFiles(directory=WEB / "shared"))
+    app.mount("/app", StaticFiles(directory=WEB / folder))
+    return app

@@ -1,0 +1,312 @@
+"""Stand-ins for Sonarr, Radarr, Prowlarr, NZBGet and Bazarr, with invented titles.
+
+Run `python -m tests.fakes` to try the app without touching your real setup.
+Every call is recorded, so tests can compare it with the official API descriptions.
+"""
+import asyncio
+import copy
+from datetime import datetime, timedelta, timezone
+
+import uvicorn
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+
+KEY = "test-key"
+NOW = datetime.now(timezone.utc)
+PORTS = {"sonarr": 18989, "radarr": 17878, "prowlarr": 19696, "nzbget": 16789, "bazarr": 16767}
+CALLS: list[tuple[str, str, str, tuple]] = []
+
+
+def iso(**kw):
+    return (NOW + timedelta(**kw)).isoformat().replace("+00:00", "Z")
+
+
+def make(name):
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def key(request: Request, call_next):
+        if request.url.path.startswith("/_"):
+            return await call_next(request)
+        CALLS.append((name, request.method.lower(), request.url.path, tuple(request.query_params)))
+        if name == "nzbget":
+            import base64
+            if request.headers.get("authorization") != "Basic " + base64.b64encode(b"nzbget:secret").decode():
+                return JSONResponse({}, 401)
+        elif request.headers.get("x-api-key") != KEY:
+            return JSONResponse({"error": "Unauthorized"}, 401)
+        return await call_next(request)
+
+    @app.get("/_calls")
+    async def calls():
+        return CALLS
+    return app
+
+
+def season(n, mon, have, total):
+    return {"seasonNumber": n, "monitored": mon, "statistics": {"episodeFileCount": have, "totalEpisodeCount": total}}
+
+
+def show(id, tvdb, title, year, seasons, status="continuing", **kw):
+    have = sum(s["statistics"]["episodeFileCount"] for s in seasons)
+    count = sum(s["statistics"]["totalEpisodeCount"] for s in seasons if s["monitored"])
+    return {"id": id, "tvdbId": tvdb, "title": title, "year": year, "status": status, "monitored": True, "images": [],
+            "overview": f"An invented series called {title}, used for testing.", "seasons": seasons, "added": iso(days=-id),
+            "qualityProfileId": 4, "path": f"/tv/{title}",
+            "statistics": {"episodeFileCount": have, "episodeCount": count, "sizeOnDisk": have * 2_100_000_000}} | kw
+
+
+SERIES = {s["id"]: s for s in [
+    show(1, 1001, "Lighthouse North", 2021, [season(0, False, 0, 2), season(1, True, 8, 8), season(2, True, 8, 8)]),
+    show(2, 1002, "The Tide Tables", 2019, [season(1, True, 10, 10), season(2, True, 6, 10)]),
+    show(3, 1003, "Polder", 2024, [season(1, True, 6, 6), season(2, False, 0, 6)]),
+    show(4, 1004, "Night Ferry", 2026, [season(1, True, 0, 0)], "upcoming"),
+    show(5, 1005, "103 Doors", 2022, [season(1, True, 0, 9)]),
+]}
+NEW_SERIES = [show(0, 2001, "Tidewater Kitchen", 2023, [season(1, False, 0, 8), season(2, False, 0, 8)]),
+              show(0, 2002, "Signal Box", 2020, [season(1, False, 0, 6)]),
+              show(0, 2003, "Broken Upstream", 2020, [season(1, False, 0, 6)])]
+
+
+def movie(id, tmdb, title, year, has, available=True):
+    return {"id": id, "tmdbId": tmdb, "title": title, "year": year, "hasFile": has, "isAvailable": available, "monitored": True,
+            "images": [], "overview": f"An invented film called {title}, used for testing.", "added": iso(days=-id, hours=-5),
+            "sizeOnDisk": 9_400_000_000 if has else 0, "status": "released" if available else "announced"}
+
+
+MOVIES = {m["id"]: m for m in [movie(1, 501, "The Long Low Tide", 2018, True), movie(2, 502, "Paper Harbour", 2025, False),
+                               movie(3, 503, "Winter Timetable", 2026, False, False), movie(4, 504, "Copper Sky", 2011, True)]}
+MOVIES[3]["digitalRelease"] = iso(days=4)
+NEW_MOVIES = [movie(0, 601, "Tide and Tin", 2022, False), movie(0, 602, "Tidal Post", 2017, False)]
+
+
+def episode(id, sid, s, e, title, have=False, **t):
+    return {"id": id, "seriesId": sid, "seasonNumber": s, "episodeNumber": e, "title": title, "airDateUtc": iso(**t),
+            "hasFile": have, "monitored": True}
+
+
+EPISODES = [episode(11, 1, 2, 9, "Fog Signal", hours=3), episode(12, 2, 2, 7, "Spring Tide", days=-9), episode(13, 2, 2, 8, "Neap", days=-2),
+            episode(14, 2, 2, 11, "Slack Water", days=2), episode(15, 4, 1, 1, "Departure", days=5), episode(16, 2, 1, 1, "High Water", True, days=-700)]
+
+
+def arr(name, plural, table, new, key):
+    app = make(name)
+    label = name.capitalize()
+    app.state.log = []
+    app.state.queue = []
+
+    @app.get("/_log")
+    async def log():
+        return app.state.log
+
+    @app.get("/api/v3/system/status")
+    async def status():
+        return {"appName": label, "version": "4.0.0-test"}
+
+    @app.get("/api/v3/health")
+    async def health():
+        return [{"source": "RootFolderCheck", "type": "warning", "message": "Downloads folder is almost full"}] if name == "sonarr" else []
+
+    @app.get("/api/v3/qualityprofile")
+    async def profiles():
+        return [{"id": 4, "name": "HD-1080p"}, {"id": 7, "name": "Ultra-HD"}]
+
+    @app.get("/api/v3/rootfolder")
+    async def folders():
+        return [{"id": 1, "path": f"/data/{plural}", "freeSpace": 2_400_000_000_000}]
+
+    @app.get(f"/api/v3/{plural}")
+    async def titles():
+        return list(table.values())
+
+    @app.get(f"/api/v3/{plural}/lookup")
+    async def lookup(term: str):
+        pool = [{k: v for k, v in x.items() if k != "id"} for x in [*table.values(), *new]]
+        if ":" in term:
+            return [x for x in pool if str(x[key]) == term.split(":")[1]]
+        return [x for x in pool if term.lower() in x["title"].lower()]
+
+    @app.get(f"/api/v3/{plural}/{{id}}")
+    async def one(id: int):
+        return table[id]
+
+    @app.put(f"/api/v3/{plural}/{{id}}")
+    async def put(id: int, request: Request):
+        table[id] = await request.json()
+        app.state.log.append(["PUT", id])
+        return table[id]
+
+    @app.post(f"/api/v3/{plural}")
+    async def add(request: Request):
+        await asyncio.sleep(.2)
+        x = await request.json()
+        if x["title"] == "Broken Upstream":
+            return JSONResponse([{"propertyName": "Path", "errorMessage": "Path is already configured for an existing series"}], 400)
+        if any(t[key] == x[key] for t in table.values()):
+            return JSONResponse([{"errorMessage": "This has already been added"}], 400)
+        assert x["qualityProfileId"] and x["rootFolderPath"] and "id" not in x
+        x["id"] = max(table) + 1
+        x["added"] = iso()
+        table[x["id"]] = x
+        app.state.log.append(["ADD", x["title"], x["addOptions"], x["qualityProfileId"], x["rootFolderPath"]])
+        return JSONResponse(x, 201)
+
+    @app.delete(f"/api/v3/{plural}/{{id}}")
+    async def delete(id: int, deleteFiles: bool = False):
+        table.pop(id)
+        app.state.log.append(["DELETE", id, deleteFiles])
+
+    @app.post("/api/v3/command")
+    async def command(request: Request):
+        app.state.log.append(["COMMAND", await request.json()])
+        return JSONResponse({"id": 1}, 201)
+
+    @app.get("/api/v3/release")
+    async def releases():
+        q = {"quality": {"name": "WEBDL-1080p"}}
+        base = {"indexerId": 3, "indexer": "Example Indexer", "quality": q, "languages": [{"name": "English"}], "protocol": "usenet"}
+        return [base | {"guid": "g1", "title": "Example.Release.1080p.WEB.h264-TEST", "size": 3_200_000_000, "age": 12, "rejected": False, "rejections": []},
+                base | {"guid": "g2", "title": "Example.Release.480p.x264-TEST", "size": 400_000_000, "age": 1, "rejected": True, "rejections": ["Quality is not wanted in profile"]}]
+
+    @app.post("/api/v3/release")
+    async def grab(request: Request):
+        app.state.log.append(["GRAB", await request.json()])
+        return {}
+
+    @app.get("/api/v3/queue")
+    async def queue():
+        return {"totalRecords": len(app.state.queue), "records": app.state.queue}
+
+    @app.delete("/api/v3/queue/{id}")
+    async def drop(id: int, request: Request):
+        app.state.queue[:] = [q for q in app.state.queue if q["id"] != id]
+        app.state.log.append(["DROP", id, dict(request.query_params)])
+    return app
+
+
+sonarr = arr("sonarr", "series", SERIES, NEW_SERIES, "tvdbId")
+radarr = arr("radarr", "movie", MOVIES, NEW_MOVIES, "tmdbId")
+
+
+def queued(id, ep, did, **kw):
+    return {"id": id, "seriesId": ep["seriesId"], "episodeId": ep["id"], "series": {"title": SERIES[ep["seriesId"]]["title"]}, "episode": ep,
+            "downloadId": did, "title": "The.Tide.Tables.S02.1080p.WEB.h264-TEST", "size": 8e9, "sizeleft": 5e9, "status": "downloading",
+            "trackedDownloadStatus": "ok", "trackedDownloadState": "downloading", "downloadClient": "NZBGet", "protocol": "usenet"} | kw
+
+
+sonarr.state.queue = [queued(71, EPISODES[1], "ABCDEF01"), queued(72, EPISODES[2], "ABCDEF01"),
+                      queued(73, episode(19, 5, 1, 1, "Door One"), "TORRENT9", title="103.Doors.S01E01.720p.x264-TEST", size=9e8, sizeleft=0, status="completed",
+                             trackedDownloadStatus="warning", trackedDownloadState="importPending", downloadClient="Transmission", protocol="torrent",
+                             statusMessages=[{"title": "103.Doors", "messages": ["No files found are eligible for import"]}])]
+
+
+@sonarr.get("/api/v3/episode")
+async def episodes(seriesId: int):
+    return [e for e in EPISODES if e["seriesId"] == seriesId]
+
+
+@sonarr.get("/api/v3/calendar")
+async def s_calendar(start: datetime, end: datetime):
+    return [e | {"series": {"title": SERIES[e["seriesId"]]["title"]}} for e in EPISODES
+            if start <= datetime.fromisoformat(e["airDateUtc"]) <= end and e["seriesId"] in SERIES]
+
+
+@sonarr.get("/api/v3/wanted/missing")
+async def s_missing():
+    rows = [e | {"series": {"title": SERIES[e["seriesId"]]["title"]}} for e in EPISODES[1:3]]
+    return {"totalRecords": len(rows), "records": rows}
+
+
+@radarr.get("/api/v3/calendar")
+async def r_calendar():
+    return [MOVIES[3]]
+
+
+@radarr.get("/api/v3/wanted/missing")
+async def r_missing():
+    return {"totalRecords": 1, "records": [MOVIES[2]]}
+
+
+prowlarr = make("prowlarr")
+
+
+@prowlarr.get("/api/v1/{what}")
+async def p(what: str):
+    return {"health": [], "indexer": [{"id": 1, "name": "Example Indexer", "protocol": "usenet", "enable": True},
+                                      {"id": 2, "name": "Second Indexer", "protocol": "torrent", "enable": True}],
+            "indexerstatus": [{"id": 1, "indexerId": 2, "disabledTill": iso(hours=2)}],
+            "indexerstats": {"indexers": [{"indexerId": 1, "indexerName": "Example Indexer", "numberOfQueries": 412, "numberOfGrabs": 37, "numberOfFailedQueries": 2}]}}[what]
+
+
+@prowlarr.get("/api/v1/system/status")
+async def p_status():
+    return {"appName": "Prowlarr", "version": "2.0.0-test"}
+
+nzbget = make("nzbget")
+NZB = {"DownloadPaused": False, "DownloadLimit": 0}
+GROUPS = [{"NZBID": 5, "NZBName": "The.Tide.Tables.S02.1080p.WEB.h264-TEST", "Status": "DOWNLOADING", "FileSizeMB": 7629, "RemainingSizeMB": 4700, "Health": 1000,
+           "Parameters": [{"Name": "drone", "Value": "abcdef01"}]},
+          {"NZBID": 6, "NZBName": "Something.Added.By.Hand", "Status": "QUEUED", "FileSizeMB": 1200, "RemainingSizeMB": 1200, "Health": 987, "Parameters": []}]
+
+
+@nzbget.post("/jsonrpc")
+async def rpc(request: Request):
+    b = await request.json()
+    m, a = b["method"], b["params"]
+    if m == "version":
+        r = "25.0-test"
+    elif m == "status":
+        r = NZB | {"DownloadRate": 0 if NZB["DownloadPaused"] else 38_000_000, "RemainingSizeMB": 5900, "FreeDiskSpaceMB": 812_000}
+    elif m == "listgroups":
+        r = GROUPS
+    elif m == "history":
+        r = [{"NZBID": 3, "Name": "Copper.Sky.2011.1080p", "Status": "SUCCESS/ALL", "FileSizeMB": 9000, "HistoryTime": int(NOW.timestamp()) - 9000},
+             {"NZBID": 2, "Name": "Old.Release", "Status": "FAILURE/HEALTH", "FileSizeMB": 900, "HistoryTime": int(NOW.timestamp()) - 99000}]
+    elif m in ("pausedownload", "resumedownload"):
+        NZB["DownloadPaused"], r = m == "pausedownload", True
+    elif m == "rate":
+        NZB["DownloadLimit"], r = a[0] * 1024, True
+    elif m == "editqueue":
+        cmd, _, ids = a
+        hit = [g for g in GROUPS if g["NZBID"] in ids]
+        r = bool(hit)
+        for g in hit:
+            if cmd == "GroupPause": g["Status"] = "PAUSED"
+            if cmd == "GroupResume": g["Status"] = "QUEUED"
+            if cmd == "GroupDelete": GROUPS.remove(g)
+    else:
+        return {"error": {"code": 1, "message": "Invalid procedure"}}
+    return {"version": "1.1", "result": r}
+
+bazarr = make("bazarr")
+SUB = [{"name": "Dutch", "code2": "nl", "code3": "nld", "forced": False, "hi": False}]
+
+
+@bazarr.get("/api/system/status")
+async def b_status():
+    return {"data": {"bazarr_version": "1.5-test"}}
+
+
+@bazarr.get("/api/episodes/wanted")
+async def b_eps():
+    return {"total": 1, "data": [{"seriesTitle": "Polder", "episode_number": "1x02", "episodeTitle": "Dike", "missing_subtitles": SUB, "sonarrSeriesId": 3, "sonarrEpisodeId": 31}]}
+
+
+@bazarr.get("/api/movies/wanted")
+async def b_mov():
+    return {"total": 1, "data": [{"title": "Copper Sky", "radarrId": 4, "missing_subtitles": SUB}]}
+
+
+@bazarr.patch("/api/episodes/subtitles", status_code=204)
+async def b_fetch(seriesid: int, episodeid: int, language: str, forced: str, hi: str):
+    if (language, forced, hi) != ("nl", "False", "False"):
+        raise HTTPException(400)
+
+
+async def main():
+    apps = {"sonarr": sonarr, "radarr": radarr, "prowlarr": prowlarr, "nzbget": nzbget, "bazarr": bazarr}
+    await asyncio.gather(*(uvicorn.Server(uvicorn.Config(a, port=PORTS[n], log_level="error"))._serve() for n, a in apps.items()))
+
+if __name__ == "__main__":
+    print("Stand-ins running. API key: test-key. NZBGet: nzbget / secret. Ports:", PORTS, flush=True)
+    asyncio.run(main())

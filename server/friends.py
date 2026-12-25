@@ -1,0 +1,123 @@
+"""The app your friends use. The only part that may be reachable from outside.
+
+It has its own port, its own logins and a handful of routes. Anything that isn't
+in this file can't be reached from here.
+"""
+from __future__ import annotations
+
+import sqlite3
+import time
+from typing import Literal
+
+from fastapi import Depends, HTTPException, Request, Response
+from pydantic import BaseModel, Field
+
+from .hub import KINDS, Hub, outcome
+from .owner import Kind, Login, Name, Password
+from .requests import RequestError, Requests
+from .store import Store
+from .web import NAME, Door, Limiter, base_app
+
+
+class Join(BaseModel):
+    code: str = Field(max_length=60)
+    name: Name
+    password: Password
+
+
+class Ask(BaseModel):
+    kind: Kind
+    ref: str = Field(pattern=r"^(tvdb|tmdb):[1-9]\d{0,9}$")
+    scope: Literal["all", "first", "last"] = "all"
+
+
+def public(t: dict) -> dict:
+    """Only what a friend needs to see: no paths, sizes or internal ids."""
+    state = t["state"]
+    if t.get("busy"):
+        state = "downloading"
+    return {"kind": t["kind"], "ref": t["ref"], "title": t["title"], "year": t["year"], "poster": t["poster"],
+            "overview": t["overview"], "state": state,
+            "seasons": len([s for s in t["seasons"] if s["number"] > 0])}
+
+
+def build(store: Store, hub: Hub, requests: Requests):
+    app = base_app("friends")
+    door = Door(store, "friend", days=90)
+    searches, joins = Limiter(40, 60), Limiter(30, 900)
+
+    def quota(u: dict) -> dict:
+        return {"limit": u["weekly_limit"], "used": requests.used(u["id"])}
+
+    @app.get("/api/state")
+    async def state(request: Request):
+        u = store.session_user(request.cookies.get(door.cookie), "friend")
+        return {"name": NAME, "user": u and u["name"], "quota": u and quota(u)}
+
+    @app.post("/api/login")
+    def login(body: Login, request: Request, response: Response):
+        door.login(request, response, body.name, body.password)
+
+    @app.post("/api/logout")
+    async def logout(request: Request, response: Response):
+        door.leave(request, response)
+
+    @app.post("/api/join")
+    def join(body: Join, request: Request, response: Response):
+        if joins.full("all"):
+            raise HTTPException(429, "Too many attempts. Try again in 15 minutes.")
+        try:
+            with store.transaction():
+                i = store.one("DELETE FROM invites WHERE code=? AND expires>? RETURNING *", body.code, time.time())
+                if not i:
+                    joins.hit("all")
+                    raise RequestError("invite", "This invitation was used or has expired.")
+                uid = store.add_user(body.name, body.password, "friend", i["auto_approve"], i["weekly_limit"])
+        except sqlite3.IntegrityError:
+            raise RequestError("name_taken", "That name is taken.") from None
+        door.enter(request, response, uid)
+
+    @app.get("/api/search")
+    async def search(q: str, user: dict = Depends(door.user)):
+        q = q.strip()[:80]
+        if len(q) < 2:
+            return {"items": [], "failed": False}
+        if searches.full(str(user["id"])):
+            raise HTTPException(429, "Too many searches. Wait a minute.")
+        searches.hit(str(user["id"]))
+        found = await hub.search(q)
+        asked = {r["ref"] for r in store.all("SELECT ref FROM requests r JOIN request_people p ON p.request_id=r.id "
+                                             "WHERE p.user_id=? AND r.status='pending'", user["id"])}
+        # one of each in turn, so films don't disappear below twenty series
+        lists = [found[k].get("data", []) for k in KINDS]
+        mixed = [x[i] for i in range(max(map(len, lists), default=0)) for x in lists if i < len(x)]
+        return {"items": [public(t) | {"asked": t["ref"] in asked} for t in mixed],
+                "failed": any(not found[k]["ok"] and found[k]["connected"] for k in KINDS)}
+
+    @app.get("/api/new")
+    async def new(user: dict = Depends(door.user)):
+        titles = []
+        for k in KINDS:
+            r = await outcome(lambda k=k: hub.titles(k))
+            titles += [t for t in r.get("data", []) if t.state in ("available", "partial")]
+        titles.sort(key=lambda t: t.added or "", reverse=True)
+        return [public(t.dict()) for t in titles[:24]]
+
+    @app.get("/api/requests")
+    async def mine(user: dict = Depends(door.user)):
+        keys = ("id", "kind", "ref", "title", "year", "poster", "scope", "progress", "reason", "created")
+        return [{k: r[k] for k in keys} for r in await requests.listing(user["id"])]
+
+    @app.post("/api/requests")
+    async def ask(body: Ask, user: dict = Depends(door.user)):
+        if body.ref.startswith("tvdb") != (body.kind == "series"):
+            raise HTTPException(422, "Unknown title.")
+        await requests.create(user, body.kind, body.ref, body.scope)
+        return {"quota": quota(user)}
+
+    @app.delete("/api/requests/{id}")
+    async def withdraw(id: int, user: dict = Depends(door.user)):
+        requests.withdraw(id, user["id"])
+        return {"quota": quota(user)}
+
+    return app

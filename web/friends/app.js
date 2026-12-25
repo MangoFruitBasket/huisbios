@@ -1,0 +1,134 @@
+import { h, $, api, toast, poster, modal, shell } from "/shared/ui.js";
+
+const TEXT = {
+  en: {
+    login: "Log in", logout: "Log out", name: "Name", password: "Password", newpass: "Choose a password (at least 10 characters)",
+    join: "Create account", welcome: "You're invited", joinText: "Create an account to request films and series.", noAccount: "No account yet? Ask for an invitation link.",
+    find: "What do you want to watch?", hint: "Search for a film or series", none: "Nothing found. Check the spelling or try the original title.",
+    failed: "Part of the search isn't working right now, so results may be missing.", mine: "Your requests", fresh: "New on the server", results: "Search results",
+    noRequests: "You haven't asked for anything yet. Search for a title to start.", ask: "Request", askRest: "Request the rest", withdraw: "Withdraw", close: "Close",
+    asked: "Requested", film: "Film", series: "Series", seasons: n => n === 1 ? "1 season" : `${n} seasons`, which: "Which seasons?",
+    all: "All seasons", first: "Only the first season", last: "Only the latest season", reason: "Reason",
+    quota: (u, l) => l ? `${Math.max(l - u, 0)} of ${l} requests left this week` : "",
+    state: { available: "Ready to watch", partial: "Partly available", downloading: "Downloading", wanted: "Being searched for", unreleased: "Not released yet",
+      pending: "Waiting for approval", approved: "Approved", declined: "Declined", removed: "Removed" },
+    error: { already_there: "This is already on the server or on its way.", already_asked: "You already asked for this.", limit: "You've used all your requests for this week.",
+      not_found: "This title can't be found right now.", invite: "This invitation was used or has expired. Ask for a new one.", name_taken: "That name is taken. Choose another.",
+      decided: "This request was already handled.", offline: "No connection to the server.", 401: "That name and password don't match.", 429: "Too many attempts. Wait a while and try again.",
+      422: "Use a name of 2 to 40 characters and a password of at least 10.", 502: "The server can't search right now. Try again later.", other: "Something went wrong. Try again." },
+  },
+  nl: {
+    login: "Inloggen", logout: "Uitloggen", name: "Naam", password: "Wachtwoord", newpass: "Kies een wachtwoord (minstens 10 tekens)",
+    join: "Account maken", welcome: "Je bent uitgenodigd", joinText: "Maak een account om films en series aan te vragen.", noAccount: "Nog geen account? Vraag om een uitnodigingslink.",
+    find: "Wat wil je kijken?", hint: "Zoek een film of serie", none: "Niets gevonden. Controleer de spelling of probeer de originele titel.",
+    failed: "Een deel van het zoeken werkt nu niet, dus er kunnen resultaten ontbreken.", mine: "Jouw aanvragen", fresh: "Nieuw op de server", results: "Zoekresultaten",
+    noRequests: "Je hebt nog niets aangevraagd. Zoek een titel om te beginnen.", ask: "Aanvragen", askRest: "Vraag de rest aan", withdraw: "Intrekken", close: "Sluiten",
+    asked: "Aangevraagd", film: "Film", series: "Serie", seasons: n => n === 1 ? "1 seizoen" : `${n} seizoenen`, which: "Welke seizoenen?",
+    all: "Alle seizoenen", first: "Alleen het eerste seizoen", last: "Alleen het nieuwste seizoen", reason: "Reden",
+    quota: (u, l) => l ? `Nog ${Math.max(l - u, 0)} van ${l} aanvragen deze week` : "",
+    state: { available: "Klaar om te kijken", partial: "Deels beschikbaar", downloading: "Wordt gedownload", wanted: "Wordt gezocht", unreleased: "Nog niet uit",
+      pending: "Wacht op goedkeuring", approved: "Goedgekeurd", declined: "Afgewezen", removed: "Verwijderd" },
+    error: { already_there: "Deze staat al op de server of is onderweg.", already_asked: "Je hebt deze al aangevraagd.", limit: "Je aanvragen voor deze week zijn op.",
+      not_found: "Deze titel is nu niet te vinden.", invite: "Deze uitnodiging is gebruikt of verlopen. Vraag om een nieuwe.", name_taken: "Die naam is al bezet. Kies een andere.",
+      decided: "Deze aanvraag is al afgehandeld.", offline: "Geen verbinding met de server.", 401: "Die naam en dat wachtwoord kloppen niet samen.", 429: "Te veel pogingen. Wacht even en probeer het opnieuw.",
+      422: "Gebruik een naam van 2 tot 40 tekens en een wachtwoord van minstens 10.", 502: "De server kan nu niet zoeken. Probeer het later opnieuw.", other: "Er ging iets mis. Probeer het opnieuw." },
+  },
+};
+const lang = navigator.language?.startsWith("nl") ? "nl" : "en";
+const t = TEXT[lang];
+document.documentElement.lang = lang;
+const say = e => t.error[e.code] ?? t.error[e.status] ?? t.error.other;
+const root = $("#root");
+const stateOf = s => h("span.state", { class: s }, t.state[s] ?? s);
+let me, seq = 0, timer;
+
+async function start() {
+  try { me = await api("GET", "state"); }
+  catch (e) { return root.replaceChildren(h("main.gate", {}, h("p", {}, say(e)))); }
+  document.title = me.name;
+  const code = new URLSearchParams(location.hash.slice(1)).get("invite");
+  if (me.user) { if (code) history.replaceState(null, "", "/"); home(); } else gate(code);
+}
+
+function gate(code) {
+  const name = h("input", { required: true, autocomplete: "username", minLength: code ? 2 : 1, maxLength: 40 });
+  const pass = h("input", { required: true, type: "password", autocomplete: code ? "new-password" : "current-password", minLength: code ? 10 : 1 });
+  const error = h("p.bad", { role: "alert" });
+  const go = h("button.main", {}, code ? t.join : t.login);
+  root.replaceChildren(h("main.gate", {}, h("form", { onsubmit: async e => {
+    e.preventDefault(); go.disabled = true; error.textContent = "";
+    try {
+      await api("POST", code ? "join" : "login", { name: name.value.trim(), password: pass.value, ...(code && { code }) });
+      history.replaceState(null, "", "/"); start();
+    } catch (x) { error.textContent = say(x); go.disabled = false; }
+  } }, h("h1", {}, code ? t.welcome : me.name), code && h("p.dim", {}, t.joinText),
+    h("label", {}, t.name, name), h("label", {}, code ? t.newpass : t.password, pass), error, go,
+    !code && h("p.dim.small", {}, t.noAccount))));
+}
+
+function home() {
+  const input = h("input", { type: "search", placeholder: t.hint, autocomplete: "off", enterKeyHint: "search", oninput: () => { clearTimeout(timer); timer = setTimeout(find, 450); } });
+  root.replaceChildren(h(".wrap", {},
+    h("header", {}, h(".row.apart", {}, h("h2", {}, me.name),
+      h("button.plain", { onclick: async () => { await api("POST", "logout").catch(() => {}); start(); } }, `${t.logout} (${me.user})`)),
+      h("form.find", { role: "search", onsubmit: e => { e.preventDefault(); clearTimeout(timer); find(); input.blur(); } }, h("label", {}, t.find, input)),
+      h("p.dim.small", { id: "quota" })),
+    h("main", { id: "main" }, h("div", { id: "results" }), h("div", { id: "home" }))));
+  showQuota(me.quota); fill();
+}
+const showQuota = q => { me.quota = q; $("#quota").textContent = t.quota(q.used, q.limit); };
+const lost = e => { if (e.status === 401) start(); else toast(say(e), true); };
+
+async function find() {
+  const q = $(".find input").value.trim(), mine = ++seq;
+  $("#home").hidden = q.length > 1;
+  if (q.length < 2) return $("#results").replaceChildren();
+  try {
+    const r = await api("GET", "search?q=" + encodeURIComponent(q));
+    if (mine !== seq) return;
+    $("#results").replaceChildren(h("section", {}, h("h2", {}, t.results), r.failed && h("p.note", {}, t.failed),
+      r.items.length ? h(".posters", {}, r.items.map(card)) : h("p.dim", { role: "status" }, t.none)));
+  } catch (e) { if (mine === seq) lost(e); }
+}
+const card = i => h("button.film", { onclick: () => open(i) }, poster(i), h("span.title", {}, i.title),
+  h("span.dim.small", {}, `${t[i.kind]} ${i.year ?? ""} `), (i.asked || i.state) && stateOf(i.asked ? "pending" : i.state));
+
+function open(i) {
+  const can = !i.asked && (!i.state || i.state === "partial");
+  const scope = h("select", {}, ["all", "first", "last"].map(s => h("option", { value: s }, t[s])));
+  const pick = can && !i.state && i.kind === "series" && i.seasons > 1;
+  const go = h("button.main", { onclick: async () => {
+    go.disabled = true;
+    try {
+      const r = await api("POST", "requests", { kind: i.kind, ref: i.ref, scope: pick ? scope.value : "all" });
+      d.close(); toast(t.asked); showQuota(r.quota); $(".find input").value = ""; find(); fill(); scrollTo(0, 0);
+    } catch (e) { go.disabled = false; lost(e); }
+  } }, i.state === "partial" ? t.askRest : t.ask);
+  const d = modal(h(".stack", {}, h(".head", {}, poster(i), h(".stack", {}, h("h2", {}, i.title),
+      h("p.dim", {}, [t[i.kind], i.year, i.kind === "series" && i.seasons ? t.seasons(i.seasons) : null].filter(Boolean).join(", ")),
+      (i.asked || i.state) && stateOf(i.asked ? "pending" : i.state))),
+    h("p", {}, i.overview), pick && h("label", {}, t.which, scope),
+    h(".row", {}, can && go, h("button", { onclick: () => d.close() }, t.close))));
+}
+
+async function fill() {
+  try {
+    const [mine, fresh] = await Promise.all([api("GET", "requests"), api("GET", "new")]);
+    if (!$("#home")) return;
+    $("#home").replaceChildren(
+      h("section", {}, h("h2", {}, t.mine), mine.length ? h(".stack", {}, mine.map(ticket)) : h("p.dim", {}, t.noRequests)),
+      fresh.length ? h("section", {}, h("h2", {}, t.fresh), h(".posters", {}, fresh.map(card))) : "");
+  } catch (e) { lost(e); }
+}
+const ticket = r => h("article.ticket", {}, poster(r),
+  h(".body", {}, h("h3", {}, r.title), h("p.dim.small", {}, [t[r.kind], r.year, r.scope !== "all" && t[r.scope]].filter(Boolean).join(", ")),
+    r.reason && h("p.small", {}, `${t.reason}: ${r.reason}`)),
+  h(".stub", {}, stateOf(r.progress), r.progress === "pending" && h("button", { onclick: async e => {
+    e.target.disabled = true;
+    try { showQuota((await api("DELETE", "requests/" + r.id)).quota); } catch (x) { lost(x); }
+    fill();
+  } }, t.withdraw)));
+
+addEventListener("hashchange", start);
+setInterval(() => { if (!document.hidden && $("#home") && !$("#home").hidden && !$("dialog")) fill(); }, 60000);
+shell(); start();

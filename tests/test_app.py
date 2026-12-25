@@ -1,0 +1,237 @@
+"""End to end: the real app, on real ports, against the stand-ins."""
+import json
+import os
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import httpx
+import pytest
+
+from tests.fakes import KEY, PORTS
+
+OWNER, FRIENDS = "http://127.0.0.1:28700", "http://127.0.0.1:28701"
+H = {"x-app": "huisbios"}
+PW = "correct horse battery"
+
+
+def client(base):
+    return httpx.Client(base_url=base, headers=H, timeout=30, trust_env=False)
+
+
+def log(name):
+    return httpx.get(f"http://127.0.0.1:{PORTS[name]}/_log", trust_env=False).json()
+
+
+@pytest.fixture(scope="module")
+def world(tmp_path_factory):
+    env = os.environ | {"CONFIG_DIR": str(tmp_path_factory.mktemp("config")), "OWNER_PORT": "28700", "FRIENDS_PORT": "28701"}
+    root = Path(__file__).parent.parent
+    procs = [subprocess.Popen([sys.executable, "-m", m], cwd=root, env=env) for m in ("tests.fakes", "server")]
+    for url in (OWNER + "/healthz", FRIENDS + "/healthz", *(f"http://127.0.0.1:{p}/_calls" for p in PORTS.values())):
+        for _ in range(100):
+            try:
+                httpx.get(url, trust_env=False)
+                break
+            except httpx.HTTPError:
+                time.sleep(.1)
+    yield env
+    for p in procs:
+        p.terminate()
+    assert procs[1].wait(10) in (0, -15)
+
+
+@pytest.fixture(scope="module")
+def owner(world):
+    c = client(OWNER)
+    assert c.get("/api/state").json()["setup"] is True
+    assert c.get("/api/overview").status_code == 401
+    assert c.post("/api/setup", json={"name": "Boss", "password": "short"}).status_code == 422
+    assert c.post("/api/setup", json={"name": "Boss", "password": PW}).status_code == 200
+    assert client(OWNER).post("/api/setup", json={"name": "Thief", "password": PW}).status_code == 409
+    at = lambda n: f"http://127.0.0.1:{PORTS[n]}"
+    for role, engine in (("series", "sonarr"), ("film", "radarr"), ("indexers", "prowlarr"), ("subtitles", "bazarr")):
+        r = c.put(f"/api/connections/{role}", json={"engine": engine, "url": at(engine) + "/", "api_key": KEY})
+        assert r.status_code == 200, r.text
+    r = c.put("/api/connections/downloader", json={"engine": "nzbget", "url": at("nzbget"), "username": "nzbget", "password": "secret"})
+    assert r.json() == {"version": "25.0-test"}
+    return c
+
+
+def friend(owner, name, **kw):
+    code = owner.post("/api/friends/invite", json=kw).json()["code"]
+    c = client(FRIENDS)
+    r = c.post("/api/join", json={"code": code, "name": name, "password": PW})
+    assert r.status_code == 200, r.text
+    c.code = code
+    return c
+
+
+def test_connection_mistakes(owner):
+    url = f"http://127.0.0.1:{PORTS['sonarr']}"
+    put = lambda **b: owner.put("/api/connections/series", json={"engine": "sonarr"} | b)
+    assert "rejected" in put(url=url + "/x", api_key="wrong").json()["detail"]
+    assert "belongs to Radarr" in put(url=f"http://127.0.0.1:{PORTS['radarr']}", api_key=KEY).json()["detail"]
+    assert "Can't reach" in put(url="http://127.0.0.1:1", api_key=KEY).json()["detail"]
+    assert put(url="ftp://x").status_code == 422
+    # a saved key is reused for the same address only
+    assert put(url=url).status_code == 200
+    assert "rejected" in put(url=url.replace("127.0.0.1", "localhost")).json()["detail"]
+    text = owner.get("/api/connections").text
+    assert KEY not in text and '"secret"' not in text
+
+
+def test_overview_and_downloads(owner):
+    o = owner.get("/api/overview").json()
+    assert all(h["ok"] for h in o["health"]) and len(o["health"]) == 5
+    assert [i["title"] for i in o["calendar"]["items"]] == ["Lighthouse North", "The Tide Tables", "Winter Timetable", "Night Ferry"]
+    rows = owner.get("/api/downloads").json()["rows"]
+    assert len(rows) == 3
+    assert rows[0]["labels"] == ["The Tide Tables S02E07", "The Tide Tables S02E08"] and rows[0]["id"] == 5
+    assert rows[1]["labels"] == [] and rows[2]["id"] is None and rows[2]["problems"]
+    assert owner.post("/api/downloads/pause").status_code == 200
+    assert owner.get("/api/downloads").json()["status"]["paused"] is True
+    owner.post("/api/downloads/resume")
+    owner.post("/api/downloads/limit", json={"kb": 10240})
+    assert owner.get("/api/downloads").json()["status"]["limit"] == 10240
+    assert "refused" in owner.post("/api/downloads/item/999/pause").json()["detail"]
+    owner.post("/api/queue/series/73/drop", json={"retry": True})
+    assert ["DROP", 73, {"removeFromClient": "true", "blocklist": "true", "skipRedownload": "false"}] in log("sonarr")
+
+
+def test_library(owner):
+    states = {t["title"]: t["state"] for t in owner.get("/api/library/series").json()}
+    assert states == {"Lighthouse North": "available", "The Tide Tables": "partial", "Polder": "partial",
+                      "Night Ferry": "unreleased", "103 Doors": "wanted"}
+    assert [t["state"] for t in owner.get("/api/library/film").json()] == ["available", "wanted", "unreleased", "available"]
+    assert owner.get("/api/library/series/2").json()["episodes"]
+    assert owner.get("/api/library/series/99").status_code == 404
+    rel = owner.get("/api/library/series/2/releases", params={"episode": 12}).json()
+    assert [r["ok"] for r in rel] == [True, False]
+    owner.post("/api/library/series/grab", json={"guid": "g1", "indexer_id": 3})
+    owner.put("/api/library/series/3/season/2", json={"on": True})
+    assert log("sonarr")[-1] == ["COMMAND", {"name": "SeasonSearch", "seriesId": 3, "seasonNumber": 2}]
+    owner.put("/api/library/series/3/season/2", json={"on": False})
+    r = owner.post("/api/library/film", json={"ref": "tmdb:602", "profile": 7})
+    assert log("radarr")[-1][1:] == ["Tidal Post", {"monitor": "movieOnly", "searchForMovie": True}, 7, "/data/movie"]
+    assert owner.delete(f"/api/library/film/{r.json()['id']}").status_code == 200
+    assert log("radarr")[-1][2] is False        # files stay unless asked otherwise
+    m = owner.get("/api/missing").json()
+    sub = m["subtitles"]["data"]["items"][0]
+    lang = sub["languages"][0]
+    assert owner.post("/api/subtitles", json={"kind": "series", "id": sub["id"], "series_id": sub["series_id"], "code": lang["code"]}).status_code == 200
+    assert owner.get("/api/indexers").json()[1]["paused_until"]
+
+
+def test_friend_request_flow(owner):
+    anna = friend(owner, "Anna", weekly_limit=2)
+    ben = friend(owner, "Ben")
+    assert client(FRIENDS).post("/api/join", json={"code": anna.code, "name": "Again", "password": PW}).json()["code"] == "invite"
+    found = anna.get("/api/search", params={"q": "tid"}).json()["items"]
+    assert {f["title"] for f in found} >= {"Tidewater Kitchen", "Tide and Tin", "The Tide Tables"}
+    assert "id" not in found[0] and "size" not in found[0]
+    ask = lambda c, kind, ref, **k: c.post("/api/requests", json={"kind": kind, "ref": ref} | k)
+    assert ask(anna, "film", "tmdb:501").json()["code"] == "already_there"
+    assert ask(anna, "film", "tvdb:2001").status_code == 422
+    assert ask(anna, "series", "tvdb:2001", scope="first").status_code == 200
+    assert ask(anna, "series", "tvdb:2001").json()["code"] == "already_asked"
+    assert ask(ben, "series", "tvdb:2001", scope="first").status_code == 200
+    r = [x for x in owner.get("/api/requests").json() if x["ref"] == "tvdb:2001"]
+    assert len(r) == 1 and r[0]["people"] == ["Anna", "Ben"] and r[0]["scope"] == "first"
+    # a friend can't withdraw someone else's, and withdrawing leaves the other person in line
+    assert anna.delete(f"/api/requests/{r[0]['id']}").json()["quota"]["used"] == 0
+    assert anna.delete(f"/api/requests/{r[0]['id']}").status_code == 409
+    # approving twice at the same moment adds it once
+    with ThreadPoolExecutor(2) as pool:
+        codes = sorted(x.status_code for x in pool.map(lambda _: owner.post(f"/api/requests/{r[0]['id']}/approve", json={}), range(2)))
+    assert codes == [200, 409]
+    adds = [x for x in log("sonarr") if x[:2] == ["ADD", "Tidewater Kitchen"]]
+    assert len(adds) == 1 and adds[0][2] == {"monitor": "firstSeason", "searchForMissingEpisodes": True}
+    assert ben.get("/api/requests").json()[0]["progress"] == "wanted"
+    # asking for the rest of something that is partly there
+    assert ask(anna, "series", "tvdb:1003").status_code == 200
+    rid = owner.get("/api/requests").json()[0]["id"]
+    assert owner.post(f"/api/requests/{rid}/approve", json={}).status_code == 200
+    assert log("sonarr")[-1] == ["COMMAND", {"name": "SeriesSearch", "seriesId": 3}]
+    # declining gives the request back
+    assert ask(anna, "series", "tvdb:2002").status_code == 200
+    assert ask(anna, "film", "tmdb:601").json()["code"] == "limit"
+    rid = owner.get("/api/requests").json()[0]["id"]
+    owner.post(f"/api/requests/{rid}/decline", json={"reason": "Not tonight"})
+    mine = anna.get("/api/requests").json()[0]
+    assert mine["progress"] == "declined" and mine["reason"] == "Not tonight"
+    # when Sonarr refuses, the request stays in line and the reason is shown
+    assert ask(anna, "series", "tvdb:2003").status_code == 200
+    rid = owner.get("/api/requests").json()[0]["id"]
+    bad = owner.post(f"/api/requests/{rid}/approve", json={})
+    assert bad.status_code == 502 and "already configured" in bad.json()["detail"]
+    assert owner.get("/api/requests").json()[0]["status"] == "pending"
+
+
+def test_auto_approve(owner):
+    c = friend(owner, "Chris", auto_approve=True)
+    assert c.post("/api/requests", json={"kind": "film", "ref": "tmdb:601"}).status_code == 200
+    assert log("radarr")[-1][1] == "Tide and Tin"
+    assert c.get("/api/requests").json()[0]["progress"] == "wanted"
+
+
+def test_separation(owner):
+    dave = friend(owner, "Dave")
+    for path in ("/api/overview", "/api/connections", "/api/friends", "/api/downloads", "/api/library/film"):
+        assert dave.get(path).status_code == 404
+    token = dave.cookies["huisbios_friend"]
+    for name in ("huisbios_owner", "huisbios_friend"):
+        assert client(OWNER).get("/api/overview", headers=H | {"cookie": f"{name}={token}"}).status_code == 401
+    boss = owner.cookies["huisbios_owner"]
+    assert client(FRIENDS).get("/api/new", headers=H | {"cookie": f"huisbios_friend={boss}"}).status_code == 401
+    assert client(FRIENDS).post("/api/login", json={"name": "Boss", "password": PW}).status_code == 401
+    assert client(OWNER).post("/api/login", json={"name": "Dave", "password": PW}).status_code == 401
+    # another website can't act for you
+    assert httpx.post(OWNER + "/api/downloads/pause", cookies={"huisbios_owner": boss}, trust_env=False).status_code == 403
+    for path in ("/app/../server/store.py", "/shared/%2e%2e/%2e%2e/server/store.py", "/app/%2e%2e/owner/app.js"):
+        assert client(FRIENDS).get(path).status_code == 404
+    # blocking ends the session at once
+    pid = next(p["id"] for p in owner.get("/api/friends").json()["people"] if p["name"] == "Dave")
+    owner.put(f"/api/friends/{pid}", json={"active": False})
+    assert dave.get("/api/new").status_code == 401
+    assert client(FRIENDS).post("/api/login", json={"name": "Dave", "password": PW}).status_code == 401
+
+
+def test_guessing_is_slowed(owner):
+    c = client(FRIENDS)
+    codes = [c.post("/api/login", json={"name": "Anna", "password": "nope"}).status_code for _ in range(9)]
+    assert codes[:8] == [401] * 8 and codes[8] == 429
+    assert client(OWNER).post("/api/login", json={"name": "Boss", "password": PW}).status_code == 200
+
+
+def test_one_app_down(owner):
+    owner.delete("/api/connections/film")
+    r = owner.get("/api/search", params={"q": "tide"}).json()
+    assert r["series"]["ok"] and not r["film"]["ok"]
+    assert owner.get("/api/overview").status_code == 200
+    assert owner.get("/api/missing").json()["series"]["ok"]
+    owner.put("/api/connections/film", json={"engine": "radarr", "url": f"127.0.0.1:{PORTS['radarr']}", "api_key": KEY})
+
+
+def test_calls_exist_in_official_api(owner):
+    """Needs the openapi.json files; set API_SPECS to their folder to run it."""
+    folder = os.environ.get("API_SPECS")
+    if not folder:
+        pytest.skip("API_SPECS not set")
+    checked = 0
+    calls = httpx.get(f"http://127.0.0.1:{PORTS['sonarr']}/_calls", trust_env=False).json()
+    for app, method, path, params in calls:
+        file = Path(folder) / app
+        if not file.exists() or path.startswith("/x/"):
+            continue
+        spec = json.loads(file.read_text())["paths"]
+        parts = path.split("/")
+        match = [p for p in spec if method in spec[p] and len(p.split("/")) == len(parts)
+                 and all(a == b or a.startswith("{") for a, b in zip(p.split("/"), parts))]
+        assert match, (app, method, path)
+        known = {x["name"] for m in match for x in spec[m][method].get("parameters", [])}
+        assert set(params) <= known, (app, method, path, set(params) - known)
+        checked += 1
+    assert checked > 40

@@ -1,0 +1,47 @@
+name: Test and publish image
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+concurrency: image
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Test the app
+        run: |
+          pip install -r requirements.txt pytest
+          python -m pytest -q tests
+      - name: Build
+        run: |
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+          docker build --pull --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t huisbios:test .
+      - name: Start it the way the server does
+        run: |
+          docker run -d --name t --user 99:100 --read-only --tmpfs /tmp --cap-drop ALL \
+            --security-opt no-new-privileges:true -v fresh:/config -p 8700:8700 -p 8701:8701 huisbios:test
+          for i in $(seq 20); do
+            curl -fsS localhost:8700/healthz && curl -fsS localhost:8701/healthz && exit 0
+            sleep 1
+          done
+          docker logs t
+          exit 1
+      - name: Publish
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for tag in latest "${GITHUB_SHA::7}"; do
+            docker tag huisbios:test "$IMAGE:$tag"
+            docker push "$IMAGE:$tag"
+          done

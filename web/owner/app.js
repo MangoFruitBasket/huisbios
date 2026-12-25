@@ -1,0 +1,296 @@
+import { h, $, api, toast, poster, modal, shell } from "/shared/ui.js";
+
+const root = $("#root");
+const KIND = { series: "Series", film: "Films" };
+const STATE = { available: "Complete", partial: "Partly there", downloading: "Downloading", wanted: "Missing", unreleased: "Not released yet",
+  pending: "Waiting for you", approved: "Approved", declined: "Declined", removed: "Removed from library" };
+const SCOPE = { all: "All seasons", first: "First season", last: "Latest season", future: "Only new episodes" };
+const PAGES = { home: "Home", library: "Library", missing: "Missing", downloads: "Downloads", requests: "Requests", settings: "Settings" };
+let me, turn = 0, poll, libKind = "series";
+
+const size = b => { if (!b) return "0 GB"; const u = ["B", "KB", "MB", "GB", "TB"]; const i = Math.min(4, Math.floor(Math.log(b) / Math.log(1024))); return `${(b / 1024 ** i).toFixed(i > 2 && b / 1024 ** i < 100 ? 1 : 0)} ${u[i]}`; };
+const stateOf = s => h("span.state", { class: s }, STATE[s] ?? s);
+const date = (d, o = { day: "numeric", month: "short", year: "numeric" }) => new Date(d).toLocaleDateString("en-GB", o);
+const one = (n, a, b = a + "s") => `${n} ${n === 1 ? a : b}`;
+const lost = e => { if (e.status === 401) start(); else toast(e.message, true); };
+const errors = list => list.map(e => h("p.note", {}, e));
+
+// Runs an action from a button: blocks double taps and shows what happened
+const act = (work, done) => async ev => {
+  const b = ev.currentTarget; b.disabled = true;
+  try { await work(); if (done) toast(done); } catch (e) { lost(e); } finally { b.disabled = false; }
+};
+const sure = (title, text, label, work) => {
+  const d = modal(h(".stack", {}, h("h2", {}, title), h("p", {}, text),
+    h(".row", {}, h("button.danger", { onclick: act(async () => { await work(); d.close(); }) }, label), h("button", { onclick: () => d.close() }, "Cancel"))));
+};
+
+async function start() {
+  clearInterval(poll);
+  try { me = await api("GET", "state"); } catch (e) { return root.replaceChildren(h("main.gate", {}, h("p", {}, e.message))); }
+  document.title = me.name;
+  if (me.user) { frame(); show(); } else gate();
+}
+function gate() {
+  const name = h("input", { required: true, autocomplete: "username", minLength: me.setup ? 2 : 1 });
+  const pass = h("input", { type: "password", required: true, autocomplete: me.setup ? "new-password" : "current-password", minLength: me.setup ? 10 : 1 });
+  const error = h("p.bad", { role: "alert" }), go = h("button.main", {}, me.setup ? "Create account" : "Log in");
+  root.replaceChildren(h("main.gate", {}, h("form", { onsubmit: async e => {
+    e.preventDefault(); go.disabled = true; error.textContent = "";
+    try { await api("POST", me.setup ? "setup" : "login", { name: name.value.trim(), password: pass.value }); if (me.setup) location.hash = "settings"; start(); }
+    catch (x) { error.textContent = x.message; go.disabled = false; }
+  } }, h("h1", {}, me.name), me.setup && h("p.dim", {}, "Create your owner account. You'll connect your apps next."),
+    h("label", {}, "Name", name), h("label", {}, me.setup ? "Password (at least 10 characters)" : "Password", pass), error, go)));
+}
+function frame() {
+  const input = h("input", { type: "search", placeholder: "Search for a film or series to add", "aria-label": "Search for a film or series to add", autocomplete: "off" });
+  root.replaceChildren(h(".frame", {},
+    h("aside.side", {}, h(".brand", {}, me.name),
+      h("nav", { "aria-label": "Main" }, Object.entries(PAGES).map(([k, v]) => h("a", { href: "#" + k }, v))),
+      h("button.plain", { onclick: async () => { await api("POST", "logout").catch(() => {}); start(); } }, "Log out")),
+    h(".page", {}, h("form.top", { role: "search", onsubmit: e => { e.preventDefault(); const q = input.value.trim(); if (q) location.hash = "find/" + encodeURIComponent(q); } }, input),
+      h("main", { id: "main" }))));
+}
+async function count() {
+  const { n } = await api("GET", "pending").catch(() => ({ n: 0 }));
+  const a = $('nav a[href="#requests"]'); if (!a) return;
+  a.querySelector(".count")?.remove(); if (n) a.append(h("span.count", { "aria-label": `${n} waiting` }, n));
+}
+async function show() {
+  if (!$("#main")) return;
+  clearInterval(poll);
+  const mine = ++turn, [page, arg] = (location.hash.slice(1) || "home").split("/");
+  for (const a of document.querySelectorAll("nav a")) a.hash === "#" + page ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
+  count();
+  const fresh = async first => {
+    try {
+      const out = await (views[page] ?? views.home)(arg && decodeURIComponent(arg));
+      if (mine !== turn) return;
+      if (!first && ($("dialog[open]") || $("#main").contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName))) return;
+      $("#main").replaceChildren(...[out].flat(9).filter(Boolean));
+    } catch (e) {
+      if (mine !== turn) return;
+      if (e.status === 401) return start();
+      if (first) $("#main").replaceChildren(h("h1", {}, PAGES[page] ?? "Search"), h("section", {}, h("p.note", {}, e.message), /not connected/.test(e.message) && h("p", {}, h("a", { href: "#settings" }, "Open Settings"))));
+    }
+  };
+  $("#main").replaceChildren(h("p.dim", { role: "status" }, "Loading"));
+  await fresh(true);
+  const every = { home: 15000, downloads: 4000, requests: 30000 }[page];
+  if (every && mine === turn) poll = setInterval(() => { if (!document.hidden) { fresh(false); if (page !== "downloads") count(); } }, every);
+}
+
+const views = {
+  async home() {
+    const [o, reqs] = await Promise.all([api("GET", "overview"), api("GET", "requests")]);
+    if (!o.connected.length) return [h("h1", {}, "Home"), h("section.empty", {}, h("h2", {}, "Connect your apps"), h("p", {}, "Add Sonarr, Radarr, Prowlarr, NZBGet and Bazarr. You need their address and API key."),
+      h("button.main", { onclick: () => location.hash = "settings" }, "Open Settings"))];
+    const waiting = reqs.filter(r => r.status === "pending"), s = o.downloads.status;
+    const active = o.downloads.rows.filter(r => r.state !== "queued").slice(0, 4), troubles = o.health.filter(x => !x.ok || x.data.warnings.length);
+    return [h("h1", {}, "This week"),
+      h("section", {}, programme(o.calendar)),
+      waiting.length > 0 && h("section", {}, h("h2", {}, one(waiting.length, "request") + " waiting"), h(".stack", {}, waiting.slice(0, 3).map(ticket)), waiting.length > 3 && h("p", {}, h("a", { href: "#requests" }, "See all requests"))),
+      h(".halves", {},
+        h("section", {}, h("h2", {}, "Downloading"), s && h("p.dim", {}, s.paused ? "Paused" : `${size(s.speed)}/s, ${size(s.left)} to go`),
+          active.length ? h("ul.list", {}, active.map(r => download(r, false))) : h("p.dim", {}, "Nothing is downloading.")),
+        h("section", {}, h("h2", {}, "Server"),
+          h("ul.list", {}, Object.entries(o.libraries).filter(([, v]) => v).map(([k, v]) => h("li", {}, h("span.grow", {}, `${v.count} ${k === "film" ? "films" : "series"}`), h("span.num.dim", {}, size(v.size)))),
+            s && h("li", {}, h("span.grow", {}, "Free for downloads"), h("span.num.dim", {}, size(s.free))),
+            troubles.map(x => h("li", {}, h(".grow", {}, h("strong.bad", {}, x.name), x.ok ? x.data.warnings.map(w => h("p.small", {}, w)) : h("p.small", {}, x.error)))),
+            !troubles.length && h("li.good", {}, "All connected apps are healthy."))))];
+  },
+  async library(kind) {
+    if (KIND[kind]) libKind = kind;
+    const all = await api("GET", "library/" + libKind);
+    const name = h("input", { type: "search", placeholder: "Filter by title", "aria-label": "Filter by title", oninput: draw });
+    const state = h("select", { "aria-label": "Status", onchange: draw }, h("option", { value: "" }, "Any status"), ["available", "partial", "wanted", "unreleased"].map(s => h("option", { value: s }, STATE[s])));
+    const sort = h("select", { "aria-label": "Order", onchange: draw }, h("option", { value: "title" }, "By title"), h("option", { value: "added" }, "Newest first"), h("option", { value: "size" }, "Largest first"));
+    const grid = h("div"); let limit = 120;
+    function draw(e) {
+      if (e) limit = 120;
+      const q = name.value.toLowerCase();
+      const rows = all.filter(t => t.title.toLowerCase().includes(q) && (!state.value || t.state === state.value))
+        .sort(sort.value === "size" ? (a, b) => b.size - a.size : sort.value === "added" ? (a, b) => (b.added ?? "").localeCompare(a.added ?? "") : (a, b) => a.title.localeCompare(b.title));
+      grid.replaceChildren(rows.length ? h(".posters", {}, rows.slice(0, limit).map(t => h("button.film", { onclick: () => title(t.kind, t.id) }, poster(t), h("span.title", {}, t.title),
+        stateOf(t.busy ? "downloading" : t.state), t.kind === "series" && t.total > 0 && h("span.dim.small.num", {}, ` ${t.have}/${t.total}`)))) : h("p.dim", {}, all.length ? "No titles match these filters." : "Nothing here yet. Search above to add something."),
+        rows.length > limit ? h("p", {}, h("button", { onclick: () => { limit += 240; draw(); } }, `Show more (${rows.length - limit} left)`)) : "");
+    }
+    draw();
+    return [h(".row.apart", {}, h("h1", {}, "Library"), h(".row", {}, Object.entries(KIND).map(([k, v]) => h("button", { class: k === libKind ? "chosen" : "", "aria-pressed": String(k === libKind), onclick: () => { libKind = k; location.hash === "#library" ? show() : location.hash = "library"; } }, v)))),
+      h("section", {}, h(".row.filters", {}, name, state, sort)), h("section", {}, grid)];
+  },
+  async find(q) {
+    const r = await api("GET", "search?q=" + encodeURIComponent(q));
+    return [h("h1", {}, `Results for “${q}”`), Object.entries(KIND).map(([k, label]) => h("section", {}, h("h2", {}, label),
+      !r[k].ok ? h("p.note", {}, r[k].error) : r[k].data.length ? h(".posters", {}, r[k].data.map(t => h("button.film", { onclick: () => t.id ? title(k, t.id) : add(t) }, poster(t), h("span.title", {}, t.title),
+        h("span.dim.small", {}, `${t.year ?? ""} `), t.state && stateOf(t.busy ? "downloading" : t.state)))) : h("p.dim", {}, "Nothing found.")))];
+  },
+  async missing() {
+    const m = await api("GET", "missing");
+    const block = (k, label, row) => h("section", {}, h("h2", {}, label), !m[k].ok ? h("p.note", {}, m[k].error) : !m[k].data ? h("p.dim", {}, "Bazarr is not connected yet.") : [
+      h("p.dim.small", {}, m[k].data.total > m[k].data.items.length ? `${m[k].data.total} in total, showing ${m[k].data.items.length}.` : `${m[k].data.total} in total.`),
+      m[k].data.items.length > 0 && h("ul.list", {}, m[k].data.items.map(row))]);
+    const video = i => h("li", {}, h(".grow", {}, h("strong", {}, i.title), h("p.dim.small", {}, i.detail, i.date && `, ${date(i.date)}`)),
+      h("button", { onclick: () => releases(i.kind, i.title_id, i.episode_id ? { episode: i.episode_id } : {}, `${i.title} ${i.detail}`) }, "Choose release"));
+    return [h("h1", {}, "Missing"), block("series", "Episodes", video), block("film", "Films", video),
+      block("subtitles", "Subtitles", i => h("li", {}, h(".grow", {}, h("strong", {}, i.title), i.detail && h("p.dim.small", {}, i.detail)),
+        i.languages.map(l => h("button", { onclick: act(() => api("POST", "subtitles", { kind: i.kind, id: i.id, series_id: i.series_id, code: l.code, forced: l.forced, hi: l.hi }), `Bazarr searched for ${l.name} subtitles.`) }, `Search ${l.name}${l.forced ? " (forced)" : l.hi ? " (HI)" : ""}`))))];
+  },
+  async downloads() {
+    const [d, past] = await Promise.all([api("GET", "downloads"), api("GET", "downloads/history").catch(() => [])]), s = d.status;
+    const act2 = (path, body) => act(async () => { await api("POST", path, body); show(); });
+    const speeds = [0, 5, 10, 25, 50, 100], now = s ? s.limit / 1024 : 0;
+    if (s && !speeds.includes(now)) speeds.push(now);
+    return [h(".row.apart", {}, h("h1", {}, "Downloads"), s && h(".row", {},
+        h("label.tick", {}, "Limit", h("select", { onchange: async e => { try { await api("POST", "downloads/limit", { kb: Math.round(e.target.value * 1024) }); toast("Limit changed."); } catch (x) { lost(x); } e.target.blur(); } },
+          speeds.sort((a, b) => a - b).map(v => h("option", { value: v, selected: v === now }, v ? `${+v.toFixed(1)} MB/s` : "None")))),
+        h("button.main", { onclick: act2(s.paused ? "downloads/resume" : "downloads/pause") }, s.paused ? "Resume all" : "Pause all"))),
+      h("section", {}, !d.ok && h("p.note", {}, d.error), errors(d.errors), s && h("p.dim.num", {}, s.paused ? `Paused, ${size(s.left)} to go` : `${size(s.speed)}/s, ${size(s.left)} to go`),
+        d.rows.length ? h("ul.list", {}, d.rows.map(r => download(r, true))) : h("p.dim", {}, "The queue is empty.")),
+      past.length > 0 && h("section", {}, h("h2", {}, "Finished"), h("ul.list", {}, past.map(p => h("li", {}, h(".grow", {}, p.name, h("p.small", { class: p.ok ? "dim" : "bad" }, p.ok ? date(p.date) : `Failed (${(p.status.split("/")[1] ?? p.status).toLowerCase()}), ${date(p.date)}`)), h("span.num.dim", {}, size(p.size))))))];
+  },
+  async requests() {
+    const [reqs, f] = await Promise.all([api("GET", "requests"), api("GET", "friends")]);
+    const open = reqs.filter(r => r.status === "pending"), rest = reqs.filter(r => r.status !== "pending");
+    const link = code => `${f.url || "http://ADDRESS:8701"}/#invite=${code}`;
+    return [h("h1", {}, "Requests"),
+      h("section", {}, open.length ? h(".stack", {}, open.map(ticket)) : h("p.dim", {}, "Nothing is waiting for you.")),
+      rest.length > 0 && h("section", {}, h("h2", {}, "Handled"), h(".stack", {}, rest.map(ticket))),
+      h("section", {}, h(".row.apart", {}, h("h2", {}, "Friends"), h("button.main", { onclick: () => invite(f, link) }, "Invite a friend")),
+        f.people.length ? h("ul.list", {}, f.people.map(friend)) : h("p.dim", {}, "No friends yet. Send someone an invitation."),
+        f.invites.length > 0 && [h("h3", {}, "Open invitations"), h("ul.list", {}, f.invites.map(i => h("li", {}, h(".grow", {}, i.note || "Invitation", h("p.dim.small", {}, `Valid until ${date(i.expires * 1000)}`)),
+          h("button", { onclick: () => showLink(link(i.code)) }, "Show link"), h("button.danger", { onclick: act(async () => { await api("DELETE", "friends/invite/" + i.code); show(); }) }, "Cancel"))))])];
+  },
+  async settings() {
+    const [list, idx, f] = await Promise.all([api("GET", "connections"), api("GET", "indexers").catch(e => e.message), api("GET", "friends")]);
+    const url = h("input", { value: f.url, placeholder: "https://request.example.com" });
+    return [h("h1", {}, "Settings"),
+      h("section", {}, h("h2", {}, "Connected apps"), h("p.dim", {}, "In Sonarr, Radarr, Prowlarr and Bazarr the API key is under Settings, General."), await Promise.all(list.map(connection))),
+      h("section", {}, h("h2", {}, "Friends app"), h("p.dim", {}, "The address your friends use. It goes into invitation links."),
+        h("form.row", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "friends/address", { url: url.value }); toast("Address saved."); } catch (x) { lost(x); } } }, h("label.grow", {}, "Address", url), h("button", {}, "Save address"))),
+      Array.isArray(idx) && h("section", {}, h("h2", {}, "Indexers"), h("ul.list", {}, idx.map(i => h("li", {}, h(".grow", {}, h("strong", {}, i.name), h("p.dim.small", {}, `${i.protocol}, ${one(i.searches, "search", "searches")}, ${one(i.grabs, "grab")}, ${i.failed} failed`)),
+        i.paused_until ? h("span.bad", {}, `Off after errors until ${new Date(i.paused_until).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`) : h("span", { class: i.enabled ? "good" : "dim" }, i.enabled ? "Working" : "Turned off"))))),
+      h("section", {}, h("button", { onclick: async () => { await api("POST", "logout").catch(() => {}); start(); } }, `Log out (${me.user})`))];
+  },
+};
+
+function programme(c) {
+  const days = new Map(), today = new Date().toDateString();
+  for (const i of c.items) { const k = new Date(i.date).toDateString(); days.set(k, [...(days.get(k) ?? []), i]); }
+  const tomorrow = new Date(Date.now() + 864e5).toDateString();
+  return [errors(c.errors), days.size ? h("dl.programme", {}, [...days].map(([k, items]) => [
+    h("dt", { class: k === today ? "now" : "" }, k === today ? "Today" : k === tomorrow ? "Tomorrow" : date(k, { weekday: "long" }), h("span", {}, date(k, { day: "numeric", month: "long" }))),
+    h("dd", {}, items.map(i => h(".show", {}, h("span.num.dim", {}, i.kind === "film" ? "Film" : new Date(i.date).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })),
+      h("div", {}, h("strong", {}, i.title), h(".dim.small", {}, i.detail, i.have && h("span.good", {}, " In library"))))))]))
+    : h("p.dim", {}, "Nothing is scheduled in the next seven days.")];
+}
+function download(r, tools) {
+  const part = r.size ? 100 * (1 - r.left / r.size) : 0, item = a => act(async () => { await api("POST", `downloads/item/${r.id}/${a}`); show(); });
+  const drop = retry => async () => { await api("POST", `queue/${r.kind}/${r.queue_id}/drop`, { retry }); show(); };
+  const label = r.labels.length > 1 ? `${r.labels[0]} and ${r.labels.length - 1} more` : r.labels[0];
+  return h("li", {}, h(".grow", {}, h("strong", {}, label ?? r.release), label && h("p.dim.small", {}, r.release),
+      h(".bar", { role: "progressbar", "aria-valuenow": Math.round(part), "aria-label": "Progress" }, h("i", { width: part + "%", class: r.state === "unpacking" ? "go" : "" })),
+      h("p.dim.small.num", {}, `${Math.round(part)}% of ${size(r.size)}, ${r.state}`, r.detail && ` (${r.detail})`), r.problems.map(p => h("p.small.bad", {}, p))),
+    tools && h(".row", {}, r.id != null && r.state !== "unpacking" && [h("button", { onclick: item(r.state === "paused" ? "resume" : "pause") }, r.state === "paused" ? "Resume" : "Pause"), h("button", { onclick: item("top") }, "Move to top")],
+      r.queue_id != null && h("button", { onclick: () => sure("Find a different release?", `This removes “${r.release}”, blocks it and searches again.`, "Remove and search again", drop(true)) }, "Try another"),
+      h("button.danger", { onclick: () => sure("Remove this download?", r.release, "Remove", r.queue_id != null ? drop(false) : async () => { await api("POST", `downloads/item/${r.id}/delete`); show(); }) }, "Remove")));
+}
+function ticket(r) {
+  const open = r.status === "pending";
+  return h("article.ticket", { class: open ? "open" : "" }, poster(r),
+    h(".body", {}, h("h3", {}, r.title), h("p.dim.small", {}, [r.kind === "film" ? "Film" : "Series", r.year, r.kind === "series" && SCOPE[r.scope]].filter(Boolean).join(", ")),
+      h("p.small", {}, `For ${r.people.join(", ") || "a removed friend"}, ${date(r.created * 1000)}`), r.reason && h("p.small", {}, `Reason: ${r.reason}`)),
+    h(".stub", {}, open ? [h("button.main", { onclick: act(async () => { try { await api("POST", `requests/${r.id}/approve`, {}); } finally { show(); } }, `${r.title} approved.`) }, "Approve"),
+      h("button", { onclick: () => decide(r) }, "More options")] : stateOf(r.progress)));
+}
+async function placement(kind) {
+  const o = await api("GET", "options/" + kind);
+  const profile = h("select", {}, o.profiles.map(p => h("option", { value: p.id, selected: p.id === o.profile }, p.name)));
+  const folder = h("select", {}, o.folders.map(f => h("option", { value: f.path, selected: f.path === o.folder }, f.free ? `${f.path} (${size(f.free)} free)` : f.path)));
+  return { fields: [h("label", {}, "Quality", profile), h("label", {}, "Folder", folder)], value: () => ({ profile: +profile.value || null, folder: folder.value || null }) };
+}
+const scopes = v => h("select", {}, Object.entries(SCOPE).map(([k, l]) => h("option", { value: k, selected: k === v }, l)));
+async function decide(r) {
+  try {
+    const p = await placement(r.kind), scope = scopes(r.scope), reason = h("input", { maxLength: 300, placeholder: "Your friend sees this" });
+    const d = modal(h(".stack", {}, h("h2", {}, r.title), h("p", {}, r.overview), r.kind === "series" && h("label", {}, "Seasons", scope), p.fields,
+      h("button.main", { onclick: act(async () => { await api("POST", `requests/${r.id}/approve`, { ...p.value(), scope: r.kind === "series" ? scope.value : null }); d.close(); show(); }, `${r.title} approved.`) }, "Approve"),
+      h("label", {}, "Reason for declining (optional)", reason),
+      h(".row", {}, h("button.danger", { onclick: act(async () => { await api("POST", `requests/${r.id}/decline`, { reason: reason.value }); d.close(); show(); }, "Request declined.") }, "Decline"), h("button", { onclick: () => d.close() }, "Close"))));
+  } catch (e) { lost(e); }
+}
+async function add(t) {
+  try {
+    const p = await placement(t.kind), scope = scopes("all");
+    const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, t.year ?? ""), h("p.small", {}, t.overview))),
+      t.kind === "series" && h("label", {}, "Seasons", scope), p.fields,
+      h(".row", {}, h("button.main", { onclick: act(async () => { await api("POST", "library/" + t.kind, { ref: t.ref, scope: scope.value, ...p.value() }); d.close(); show(); }, `${t.title} added. The search has started.`) }, "Add and search"), h("button", { onclick: () => d.close() }, "Cancel"))));
+  } catch (e) { lost(e); }
+}
+async function title(kind, id) {
+  let t; try { t = await api("GET", `library/${kind}/${id}`); } catch (e) { return lost(e); }
+  const files = h("input", { type: "checkbox" });
+  const season = s => {
+    const eps = t.episodes.filter(e => e.season === s.number).sort((a, b) => b.number - a.number);
+    return h("details", {}, h("summary", {}, s.number ? `Season ${s.number}` : "Specials", h("span.dim.num", {}, `  ${s.have}/${s.total}${s.monitored ? "" : ", not followed"}`)),
+      h(".row", {}, h("button", { onclick: act(async () => { await api("PUT", `library/series/${id}/season/${s.number}`, { on: !s.monitored }); d.close(); title(kind, id); }) }, s.monitored ? "Stop following" : "Follow and search"),
+        h("button", { onclick: () => releases(kind, id, { season: s.number }, `${t.title} season ${s.number}`) }, "Choose release")),
+      h("ul.eps", {}, eps.map(e => h("li", {}, h("span.num.dim", {}, e.number), h("span", {}, e.title, h("span.small", { class: e.have ? "good" : "dim" }, e.have ? "  In library" : e.date ? `  ${date(e.date)}` : "")),
+        !e.have && h("button.plain", { onclick: () => releases(kind, id, { episode: e.id }, `${t.title} S${s.number}E${e.number}`) }, "Choose release")))));
+  };
+  const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.year, size(t.size)].filter(Boolean).join(", ")), stateOf(t.busy ? "downloading" : t.state))), h("p", {}, t.overview),
+    h(".row", {}, h("button.main", { onclick: act(() => api("POST", `library/${kind}/${id}/search`, {}), "Search started.") }, kind === "film" ? "Search now" : "Search all missing"),
+      kind === "film" && h("button", { onclick: () => releases(kind, id, {}, t.title) }, "Choose release"), h("button", { onclick: () => d.close() }, "Close")),
+    kind === "series" && h("div", {}, [...t.seasons].sort((a, b) => (b.number || -1) - (a.number || -1)).map(season)),
+    h("details", {}, h("summary.bad", {}, "Remove from library"), h("label.tick", {}, files, "Also delete the files. This can't be undone."),
+      h("button.danger", { onclick: act(async () => { await api("DELETE", `library/${kind}/${id}?files=${files.checked}`); d.close(); show(); }, `${t.title} removed.`) }, "Remove"))));
+}
+async function releases(kind, id, where, name) {
+  const box = h("div", {}, h("p.dim", { role: "status" }, "Asking all indexers. This can take a minute."));
+  const d = modal(h(".stack", {}, h(".row.apart", {}, h("h2", {}, name), h("button", { onclick: () => d.close() }, "Close")), box));
+  try {
+    const rows = await api("GET", `library/${kind}/${id}/releases?` + new URLSearchParams(where));
+    box.replaceChildren(rows.length ? h("ul.list", {}, rows.slice(0, 100).map(r => h("li", {}, h(".grow", {}, h("strong.small", {}, r.title),
+      h("p.dim.small", {}, [r.quality, size(r.size), one(r.age, "day") + " old", r.indexer, r.languages.join(" and "), r.seeders != null && `${r.seeders} seeders`].filter(Boolean).join(", ")), r.why.map(w => h("p.small.bad", {}, w))),
+      h("button", { class: r.ok ? "main" : "", onclick: act(async () => { await api("POST", `library/${kind}/grab`, { guid: r.guid, indexer_id: r.indexer_id }); d.close(); }, "Sent to the downloader.") }, r.ok ? "Download" : "Download anyway")))) : h("p.dim", {}, "No releases found."));
+  } catch (e) { box.replaceChildren(h("p.note", {}, e.message)); }
+}
+function friend(p) {
+  const put = (body, text) => act(async () => { await api("PUT", "friends/" + p.id, body); show(); }, text);
+  return h("li", {}, h(".grow", {}, h("strong", {}, p.name), h("p.dim.small", {}, [p.active ? null : "Blocked", p.weekly_limit ? `${p.used} of ${p.weekly_limit} used this week` : `${p.used} this week, no limit`, p.auto_approve ? "approved automatically" : null].filter(Boolean).join(", "))),
+    h("button", { onclick: () => {
+      const auto = h("input", { type: "checkbox", checked: !!p.auto_approve }), limit = h("input", { type: "number", min: 0, max: 100, value: p.weekly_limit }), pass = h("input", { type: "password", autocomplete: "new-password", minLength: 10 });
+      const d = modal(h("form.stack", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "friends/" + p.id, { auto_approve: auto.checked, weekly_limit: +limit.value, ...(pass.value && { password: pass.value }) }); d.close(); toast("Changes saved."); show(); } catch (x) { lost(x); } } },
+        h("h2", {}, p.name), h("label.tick", {}, auto, "Approve requests automatically"), h("label", {}, "Requests per week (0 means no limit)", limit), h("label", {}, "New password (leave empty to keep the current one)", pass),
+        h(".row", {}, h("button.main", {}, "Save changes"), h("button", { type: "button", onclick: () => d.close() }, "Cancel"),
+          h("button.danger", { type: "button", onclick: () => { d.close(); sure(`Remove ${p.name}?`, "This removes the account and any requests that are still waiting.", "Remove friend", async () => { await api("DELETE", "friends/" + p.id); show(); }); } }, "Remove friend"))));
+    } }, "Edit"), h("button", { onclick: put({ active: !p.active }, p.active ? `${p.name} is blocked.` : `${p.name} can log in again.`) }, p.active ? "Block" : "Unblock"));
+}
+function invite(f, link) {
+  const note = h("input", { maxLength: 60, placeholder: "Who is it for?" }), auto = h("input", { type: "checkbox" }), limit = h("input", { type: "number", min: 0, max: 100, value: 5 });
+  const d = modal(h("form.stack", { onsubmit: async e => { e.preventDefault(); try { const { code } = await api("POST", "friends/invite", { note: note.value, auto_approve: auto.checked, weekly_limit: +limit.value }); d.close(); show(); showLink(link(code)); } catch (x) { lost(x); } } },
+    h("h2", {}, "Invite a friend"), !f.url && h("p.note", {}, "Set the friends app address in Settings first, so the link is correct."), h("label", {}, "Note for yourself", note), h("label", {}, "Requests per week (0 means no limit)", limit), h("label.tick", {}, auto, "Approve requests automatically"),
+    h(".row", {}, h("button.main", {}, "Create link"), h("button", { type: "button", onclick: () => d.close() }, "Cancel"))));
+}
+function showLink(url) {
+  const d = modal(h(".stack", {}, h("h2", {}, "Invitation link"), h("p.dim", {}, "Works once, for seven days. Send it only to the person it's for."), h("code.link", {}, url),
+    h(".row", {}, navigator.clipboard && h("button.main", { onclick: act(() => navigator.clipboard.writeText(url), "Link copied.") }, "Copy link"), h("button", { onclick: () => d.close() }, "Close"))));
+}
+async function connection(c) {
+  const eng = c.engines.find(e => e.id === c.config.engine) ?? c.engines[0], on = !!c.config.url;
+  const example = { series: 8989, film: 7878, indexers: 9696, downloader: 6789, subtitles: 6767 }[c.role];
+  const f = { url: h("input", { required: true, value: c.config.url ?? "", placeholder: `http://192.168.1.10:${example}` }) };
+  for (const n of eng.needs.slice(1)) f[n] = h("input", { type: n === "username" ? "text" : "password", autocomplete: "off", value: c.config[n] ?? "", placeholder: c.saved.includes(n) ? "Saved" : "" });
+  let place;
+  if (on && (c.role === "series" || c.role === "film")) place = await placement(c.role).catch(() => null);
+  const go = h("button", { class: on ? "" : "main" }, on ? "Save and test" : "Connect");
+  return h(".conn", {}, h(".row.apart", {}, h("h3", {}, eng.label), h("span", { class: on ? "good" : "dim" }, on ? "Connected" : "Not connected")),
+    h("form", { onsubmit: async e => {
+      e.preventDefault(); go.disabled = true;
+      try { const r = await api("PUT", "connections/" + c.role, { engine: eng.id, ...Object.fromEntries(Object.entries(f).map(([k, i]) => [k, i.value.trim()])), ...(place?.value() ?? {}) }); toast(`${eng.label} ${r.version} connected.`); show(); }
+      catch (x) { lost(x); go.disabled = false; }
+    } }, Object.entries(f).map(([k, i]) => h("label", {}, { url: "Address", api_key: "API key", username: "Username", password: "Password" }[k], i)), place?.fields.map((x, i) => (x.firstChild.data = i ? "Default folder" : "Default quality", x)),
+      h(".row", {}, go, on && h("button.plain", { type: "button", onclick: () => sure(`Disconnect ${eng.label}?`, `${eng.label} itself keeps running and nothing in it changes.`, "Disconnect", async () => { await api("DELETE", "connections/" + c.role); show(); }) }, "Disconnect"))));
+}
+addEventListener("hashchange", () => { document.querySelectorAll("dialog").forEach(d => d.close()); show(); });
+shell(); start();

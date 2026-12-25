@@ -1,0 +1,22 @@
+services:
+  huisbios:
+    image: ghcr.io/mangofruitbasket/huisbios:latest
+    container_name: huisbios
+    restart: unless-stopped
+    environment:
+      TZ: Europe/Amsterdam
+      APP_NAME: Huisbios           # shown in both apps
+    ports:
+      - "8700:8700"                # yours: keep it inside your home network
+      - "8701:8701"                # friends: the only port a proxy or tunnel may point to
+    volumes:
+      - huisbios:/config
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  huisbios:
+    name: huisbios

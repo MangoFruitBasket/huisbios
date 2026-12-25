@@ -1,0 +1,52 @@
+# Huisbios
+
+One interface for Sonarr, Radarr, Prowlarr, NZBGet and Bazarr, plus a request app for friends.
+It talks to the apps you already run. It has no access to your media files or to Docker.
+
+## Install on Unraid
+
+1. Add the `huisbios` service and volume from `docker-compose.yml` to your own compose file,
+   or make a new stack with that file.
+2. Run `docker compose up -d`.
+3. Open `http://YOUR-SERVER-IP:8700` straight away and create your owner account.
+   The first person to open it becomes the owner.
+4. Connect your apps in Settings. Use the server's IP address and the port you use in the browser,
+   not `localhost`. The default ports are Sonarr 8989, Radarr 7878, Prowlarr 9696, NZBGet 6789 and Bazarr 6767.
+
+## Friends app
+
+It runs on port 8701. In Settings, enter the address your friends will use. Then go to Requests and
+choose "Invite a friend". A link works once, for seven days.
+
+To reach it from outside, use a reverse proxy or tunnel with HTTPS that points to port **8701 only**.
+Never forward port 8700. With HTTPS, friends can add it to their home screen as an app.
+Your proxy should pass the `X-Forwarded-Proto` header, so the login cookie is marked HTTPS-only.
+
+The app follows the phone's language: Dutch or English.
+
+## Update and back up
+
+- Update: `docker compose pull && docker compose up -d`. Every change on the `main` branch is tested,
+  built and published by GitHub. To go back, use an older tag instead of `latest`.
+- Back up: stop the container, then
+  `docker run --rm -v huisbios:/c -v /mnt/user/backups:/b alpine tar czf /b/huisbios.tgz -C /c .`
+  The backup contains your API keys, so keep it private.
+
+## Replacing an app later (route 2)
+
+Everything outside `server/connectors` is unaware of Sonarr and the others.
+
+1. Write a class that follows `Library`, `Indexers`, `Downloader` or `Subtitles` in `server/connectors/base.py`.
+2. Register it in `ENGINES` in `server/connectors/__init__.py`, next to the existing one.
+3. Add a choice of engine to the connection form (`connection()` in `web/owner/app.js`), which now uses the first one.
+
+Accounts, requests and both interfaces stay as they are.
+
+## Test
+
+```
+pip install -r requirements.txt pytest
+python -m pytest tests
+```
+
+`python -m tests.fakes` starts stand-ins with invented titles, so you can try things without touching your real setup.

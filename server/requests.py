@@ -1,0 +1,137 @@
+"""Requests from friends: rules, approval and progress."""
+from __future__ import annotations
+
+import sqlite3
+import time
+
+from .connectors import ConnectorError
+from .hub import Hub
+from .store import Store
+
+WEEK = 7 * 86400
+
+
+class RequestError(Exception):
+    """code is translated by the friends app; the text is for the owner's interface."""
+
+    def __init__(self, code: str, text: str):
+        super().__init__(text)
+        self.code = code
+
+
+class Requests:
+    def __init__(self, store: Store, hub: Hub):
+        self.store, self.hub = store, hub
+
+    def used(self, user_id: int) -> int:
+        return self.store.one("SELECT COUNT(*) n FROM request_people p JOIN requests r ON r.id=p.request_id "
+                              "WHERE p.user_id=? AND p.created>? AND r.status!='declined'",
+                              user_id, time.time() - WEEK)["n"]
+
+    async def create(self, user: dict, kind: str, ref: str, scope: str) -> dict:
+        have = {t.ref: t for t in await self.hub.titles(kind)}
+        known = have.get(ref)
+        if known and known.state != "partial":
+            raise RequestError("already_there", "This title is already in the library.")
+        if known:
+            scope, title = "all", known
+        else:
+            title = next((t for t in await self.hub.library(kind).lookup(ref) if t.ref == ref), None)
+            if not title:
+                raise RequestError("not_found", "This title can't be found.")
+        if kind == "film":
+            scope = "all"
+        try:
+            with self.store.transaction():
+                mine = self.store.one("SELECT 1 FROM requests r JOIN request_people p ON p.request_id=r.id WHERE "
+                                      "r.ref=? AND p.user_id=? AND r.status IN ('pending','working')", ref, user["id"])
+                if mine:
+                    raise RequestError("already_asked", "You already asked for this.")
+                if user["weekly_limit"] and self.used(user["id"]) >= user["weekly_limit"]:
+                    raise RequestError("limit", "Weekly limit reached.")
+                now = time.time()
+                row = self.store.one("SELECT id FROM requests WHERE ref=? AND status IN ('pending','working')", ref)
+                if row:
+                    rid = row["id"]
+                    # two people, two different wishes: ask for everything
+                    self.store.run("UPDATE requests SET scope='all' WHERE id=? AND scope!=? AND status='pending'",
+                                   rid, scope)
+                else:
+                    rid = self.store.run(
+                        "INSERT INTO requests (kind,ref,title,year,poster,overview,scope,created) VALUES (?,?,?,?,?,?,?,?)",
+                        kind, ref, title.title, title.year, title.poster, title.overview, scope, now).lastrowid
+                self.store.run("INSERT INTO request_people VALUES (?,?,?)", rid, user["id"], now)
+        except sqlite3.IntegrityError:
+            raise RequestError("already_asked", "You already asked for this.") from None
+        if user["auto_approve"]:
+            try:
+                await self.approve(rid)
+            except (ConnectorError, RequestError):
+                pass          # stays in line for the owner
+        return self.store.one("SELECT * FROM requests WHERE id=?", rid)
+
+    async def approve(self, rid: int, scope: str | None = None, profile: int | None = None,
+                      folder: str | None = None) -> None:
+        # claims the request first, so a double tap can't add it twice
+        if not self.store.run("UPDATE requests SET status='working' WHERE id=? AND status='pending'", rid).rowcount:
+            raise RequestError("decided", "This request was already handled.")
+        r = self.store.one("SELECT * FROM requests WHERE id=?", rid)
+        done = False
+        try:
+            library = self.hub.library(r["kind"])
+            self.hub.forget(r["kind"])
+            known = next((t for t in await self.hub.titles(r["kind"]) if t.ref == r["ref"]), None)
+            if known:
+                await library.want_all(known.id)
+            else:
+                await library.add(r["ref"], scope or r["scope"], profile, folder)
+            done = True
+        finally:
+            self.hub.forget(r["kind"])
+            if done:
+                self.store.run("UPDATE requests SET status='approved', decided=? WHERE id=?", time.time(), rid)
+            else:
+                self.store.run("UPDATE requests SET status='pending' WHERE id=?", rid)
+
+    def decline(self, rid: int, reason: str) -> None:
+        if not self.store.run("UPDATE requests SET status='declined', reason=?, decided=? WHERE id=? AND "
+                              "status='pending'", reason, time.time(), rid).rowcount:
+            raise RequestError("decided", "This request was already handled.")
+
+    def withdraw(self, rid: int, user_id: int) -> None:
+        with self.store.transaction():
+            if not self.store.one("SELECT 1 FROM requests r JOIN request_people p ON p.request_id=r.id "
+                                  "WHERE r.id=? AND p.user_id=? AND r.status='pending'", rid, user_id):
+                raise RequestError("decided", "This request was already handled.")
+            self.store.run("DELETE FROM request_people WHERE request_id=? AND user_id=?", rid, user_id)
+            self.store.run("DELETE FROM requests WHERE id=? AND NOT EXISTS "
+                           "(SELECT 1 FROM request_people WHERE request_id=?)", rid, rid)
+
+    async def listing(self, user_id: int | None = None) -> list[dict]:
+        where = "WHERE id IN (SELECT request_id FROM request_people WHERE user_id=?)" if user_id else ""
+        rows = self.store.all(f"SELECT * FROM requests {where} ORDER BY created DESC LIMIT 200",
+                              *([user_id] if user_id else []))
+        known, busy = {}, {}
+        for kind in {r["kind"] for r in rows if r["status"] == "approved"}:
+            try:
+                known[kind] = {t.ref: t for t in await self.hub.titles(kind)}
+                busy[kind] = await self.hub.busy(kind)
+            except ConnectorError:
+                pass
+        for r in rows:
+            r["progress"] = r["status"] if r["status"] != "working" else "pending"
+            if r["status"] == "approved" and r["kind"] in known:
+                t = known[r["kind"]].get(r["ref"])
+                if not t:
+                    r["progress"] = "removed"
+                elif t.id in busy[r["kind"]]:
+                    r["progress"] = "downloading"
+                elif t.state == "partial" and t.have >= t.total and r["scope"] != "all":
+                    r["progress"] = "available"     # every season that was asked for is there
+                else:
+                    r["progress"] = t.state
+            if not user_id:
+                r["people"] = [p["name"] for p in self.store.all(
+                    "SELECT u.name FROM request_people p JOIN users u ON u.id=p.user_id WHERE p.request_id=? "
+                    "ORDER BY p.created", r["id"])]
+        return rows
