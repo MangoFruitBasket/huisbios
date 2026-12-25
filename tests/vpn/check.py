@@ -121,7 +121,7 @@ def check(side: Side):
     web.post("/api/vpn", json={"on": False}).raise_for_status()
     probe = ("import sys;sys.path.insert(0,'.');from server.torrent.boot import PROBE;sys.argv=['x',%r,'127.0.0.1:8700'];exec(PROBE);print('closed')" % side.outside)
     assert side.inside(probe, 101) == "closed"
-    side.inside("import subprocess;subprocess.run('nft delete table inet huisbios || iptables-legacy -F HB_OUT',shell=True,check=True)")
+    side.inside("import subprocess;subprocess.run('nft delete table inet huisbios || XTABLES_LOCKFILE=/tmp/x.lock iptables-legacy -F HB_OUT',shell=True,check=True)")
     probe2 = probe.replace(",'127.0.0.1:8700'", "")
     assert side.inside(probe2, 101) == "closed"
     step("even without the firewall, routing alone keeps it closed")

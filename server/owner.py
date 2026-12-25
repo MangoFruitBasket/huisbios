@@ -17,6 +17,7 @@ from .requests import Requests
 from .store import Store, hash_password
 from .torrent.browse import CATEGORIES, Browser
 from .torrent.vpn import Pia, Vpn, parse_config
+from .usenet.client import Usenet
 from .web import NAME, Door, base_app
 
 Kind = Literal["series", "film"]
@@ -115,6 +116,7 @@ class Address(BaseModel):
     url: str = Field(max_length=300)
 
 
+JobId = Annotated[str, PathParam(pattern=r"^[0-9a-f]{12}$")]
 Hash = Annotated[str, PathParam(pattern=r"^[0-9a-f]{40}$")]
 
 
@@ -135,6 +137,27 @@ class NewTorrent(BaseModel):
     ticket: str | None = None
     magnet: str | None = Field(None, max_length=20_000)
     file: str | None = Field(None, max_length=30_000_000)
+
+
+class NewNzb(BaseModel):
+    ticket: str | None = None
+    file: str | None = Field(None, max_length=150_000_000)
+    name: str = Field("", max_length=400)
+    password: str = Field("", max_length=200)
+
+
+class NewsServer(BaseModel):
+    host: str = Field(pattern=r"^[A-Za-z0-9.-]{1,200}$")
+    port: int = Field(563, ge=1, le=65535)
+    username: str = Field("", max_length=200)
+    password: str = Field("", max_length=200)
+    connections: int = Field(20, ge=1, le=100)
+
+
+class NzbSettings(BaseModel):
+    limit_kb: int | None = Field(None, ge=0, le=10_000_000)
+    precheck: bool | None = None
+    paused: bool | None = None
 
 
 class TorrentFiles(BaseModel):
@@ -175,7 +198,7 @@ def clean_url(url: str) -> str:
     return url
 
 
-def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser):
+def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser, usenet: Usenet):
     app = base_app("owner")
     door = Door(store, "owner", days=30)
     me = Depends(door.user)
@@ -385,11 +408,64 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     @app.get("/api/browse/sources", dependencies=[me])
     async def sources():
         await browser.first_time()
-        return {"categories": list(CATEGORIES), "indexers": [{"id": x["id"], "name": x["name"]} for x in browser.indexers() if x["protocol"] == "torrent" and x["on"]]}
+        return {"categories": list(CATEGORIES)} | {p: [{"id": x["id"], "name": x["name"]} for x in browser.indexers() if x["protocol"] == p and x["on"]]
+                                                   for p in ("torrent", "usenet")}
 
     @app.get("/api/browse", dependencies=[me])
-    async def browse(source: str = "all", q: str = "", category: str = ""):
-        return await browser.browse(source, q.strip()[:200], category)
+    async def browse(source: str = "all", q: str = "", category: str = "", protocol: Literal["torrent", "usenet"] = "torrent"):
+        return await browser.browse(source, q.strip()[:200], category, protocol)
+
+    # NZB files
+    async def nzb_file(body: NewNzb) -> dict:
+        if body.ticket:
+            data, title = await browser.nzb(body.ticket)
+            return {"file": data, "name": title, "password": body.password}
+        if not body.file:
+            raise HTTPException(422, "Choose an NZB file.")
+        return {"file": body.file, "name": body.name, "password": body.password}
+
+    @app.get("/api/nzb", dependencies=[me])
+    async def nzb_list():
+        rows, status = await asyncio.gather(usenet.ask("GET", "/jobs"), usenet.ask("GET", "/status"))
+        return {"rows": rows, "status": status}
+
+    @app.post("/api/nzb", dependencies=[me])
+    async def nzb_add(body: NewNzb):
+        if not usenet.servers():
+            raise HTTPException(409, "Add your Usenet provider first.")
+        return await usenet.ask("POST", "/jobs", json=await nzb_file(body) | {"place": "manual"})      # chosen by hand
+
+    @app.post("/api/nzb/check", dependencies=[me])
+    async def nzb_check(body: NewNzb):
+        return await usenet.ask("POST", "/check", json=await nzb_file(body))
+
+    @app.put("/api/nzb/settings", dependencies=[me])
+    async def nzb_settings(body: NzbSettings):
+        await usenet.change(**body.model_dump(exclude_none=True))
+
+    @app.get("/api/nzb/servers", dependencies=[me])
+    async def news_servers():
+        return [{k: v for k, v in s.items() if k != "password"} for s in usenet.servers()]
+
+    @app.post("/api/nzb/servers", dependencies=[me])
+    async def add_news_server(body: NewsServer):
+        await usenet.save_server(body.model_dump(), None)
+
+    @app.put("/api/nzb/servers/{index}", dependencies=[me])
+    async def change_news_server(index: int, body: NewsServer):
+        await usenet.save_server(body.model_dump(), index)
+
+    @app.delete("/api/nzb/servers/{index}", dependencies=[me])
+    async def remove_news_server(index: int):
+        await usenet.remove_server(index)
+
+    @app.post("/api/nzb/{id}/{action}", dependencies=[me])
+    async def nzb_action(id: JobId, action: Literal["pause", "resume", "top", "retry", "force"]):
+        await usenet.ask("POST", f"/jobs/{id}/{action}")
+
+    @app.delete("/api/nzb/{id}", dependencies=[me])
+    async def nzb_remove(id: JobId):
+        await usenet.ask("DELETE", f"/jobs/{id}")
 
     # indexers
     @app.get("/api/indexers", dependencies=[me])

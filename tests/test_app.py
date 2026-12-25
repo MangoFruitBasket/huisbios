@@ -1,8 +1,11 @@
 """End to end: the real app, on real ports, against the stand-ins."""
+import base64
+import http.server
 import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -11,6 +14,7 @@ import httpx
 import pytest
 
 from tests.fakes import KEY, PORTS
+from tests.news import News, certificate, post
 
 OWNER, FRIENDS = "http://127.0.0.1:28700", "http://127.0.0.1:28701"
 H = {"x-app": "huisbios"}
@@ -27,7 +31,9 @@ def log(name):
 
 @pytest.fixture(scope="module")
 def world(tmp_path_factory):
-    env = os.environ | {"CONFIG_DIR": str(tmp_path_factory.mktemp("config")), "OWNER_PORT": "28700", "FRIENDS_PORT": "28701"}
+    news, downloads = tmp_path_factory.mktemp("news"), tmp_path_factory.mktemp("downloads")
+    env = os.environ | {"CONFIG_DIR": str(tmp_path_factory.mktemp("config")), "OWNER_PORT": "28700", "FRIENDS_PORT": "28701", "DOWNLOADS": str(downloads),
+                        "SSL_CERT_FILE": str(certificate(news)), "NEWS": str(news)}
     root = Path(__file__).parent.parent
     procs = [subprocess.Popen([sys.executable, "-m", m], cwd=root, env=env) for m in ("tests.fakes", "server")]
     for url in (OWNER + "/healthz", FRIENDS + "/healthz", *(f"http://127.0.0.1:{p}/_calls" for p in PORTS.values())):
@@ -232,13 +238,60 @@ def test_torrents_without_the_vpn_part(owner):
     assert [x["source"] for x in owner.get("/api/browse", params={"q": "a"}).json()["items"]] == ["Mine", "Second Indexer", "Second Indexer"]
     assert "Prowlarr connects" in owner.patch(f"/api/indexers/{second['id']}", json={"vpn": True}).text
     owner.patch(f"/api/indexers/{second['id']}", json={"on": False})
-    assert [x["name"] for x in owner.get("/api/browse/sources").json()["indexers"]] == ["Mine"]
+    assert [x["name"] for x in owner.get("/api/browse/sources").json()["torrent"]] == ["Mine"]
     # works without Prowlarr
     old = next(c for c in owner.get("/api/connections").json() if c["role"] == "indexers")["config"]
     owner.delete("/api/connections/indexers")
     assert len(owner.get("/api/browse").json()["items"]) == 1
     owner.put("/api/connections/indexers", json={"engine": "prowlarr", "url": old["url"], "api_key": KEY})
     assert client(FRIENDS).get("/api/torrents").status_code == 404 and client(FRIENDS).get("/api/indexers").status_code == 404
+
+
+def test_nzb(owner, world, tmp_path):
+    content = b"The tide goes out. " * 40_000
+    (tmp_path / "story.txt").write_bytes(content)
+    server = News(Path(world["NEWS"]), 25663)
+    nzb = post([server], [tmp_path / "story.txt"])
+    assert "Add your Usenet provider" in owner.post("/api/nzb", json={"file": base64.b64encode(nzb).decode(), "name": "x"}).text
+    at = {"host": "localhost", "port": 25663, "username": "reader", "password": "secret", "connections": 3}
+    assert "rejected" in owner.post("/api/nzb/servers", json=at | {"password": "wrong"}).text
+    assert owner.post("/api/nzb/servers", json=at).status_code == 200
+    assert owner.put("/api/nzb/servers/0", json=at | {"password": "", "connections": 4}).status_code == 200      # keeps the saved password
+    assert "rejected" in owner.put("/api/nzb/servers/0", json=at | {"password": "", "username": "other"}).text
+    assert owner.get("/api/nzb/servers").json() == [{"host": "localhost", "port": 25663, "username": "reader", "connections": 4}]
+
+    class Site(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b"<caps/>" if "t=caps" in self.path else nzb if "/get" in self.path else (
+                b'<rss xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/"><channel><item><title>A Tide Story</title><pubDate>Fri, 25 Dec 2026 10:00:00 +0000</pubDate>'
+                b'<enclosure url="http://127.0.0.1:25664/get?key=hidden" length="760000" type="application/x-nzb"/><newznab:attr name="grabs" value="12"/><newznab:attr name="password" value="0"/></item></channel></rss>')
+            self.send_response(200)
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+    site = http.server.ThreadingHTTPServer(("127.0.0.1", 25664), Site)
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    assert owner.post("/api/indexers", json={"name": "Shelf", "kind": "newznab", "url": "http://127.0.0.1:25664/api", "api_key": "k", "vpn": False}).status_code == 200
+    r = owner.get("/api/browse", params={"q": "tide", "protocol": "usenet"})
+    hit = next(x for x in r.json()["items"] if x["source"] == "Shelf")
+    assert hit["grabs"] == 12 and not hit["locked"] and hit["size"] == 760000 and "hidden" not in r.text
+    assert "too old" in owner.post("/api/torrents", json={"ticket": hit["ticket"]}).text       # an NZB can't end up in the torrent client
+    assert owner.post("/api/nzb/check", json={"ticket": hit["ticket"]}).json()["state"] == "complete"
+    id = owner.post("/api/nzb", json={"ticket": hit["ticket"]}).json()["id"]
+    for _ in range(100):
+        job = next(j for j in owner.get("/api/nzb").json()["rows"] if j["id"] == id)
+        if job["state"] in ("done", "failed"):
+            break
+        time.sleep(.1)
+    assert job["state"] == "done", job
+    assert (Path(world["DOWNLOADS"]) / "NzbDownloads/Manual downloads/A Tide Story/story.txt").read_bytes() == content
+    assert owner.delete(f"/api/nzb/{id}").status_code == 200 and owner.get("/api/nzb").json()["rows"] == []
+    assert owner.put("/api/nzb/settings", json={"paused": True}).status_code == 200 and owner.get("/api/nzb").json()["status"]["paused"]
+    assert client(FRIENDS).get("/api/nzb").status_code == 404
+    site.shutdown()
 
 
 def test_change_password(owner):

@@ -1,0 +1,245 @@
+"""The NZB engine against a news server of its own, with everything that goes wrong in real life."""
+import random
+import shutil
+import subprocess
+import time
+
+import pytest
+
+sabctools = pytest.importorskip("sabctools")
+from server.usenet import nzb as nzbfile  # noqa: E402
+from server.usenet.engine import Engine, LoginRefused, Server  # noqa: E402
+from tests.news import News, certificate, post  # noqa: E402
+
+pytestmark = pytest.mark.skipif(not all(map(shutil.which, ("rar", "unrar", "par2", "7z"))), reason="needs rar, unrar, par2 and 7z")
+LOGIN = {"host": "localhost", "port": 25563, "username": "reader", "password": "secret", "connections": 6}
+
+
+@pytest.fixture(scope="module")
+def world(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("news")
+    mp = pytest.MonkeyPatch()
+    mp.setenv("SSL_CERT_FILE", str(certificate(folder)))
+    w = type("World", (), {})()
+    w.folder, w.main, w.spare = folder, News(folder, 25563), News(folder, 25564)
+    w.plain = News(folder, 25565, secure=False)
+    w.engine = Engine(folder / "NzbDownloads") if (folder / "NzbDownloads").mkdir() is None else None
+    w.engine.set_servers([LOGIN])
+    w.video = random.Random(1).randbytes(3_000_000)
+    yield w
+    w.engine.close()
+    mp.undo()
+
+
+def upload(world, tmp, name="film.mkv", rar=("-v700k",), par2=("-r20", "-s20000"), content=None):
+    (tmp / name).write_bytes(content or world.video)
+    if rar is not None:
+        subprocess.run(["rar", "a", "-m0", "-ep", "-idq", *rar, "set.rar", name], cwd=tmp, check=True)
+        (tmp / name).unlink()
+    if par2:
+        subprocess.run(["par2", "create", "-q", "-q", *par2, "set.par2", *sorted(p.name for p in tmp.iterdir())], cwd=tmp, check=True, capture_output=True)
+    return sorted(tmp.iterdir())
+
+
+def finish(engine, id, seconds=20):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        j = next(j for j in engine.listing() if j["id"] == id)
+        if j["state"] in ("done", "failed"):
+            return j
+        time.sleep(.05)
+    raise AssertionError((j, engine.status()))
+
+
+def result(engine, j):
+    return {p.name: p.read_bytes() for p in (engine.root / j["result"]).rglob("*") if p.is_file()}
+
+
+def test_normal(world, tmp_path):
+    e = world.engine
+    data = post([world.main], upload(world, tmp_path))
+    world.main.asked.clear()
+    j = finish(e, e.add(data, "My Film (2020).nzb", "manual"))
+    assert j["state"] == "done" and j["result"] == "Manual downloads/My Film (2020)", j
+    assert result(e, j) == {"film.mkv": world.video}
+    bodies = sum(1 for w, _ in world.main.asked if w == "BODY")
+    needed = sum(len(f.segments) for f in nzbfile.parse(data).files if f.blocks in (None, 0))
+    assert bodies == needed and sum(1 for w, _ in world.main.asked if w == "STAT") > needed      # repair files were checked, not downloaded
+    assert not (e.store / j["id"] / "data").exists()
+
+
+def test_places(world, tmp_path):
+    data = post([world.main], upload(world, tmp_path, rar=None, par2=None, content=b"x" * 5000))
+    for place, folder in (("film", "Movie Downloads"), ("series", "TV Downloads"), ("manual", "Manual downloads")):
+        assert finish(world.engine, world.engine.add(data, "P", place))["result"] == f"{folder}/P"
+    assert finish(world.engine, world.engine.add(data, "P", "manual"))["result"] == "Manual downloads/P (2)"
+
+
+def test_repair(world, tmp_path):
+    files = upload(world, tmp_path)
+    data = post([world.main], files, missing=[("set.part2.rar", 3), ("set.part1.rar", 1)], damaged=[("set.part3.rar", 2)])
+    world.main.asked.clear()
+    j = finish(world.engine, world.engine.add(data, "Damaged", "manual"))
+    assert j["state"] == "done" and j["lost"] == 3 and j["verdict"]["state"] == "repairable" and j["verdict"]["missing"] == 2, j
+    assert result(world.engine, j) == {"film.mkv": world.video}
+    total = sum(len(f.segments) for f in nzbfile.parse(data).files)
+    assert sum(1 for w, _ in world.main.asked if w == "BODY") < total       # only as many repair files as needed
+
+
+def test_hidden_names(world, tmp_path):
+    files = upload(world, tmp_path)
+    hidden = {f.name: random.Random(f.name).randbytes(16).hex() for f in files}
+    for subjects in (True, False):
+        data = post([world.main], files, names=hidden, subjects=subjects, missing=[("set.part2.rar", 2)])
+        j = finish(world.engine, world.engine.add(data, "Hidden", "manual"))
+        assert j["state"] == "done", j["message"]
+        assert result(world.engine, j) == {"film.mkv": world.video}
+
+
+def test_meaningless_name_gets_the_title(world, tmp_path):
+    data = post([world.main], upload(world, tmp_path, name="a8f7c6d5e4b3a2918070.mkv"))
+    j = finish(world.engine, world.engine.add(data, "Nice Title", "manual"))
+    assert list(result(world.engine, j)) == ["Nice Title.mkv"]
+
+
+def test_broken_is_not_downloaded(world, tmp_path):
+    files = upload(world, tmp_path, par2=("-r5", "-s20000"))
+    gone = [(f"set.part{n}.rar", p) for n in (1, 2, 3) for p in range(1, 6)]
+    data = post([world.main], files, missing=gone)
+    assert world.engine.check(data)["state"] == "broken"
+    world.main.asked.clear()
+    id = world.engine.add(data, "Broken", "manual")
+    j = finish(world.engine, id)
+    assert j["state"] == "failed" and "15 of" in j["message"] and not any(w == "BODY" for w, _ in world.main.asked), j
+    world.engine.act(id, "force")
+    time.sleep(.2)
+    j = finish(world.engine, id)
+    assert j["state"] == "failed" and "Too much is damaged" in j["message"], j
+    # the missing parts turn up later: only those are downloaded
+    full = nzbfile.parse(data)
+    good = post([world.spare], files)
+    for a, b in zip(full.files, nzbfile.parse(good).files):
+        for (m1, _), (m2, _) in zip(a.segments, b.segments):
+            world.main.articles[m1] = world.spare.articles[m2]
+    world.main.asked.clear()
+    world.engine.act(id, "retry")
+    time.sleep(.2)
+    j = finish(world.engine, id)
+    assert j["state"] == "done" and result(world.engine, j) == {"film.mkv": world.video}, j
+    assert sum(1 for w, _ in world.main.asked if w == "BODY") < 25
+
+
+def test_check(world, tmp_path):
+    files = upload(world, tmp_path)
+    c = world.engine.check(post([world.main], files))
+    assert c["state"] == "complete" and c["missing"] == 0 and c["parts"] > 30
+    assert world.engine.check(post([world.main], files, missing=[("set.part1.rar", 1)]))["state"] == "repairable"
+    with pytest.raises(nzbfile.BadNzb):
+        world.engine.check(b"<html/>")
+
+
+def test_spare_server(world, tmp_path):
+    e = world.engine
+    data = post([world.main, world.spare], upload(world, tmp_path, par2=None), missing=[("set.part1.rar", 2), ("set.part2.rar", 1)], damaged=[("set.part3.rar", 1)])
+    world.spare.asked.clear()
+    e.set_servers([LOGIN, LOGIN | {"port": 25564, "connections": 2}])
+    j = finish(e, e.add(data, "Spare", "manual"))
+    # the damaged part went to the spare too, and there it is the same upload, so it stays damaged there
+    assert j["state"] == "failed" and "1 parts are missing or damaged" in j["message"]
+    assert sum(1 for w, _ in world.spare.asked if w == "BODY") == 3
+    e.set_servers([LOGIN, LOGIN | {"port": 25999}])         # a spare that is switched off holds nothing up
+    j = finish(e, e.add(data, "Spare 2", "manual"))
+    assert j["state"] == "failed"
+    e.set_servers([LOGIN])
+
+
+def test_password(world, tmp_path):
+    files = upload(world, tmp_path, rar=("-hpsesame", "-v900k"), par2=None)
+    e = world.engine
+    assert "needs a password" in finish(e, e.add(post([world.main], files), "Locked", "manual"))["message"]
+    assert "is wrong" in finish(e, e.add(post([world.main], files), "Locked", "manual", "nope"))["message"]
+    assert finish(e, e.add(post([world.main], files), "Locked {{sesame}}.nzb", "manual"))["result"] == "Manual downloads/Locked"
+    assert finish(e, e.add(post([world.main], files, password="sesame"), "Locked", "manual"))["state"] == "done"
+
+
+def test_other_archives(world, tmp_path):
+    a, b, c = (tmp_path / x for x in "abc")
+    for p in (a, b, c):
+        p.mkdir()
+    (a / "file.bin").write_bytes(world.video)
+    subprocess.run(["7z", "a", "-bd", "-v900k", "x.7z", "file.bin"], cwd=a, check=True, capture_output=True)
+    (a / "file.bin").unlink()
+    (b / "file.bin").write_bytes(world.video)
+    subprocess.run(["rar", "a", "-idq", "-m0", "in.rar", "file.bin"], cwd=b, check=True)
+    subprocess.run(["7z", "a", "-tzip", "-bd", "out.zip", "in.rar"], cwd=b, check=True, capture_output=True)
+    (b / "file.bin").unlink(), (b / "in.rar").unlink()
+    # an archive that tries to point outside its folder
+    (c / "evil").symlink_to("/etc")
+    (c / "ok.txt").write_text("fine")
+    subprocess.run(["rar", "a", "-idq", "-ol", "l.rar", "evil", "ok.txt"], cwd=c, check=True)
+    (c / "evil").unlink(), (c / "ok.txt").unlink()
+    e = world.engine
+    for folder, want in ((a, {"file.bin": world.video}), (b, {"file.bin": world.video}), (c, {"ok.txt": b"fine"})):
+        j = finish(e, e.add(post([world.main], sorted(folder.iterdir())), "Archive", "manual"))
+        assert j["state"] == "done" and result(e, j) == want, j
+
+
+def test_only_ssl(world):
+    def why(**change):
+        with pytest.raises((OSError, LoginRefused)) as x:
+            Server(LOGIN | change, 0).connect()
+        return Server.explain(x.value)
+    Server(LOGIN, 0).connect().close()
+    assert "doesn't offer SSL" in why(port=25565)
+    assert "certificate is not valid" in why(host="127.0.0.1")
+    assert "rejected" in why(password="wrong")
+    assert "failed" in why(port=25998)
+
+
+def test_restart_in_the_middle(world, tmp_path):
+    folder = tmp_path / "files"
+    folder.mkdir()
+    data = post([world.main], upload(world, folder, rar=("-v400k",)))
+    root = tmp_path / "root"
+    root.mkdir()
+    world.main.delay = .05
+    first = Engine(root)
+    first.limit = 1200
+    first.set_servers([LOGIN | {"connections": 2}])
+    id = first.add(data, "Again", "series")
+    while first.listing()[0]["done"] < 900_000:
+        time.sleep(.05)
+    first.act(id, "pause")
+    time.sleep(1)
+    before = first.listing()[0]
+    assert before["state"] == "paused" and before["done"] < before["size"]
+    first.close()
+    world.main.asked.clear()
+    second = Engine(root)
+    assert second.listing()[0]["done"] >= before["done"] * .9
+    second.act(id, "resume")
+    second.set_servers([LOGIN])
+    j = finish(second, id)
+    assert result(second, j) == {"film.mkv": world.video} and j["place"] == "TV Downloads"
+    assert sum(1 for w, _ in world.main.asked if w == "BODY") < len(nzbfile.parse(data).files) * 4
+    second.remove(id)
+    assert second.listing() == [] and (root / j["result"] / "film.mkv").exists() and not (second.store / id).exists()
+    second.close()
+    world.main.delay = 0
+
+
+def test_too_many_connections(world, tmp_path):
+    busy = News(world.folder, 25566, most=3)
+    data = post([busy], upload(world, tmp_path))
+    e = world.engine
+    e.set_servers([LOGIN | {"port": 25566, "connections": 12}])
+    assert finish(e, e.add(data, "Busy", "manual"))["state"] == "done"
+    e.set_servers([LOGIN])
+
+
+def test_names():
+    assert nzbfile.file_name('"../../etc/passwd" yEnc (1/1)') == "_.._etc_passwd"
+    assert nzbfile.file_name("some.file.part01.rar (1/20)") == "some.file.part01.rar"
+    assert nzbfile.safe_name("..") == "download" and len(nzbfile.safe_name("é" * 300).encode()) <= 200
+    with pytest.raises(nzbfile.BadNzb):
+        nzbfile.parse(b'<!DOCTYPE nzb [<!ENTITY a "b">]><nzb/>')

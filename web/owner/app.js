@@ -5,7 +5,7 @@ const KIND = { series: "Series", film: "Films" };
 const STATE = { available: "Complete", partial: "Partly there", downloading: "Downloading", wanted: "Missing", unreleased: "Not released yet",
   pending: "Waiting for you", approved: "Approved", declined: "Declined", removed: "Removed from library" };
 const SCOPE = { all: "All seasons", first: "First season", last: "Latest season", future: "Only new episodes" };
-const PAGES = { home: "Home", library: "Library", missing: "Missing", downloads: "Downloads", torrents: "Torrents", requests: "Requests", indexers: "Indexers", settings: "Settings" };
+const PAGES = { home: "Home", library: "Library", missing: "Missing", downloads: "Downloads", torrents: "Torrents", nzb: "NZB", requests: "Requests", indexers: "Indexers", settings: "Settings" };
 const NZB = { torrent: "Torrents", usenet: "NZB" };
 const EXTRA = ["missing", "downloads", "indexers", "settings"];      // behind More on a phone
 let me, turn = 0, poll, libKind = "series";
@@ -28,7 +28,7 @@ const sure = (title, text, label, work) => {
 };
 
 async function start() {
-  clearInterval(poll); sources = browser = null;
+  clearInterval(poll); sources = null; browser = {};
   try { me = await api("GET", "state"); } catch (e) { return root.replaceChildren(h("main.gate", {}, h("p", {}, e.message))); }
   document.title = me.name;
   if (me.user) { frame(); show(); } else gate();
@@ -82,7 +82,7 @@ async function show() {
   };
   $("#main").replaceChildren(h("p.dim", { role: "status" }, "Loading"));
   await fresh(true);
-  const every = { home: 15000, downloads: 4000, torrents: 3000, requests: 30000 }[page];
+  const every = { home: 15000, downloads: 4000, torrents: 3000, nzb: 2000, requests: 30000 }[page];
   if (every && mine === turn) poll = setInterval(() => { if (!document.hidden) { fresh(false); if (page !== "downloads") count(); } }, every);
 }
 
@@ -164,16 +164,27 @@ const views = {
       h("p.dim.num", {}, `${size(list.status.down)}/s down, ${size(list.status.up)}/s up`),
       list.rows.length ? h("ul.list", {}, list.rows.map(torrent)) : h("p.dim", {}, "Nothing here yet. Find something below, or add a link or file.")]));
     // the search box and results stay in place while the rest of the page refreshes
-    browser ??= finder(src);
-    out.push(browser);
+    browser.torrent ??= finder(src, "torrent");
+    out.push(browser.torrent);
     return out;
+  },
+  async nzb() {
+    const [src, d] = await Promise.all([sources ??= api("GET", "browse/sources"), api("GET", "nzb")]), s = d.status, ready = s.servers.length > 0;
+    const set = body => act(async () => { await api("PUT", "nzb/settings", body); show(); });
+    browser.usenet ??= finder(src, "usenet");
+    return [h(".row.apart", {}, h("h1", {}, "NZB"), ready && h(".row", {}, h("button", { onclick: () => nzbLimits(s) }, "Limits"), h("button", { onclick: set({ paused: !s.paused }) }, s.paused ? "Resume all" : "Pause all"), h("button.main", { onclick: () => newNzb() }, "Add NZB"))),
+      !ready ? h("section.empty", {}, h("h2", {}, "Add your Usenet provider"), h("p", {}, "Downloads always use SSL, with a checked certificate."), h("button.main", { onclick: () => editServer() }, "Add provider")) : h("section", {},
+        s.problem && h("p.note", {}, s.problem), s.servers.filter(x => x.problem).map(x => h("p.note", {}, `${x.host}: ${x.problem}`)),
+        h("p.dim.num", {}, s.paused ? `Paused, ${size(s.left)} to go` : `${size(s.speed)}/s, ${size(s.left)} to go, ${size(s.free)} free`),
+        d.rows.length ? h("ul.list", {}, d.rows.map(nzbJob)) : h("p.dim", {}, "Nothing here yet. Find something below, or add an NZB file.")),
+      browser.usenet];
   },
   async indexers(which) {
     const kind = NZB[which] ? which : "torrent", d = await api("GET", "indexers"), rows = d.rows.filter(x => x.protocol === kind);
     return [h(".row.apart", {}, h("h1", {}, kind === "torrent" ? "Torrent indexers" : "NZB indexers"), h(".row", {},
-        d.prowlarr && h("button", { onclick: act(async () => { const { added } = await api("POST", "indexers/prowlarr"); toast(added ? `${one(added, "indexer")} added.` : "Nothing new in Prowlarr."); sources = browser = null; show(); }) }, "Check Prowlarr"),
-        h("button.main", { onclick: () => editIndexer(kind) }, "Add indexer"))),
-      h("section", {}, kind === "usenet" && h("p.dim", {}, "These are ready for when Huisbios downloads NZB files itself. Until then, Sonarr, Radarr and NZBGet do that."),
+        d.prowlarr && h("button", { onclick: act(async () => { const { added } = await api("POST", "indexers/prowlarr"); toast(added ? `${one(added, "indexer")} added.` : "Nothing new in Prowlarr."); sources = null; browser = {}; show(); }) }, "Check Prowlarr"),
+        kind === "usenet" && !d.rows.some(x => x.host === "api.nzbgeek.info") && h("button", { onclick: () => editIndexer("usenet", { geek: true }) }, "Add NZBGeek"), h("button.main", { onclick: () => editIndexer(kind) }, "Add indexer"))),
+      h("section", {}, 
         d.problem && h("p.note", {}, d.problem),
         rows.length ? h("ul.list", {}, rows.map(indexer)) : h("p.dim", {}, "No indexers yet."),
         kind === "torrent" && h("p.dim.small", {}, "The VPN choice is about searching and opening torrent files. The downloads themselves always go through the VPN."))];
@@ -191,17 +202,23 @@ const views = {
           h("button", { onclick: () => showLink(link(i.code)) }, "Show link"), h("button.danger", { onclick: act(async () => { await api("DELETE", "friends/invite/" + i.code); show(); }) }, "Cancel"))))])];
   },
   async settings() {
-    const [list, f] = await Promise.all([api("GET", "connections"), api("GET", "friends")]);
+    const [list, f, news, idx] = await Promise.all([api("GET", "connections"), api("GET", "friends"), api("GET", "nzb/servers"), api("GET", "indexers")]);
+    const geek = idx.rows.find(x => x.host === "api.nzbgeek.info");
     const url = h("input", { value: f.url, placeholder: "https://request.example.com" });
     return [h("h1", {}, "Settings"),
       h("section", {}, h("h2", {}, "Connected apps"), h("p.dim", {}, "In Sonarr, Radarr, Prowlarr and Bazarr the API key is under Settings, General."), await Promise.all(list.map(connection))),
+      h("section", {}, h(".row.apart", {}, h("h2", {}, "Usenet"), h("button", { onclick: () => editServer() }, "Add provider")), h("p.dim", {}, "The first provider does the work. Others fill in what it doesn't have. Always over SSL."),
+        h("ul.list", {}, news.map((x, i) => h("li", {}, h(".grow", {}, h("strong", {}, x.host), h("p.dim.small", {}, `SSL port ${x.port}, ${one(x.connections, "connection")}`)), h("button", { onclick: () => editServer(x, i) }, "Edit"),
+            h("button.danger", { onclick: () => sure(`Remove ${x.host}?`, "Downloads that still need it will wait or fail.", "Remove", async () => { await api("DELETE", "nzb/servers/" + i); show(); }) }, "Remove"))),
+          h("li", {}, h(".grow", {}, h("strong", {}, "NZBGeek"), h("p.dim.small", {}, "Searches for NZB files. Needs your API key.")), h("span", { class: geek ? "good" : "dim" }, geek ? "Connected" : "Not connected"), h("button", { onclick: () => editIndexer("usenet", { geek: true, id: geek?.id }) }, geek ? "Change key" : "Add key")))),
       h("section", {}, h("h2", {}, "Friends app"), h("p.dim", {}, "The address your friends use. It goes into invitation links."),
         h("form.row", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "friends/address", { url: url.value }); toast("Address saved."); } catch (x) { lost(x); } } }, h("label.grow", {}, "Address", url), h("button", {}, "Save address"))),
       h("section", {}, h("h2", {}, "Your account"), h(".row", {}, h("button", { onclick: changePassword }, "Change password"), h("button", { onclick: async () => { await api("POST", "logout").catch(() => {}); start(); } }, `Log out (${me.user})`)))];
   },
 };
 
-let sources, browser;
+let sources, browser = {};
+const GEEK = "https://api.nzbgeek.info/api";
 const VPN = { on: "Connected", connecting: "Connecting", waiting: "Not connected, trying again", off: "Turned off", unavailable: "Not available" };
 function vpnBox(v) {
   const s = v.setup, flip = on => act(async () => { await api("POST", "vpn", { on }); show(); });
@@ -217,24 +234,24 @@ function vpnBox(v) {
     v.port_error && h("p.small", {}, `${v.port_error} Downloading works without an open port, but may be slower.`));
 }
 function indexer(x) {
-  const change = body => act(async () => { await api("PATCH", "indexers/" + x.id, body); sources = browser = null; show(); });
+  const change = body => act(async () => { await api("PATCH", "indexers/" + x.id, body); sources = null; browser = {}; show(); });
   const how = !x.direct ? "Through Prowlarr for now, with Prowlarr's own connection" : x.home ? `${x.host}, on your own network` : x.vpn ? `${x.host}, through the VPN` : `${x.host}, your normal connection`;
   return h("li", {}, h(".grow", {}, h("strong", {}, x.name), h("p.dim.small", {}, how)), h("span", { class: x.on ? "good" : "dim" }, x.on ? "On" : "Off"),
     h(".row", {}, x.direct && !x.home && h("button", { onclick: change({ vpn: !x.vpn }) }, x.vpn ? "Don't use VPN" : "Use VPN"),
       !x.direct && x.suggest && h("button", { onclick: () => editIndexer(x.protocol, x) }, "Connect without Prowlarr"),
       h("button", { onclick: change({ on: !x.on }) }, x.on ? "Turn off" : "Turn on"),
-      h("button.danger", { onclick: () => sure(`Remove ${x.name}?`, x.direct ? "You need its address and key to add it again." : "It stays in Prowlarr itself.", "Remove", async () => { await api("DELETE", "indexers/" + x.id); sources = browser = null; show(); }) }, "Remove")));
+      h("button.danger", { onclick: () => sure(`Remove ${x.name}?`, x.direct ? "You need its address and key to add it again." : "It stays in Prowlarr itself.", "Remove", async () => { await api("DELETE", "indexers/" + x.id); sources = null; browser = {}; show(); }) }, "Remove")));
 }
 function editIndexer(protocol, x) {
-  const name = h("input", { required: true, maxLength: 60, value: x?.name ?? "" }), url = h("input", { required: true, placeholder: "https://", value: x?.suggest ?? "", autocomplete: "off" }), key = h("input", { type: "password", autocomplete: "off" });
+  const name = h("input", { required: true, maxLength: 60, value: x?.geek ? "NZBGeek" : x?.name ?? "" }), url = h("input", { required: true, placeholder: "https://", value: x?.geek ? GEEK : x?.suggest ?? "", autocomplete: "off" }), key = h("input", { type: "password", autocomplete: "off" });
   const kind = h("select", {}, protocol === "usenet" ? h("option", { value: "newznab" }, "Newznab") : [h("option", { value: "torznab" }, "Torznab: can search"), h("option", { value: "rss" }, "RSS: a list of the latest")]);
   const vpn = h("input", { type: "checkbox", checked: protocol !== "usenet" }), keyed = h("label", {}, "API key", key), error = h("p.bad", { role: "alert" }), go = h("button.main", {}, "Test and save");
   kind.addEventListener("change", () => keyed.hidden = kind.value === "rss");
   const d = modal(h("form.stack", { onsubmit: async e => {
     e.preventDefault(); go.disabled = true; error.textContent = "";
-    try { await api(x ? "PUT" : "POST", "indexers" + (x ? "/" + x.id : ""), { name: name.value.trim(), kind: kind.value, url: url.value, api_key: key.value.trim(), vpn: vpn.checked }); d.close(); toast("Indexer works and is saved."); sources = browser = null; show(); }
+    try { await api(x?.id ? "PUT" : "POST", "indexers" + (x?.id ? "/" + x.id : ""), { name: name.value.trim(), kind: kind.value, url: url.value, api_key: key.value.trim(), vpn: vpn.checked }); d.close(); toast("Indexer works and is saved."); sources = null; browser = {}; show(); }
     catch (err) { error.textContent = err.message; go.disabled = false; }
-  } }, h("h2", {}, x ? `Connect ${x.name} without Prowlarr` : "Add indexer"), x && h("p.dim", {}, "Prowlarr doesn't share API keys. You find yours on the indexer's own website, under your account."),
+  } }, h("h2", {}, x?.geek ? "Add NZBGeek" : x ? `Connect ${x.name} without Prowlarr` : "Add indexer"), x?.geek ? h("p.dim", {}, "You find your API key on nzbgeek.info, in your account.") : x && h("p.dim", {}, "Prowlarr doesn't share API keys. You find yours on the indexer's own website, under your account."),
     h("label", {}, "Name", name), h("label", {}, "Type", kind), h("label", {}, "Address", url), keyed, h("label.tick", {}, vpn, "Use the VPN for this indexer"), error,
     h(".row", {}, go, h("button", { type: "button", onclick: () => d.close() }, "Cancel"))));
 }
@@ -285,7 +302,7 @@ function newTorrent(found) {
     try {
       const body = {};
       if (found) body.ticket = found.ticket;
-      else if (file.files[0]) body.file = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(",")[1] ?? ""); r.onerror = no; r.readAsDataURL(file.files[0]); });
+      else if (file.files[0]) body.file = await readFile(file.files[0]);
       else body.magnet = magnet.value.trim();
       await api("POST", "torrents", body); d.close(); toast("Torrent added."); show();
     } catch (x) { error.textContent = x.message ?? "This file can't be read."; go.disabled = false; }
@@ -299,23 +316,65 @@ function limits(s) {
     h("h2", {}, "Limits"), h("label", {}, "Download speed in MB/s (0 means no limit)", down), h("label", {}, "Upload speed in MB/s (0 means no limit)", up), h("label", {}, "Stop sharing at this ratio (0 means keep sharing)", ratio), h("label", {}, "Downloads at the same time", active),
     h(".row", {}, h("button.main", {}, "Save limits"), h("button", { type: "button", onclick: () => d.close() }, "Cancel"))));
 }
-function finder(src) {
-  const box = h("div"), q = h("input", { type: "search", placeholder: "Leave empty to browse the latest", "aria-label": "Search torrents" });
-  const from = h("select", { "aria-label": "Indexer" }, h("option", { value: "all" }, "All indexers"), src.indexers.map(x => h("option", { value: x.id }, x.name)));
+const JOB = { queued: "waiting", checking: "checking if it's complete", downloading: "downloading", paused: "paused", verifying: "checking the files", repairing: "repairing", unpacking: "unpacking", done: "finished", failed: "failed" };
+function nzbJob(j) {
+  const busy = ["checking", "verifying", "repairing", "unpacking"].includes(j.state), ended = ["done", "failed"].includes(j.state), part = busy ? j.stage : j.size ? 100 * j.done / j.size : 0;
+  const item = a => act(async () => { await api("POST", `nzb/${j.id}/${a}`); show(); });
+  return h("li", {}, h(".grow", {}, h("strong", {}, j.name), !ended && h(".bar", { role: "progressbar", "aria-valuenow": Math.round(part), "aria-label": "Progress" }, h("i", { width: part + "%", class: ["verifying", "repairing", "unpacking"].includes(j.state) ? "go" : "" })),
+      h("p.dim.small.num", {}, j.state === "done" ? `${size(j.size)}, saved in ${j.result}` : [`${Math.floor(part)}%${busy ? "" : ` of ${size(j.size)}`}`, JOB[j.state], j.lost > 0 && `${one(j.lost, "part")} damaged or missing`].filter(Boolean).join(", ")),
+      j.message && h("p.small", { class: j.state === "failed" ? "bad" : "" }, j.message)),
+    h(".row", {}, j.state === "failed" ? [h("button", { onclick: item("retry") }, "Try again"), j.verdict?.state === "broken" && h("button", { onclick: item("force") }, "Download anyway")]
+      : !ended && ["queued", "checking", "downloading", "paused"].includes(j.state) && [h("button", { onclick: item(j.state === "paused" ? "resume" : "pause") }, j.state === "paused" ? "Resume" : "Pause"), j.state === "queued" && h("button", { onclick: item("top") }, "Move to top")],
+      h("button", { class: ended ? "" : "danger", onclick: ended ? act(async () => { await api("DELETE", "nzb/" + j.id); show(); }) : () => sure("Remove this download?", j.name, "Remove", async () => { await api("DELETE", "nzb/" + j.id); show(); }) }, ended ? "Clear" : "Remove")));
+}
+const VERDICT = { complete: v => ["good", `Complete: all ${v.parts} parts are there.`], repairable: v => ["", `${v.missing} of ${v.parts} parts are missing, but it can be repaired.`],
+  unclear: v => ["", `${v.missing} of ${v.parts} parts are missing. The names are disguised, so it's unclear if it can be repaired.`], broken: v => ["bad", `Broken: ${v.missing} of ${v.parts} parts are missing, more than can be repaired.`] };
+const readFile = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(",")[1] ?? ""); r.onerror = () => no(new Error("This file can't be read.")); r.readAsDataURL(f); });
+function newNzb(found) {
+  const file = h("input", { type: "file", accept: ".nzb", required: !found }), pass = h("input", { autocomplete: "off", placeholder: "Usually not needed" }), said = h("p", { role: "status" });
+  const go = h("button.main", {}, "Start download"), look = h("button", { type: "button", onclick: () => run("nzb/check", v => { const [c, t] = VERDICT[v.state](v); said.className = c; said.textContent = t; }) }, "Check first");
+  const run = async (path, then) => {
+    if (!found && !file.files[0]) return file.reportValidity();
+    go.disabled = look.disabled = true; said.className = "dim"; said.textContent = path.endsWith("check") ? "Asking the news server for every part." : "";
+    try { then(await api("POST", path, found ? { ticket: found.ticket, password: pass.value } : { file: await readFile(file.files[0]), name: file.files[0].name, password: pass.value })); }
+    catch (x) { said.className = "bad"; said.textContent = x.message; } finally { go.disabled = look.disabled = false; }
+  };
+  const d = modal(h("form.stack", { onsubmit: e => { e.preventDefault(); run("nzb", () => { d.close(); toast("NZB added."); show(); }); } }, h("h2", {}, found ? found.title : "Add NZB"),
+    found ? h("p.dim", {}, [found.source, size(found.size), found.date && date(found.date)].filter(Boolean).join(", ")) : h("label", {}, "NZB file", file), h("label", {}, "Password of the archive", pass),
+    h("p.dim.small", {}, "Saved in Manual downloads."), said, h(".row", {}, go, look, h("button", { type: "button", onclick: () => d.close() }, "Cancel"))));
+}
+function nzbLimits(s) {
+  const speed = h("input", { type: "number", min: 0, step: "any", value: s.limit_kb / 1024 }), pre = h("input", { type: "checkbox", checked: s.precheck });
+  const d = modal(h("form.stack", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "nzb/settings", { limit_kb: Math.round(speed.value * 1024), precheck: pre.checked }); d.close(); toast("Limits saved."); show(); } catch (x) { lost(x); } } },
+    h("h2", {}, "Limits"), h("label", {}, "Download speed in MB/s (0 means no limit)", speed), h("label.tick", {}, pre, "Check that an NZB is complete before downloading it"), h(".row", {}, h("button.main", {}, "Save limits"), h("button", { type: "button", onclick: () => d.close() }, "Cancel"))));
+}
+function editServer(x, index) {
+  const f = { host: h("input", { required: true, value: x?.host ?? "", placeholder: "news.example.com", autocomplete: "off" }), port: h("input", { type: "number", required: true, min: 1, max: 65535, value: x?.port ?? 563 }), username: h("input", { value: x?.username ?? "", autocomplete: "off" }),
+    password: h("input", { type: "password", autocomplete: "off", placeholder: x ? "Saved" : "" }), connections: h("input", { type: "number", required: true, min: 1, max: 100, value: x?.connections ?? 20 }) };
+  const label = { host: "Server", port: "SSL port", username: "Username", password: "Password", connections: "Connections" }, error = h("p.bad", { role: "alert" }), go = h("button.main", {}, "Test and save");
+  const d = modal(h("form.stack", { onsubmit: async e => {
+    e.preventDefault(); go.disabled = true; error.textContent = "";
+    try { await api(x ? "PUT" : "POST", "nzb/servers" + (x ? "/" + index : ""), { host: f.host.value.trim(), port: +f.port.value, username: f.username.value.trim(), password: f.password.value, connections: +f.connections.value }); d.close(); toast("Provider works and is saved."); show(); }
+    catch (err) { error.textContent = err.fields?.includes("host") ? "Enter only the server's name, like news.example.com" : err.message; go.disabled = false; }
+  } }, h("h2", {}, x ? x.host : "Add Usenet provider"), Object.entries(f).map(([k, i]) => h("label", {}, label[k], i)), h("p.dim.small", {}, "Your provider tells you how many connections you may use."), error, h(".row", {}, go, h("button", { type: "button", onclick: () => d.close() }, "Cancel"))));
+}
+function finder(src, protocol) {
+  const box = h("div"), q = h("input", { type: "search", placeholder: "Leave empty to browse the latest", "aria-label": protocol === "torrent" ? "Search torrents" : "Search NZB files" });
+  const from = h("select", { "aria-label": "Indexer" }, h("option", { value: "all" }, "All indexers"), src[protocol].map(x => h("option", { value: x.id }, x.name)));
   const cat = h("select", { "aria-label": "Category" }, h("option", { value: "" }, "Everything"), src.categories.map(c => h("option", { value: c }, c[0].toUpperCase() + c.slice(1))));
-  const sort = h("select", { "aria-label": "Order", onchange: () => draw() }, h("option", { value: "" }, "As found"), h("option", { value: "seeds" }, "Most seeds"), h("option", { value: "size" }, "Largest first"), h("option", { value: "date" }, "Newest first"));
+  const sort = h("select", { "aria-label": "Order", onchange: () => draw() }, h("option", { value: "" }, "As found"), protocol === "torrent" ? h("option", { value: "seeds" }, "Most seeds") : h("option", { value: "grabs" }, "Most downloaded"), h("option", { value: "size" }, "Largest first"), h("option", { value: "date" }, "Newest first"));
   let rows = null, errors = [];
   const draw = () => {
     if (!rows) return;
     const k = sort.value, list = k ? [...rows].sort((a, b) => k === "date" ? (b.date ?? "").localeCompare(a.date ?? "") : (b[k] ?? -1) - (a[k] ?? -1)) : rows;
-    box.replaceChildren(...errors.map(e => h("p.note", {}, e)), list.length ? h("ul.list", {}, list.map(r => h("li", {}, h(".grow", {}, h("strong", {}, r.title), h("p.dim.small.num", {}, [size(r.size), r.seeds != null && `${one(r.seeds, "seed")}, ${r.leeches ?? 0} downloading`, r.date && date(r.date), r.source].filter(Boolean).join(", "))),
-      h("button", { onclick: () => newTorrent(r) }, "Download")))) : h("p.dim", {}, "Nothing found."));
+    box.replaceChildren(...errors.map(e => h("p.note", {}, e)), list.length ? h("ul.list", {}, list.map(r => h("li", {}, h(".grow", {}, h("strong", {}, r.title), h("p.dim.small.num", {}, [size(r.size), r.seeds != null && `${one(r.seeds, "seed")}, ${r.leeches ?? 0} downloading`, r.grabs != null && protocol === "usenet" && `${r.grabs} downloads`, r.locked && "password", r.date && date(r.date), r.source].filter(Boolean).join(", "))),
+      h("button", { onclick: () => protocol === "torrent" ? newTorrent(r) : newNzb(r) }, "Download")))) : h("p.dim", {}, "Nothing found."));
   };
   const go = h("button.main", {}, "Search");
-  return h("section", {}, h(".row.apart", {}, h("h2", {}, "Find torrents"), h("a", { href: "#indexers/torrent" }, "Indexers")),
-    !src.indexers.length ? h("p.dim", {}, "Add an indexer first, or connect Prowlarr in Settings to bring yours in.") : h("form.row.filters", { onsubmit: async e => {
+  return h("section", {}, h(".row.apart", {}, h("h2", {}, protocol === "torrent" ? "Find torrents" : "Find NZB files"), h("a", { href: "#indexers/" + protocol }, "Indexers")),
+    !src[protocol].length ? h("p.dim", {}, "Add an indexer first, or connect Prowlarr in Settings to bring yours in.") : h("form.row.filters", { onsubmit: async e => {
       e.preventDefault(); go.disabled = true; box.replaceChildren(h("p.dim", { role: "status" }, "Searching. This can take a minute."));
-      try { ({ items: rows, errors } = await api("GET", "browse?" + new URLSearchParams({ source: from.value, q: q.value, category: cat.value }))); draw(); } catch (x) { if (x.status === 401) start(); box.replaceChildren(h("p.note", {}, x.message)); } finally { go.disabled = false; }
+      try { ({ items: rows, errors } = await api("GET", "browse?" + new URLSearchParams({ source: from.value, q: q.value, category: cat.value, protocol }))); draw(); } catch (x) { if (x.status === 401) start(); box.replaceChildren(h("p.note", {}, x.message)); } finally { go.disabled = false; }
     } }, q, from, cat, sort, go), box);
 }
 function programme(c) {
@@ -444,7 +503,7 @@ async function connection(c) {
   return h(".conn", {}, h(".row.apart", {}, h("h3", {}, eng.label), h("span", { class: on ? "good" : "dim" }, on ? "Connected" : "Not connected")),
     h("form", { onsubmit: async e => {
       e.preventDefault(); go.disabled = true;
-      try { const r = await api("PUT", "connections/" + c.role, { engine: eng.id, ...Object.fromEntries(Object.entries(f).map(([k, i]) => [k, i.value.trim()])), ...(place?.value() ?? {}) }); sources = browser = null; toast(`${eng.label} ${r.version} connected.`); show(); }
+      try { const r = await api("PUT", "connections/" + c.role, { engine: eng.id, ...Object.fromEntries(Object.entries(f).map(([k, i]) => [k, i.value.trim()])), ...(place?.value() ?? {}) }); sources = null; browser = {}; toast(`${eng.label} ${r.version} connected.`); show(); }
       catch (x) { lost(x); go.disabled = false; }
     } }, Object.entries(f).map(([k, i]) => h("label", {}, { url: "Address", api_key: "API key", username: "Username", password: "Password" }[k], i)), place?.fields.map((x, i) => (x.firstChild.data = i ? "Default folder" : "Default quality", x)),
       h(".row", {}, go, on && h("button.plain", { type: "button", onclick: () => sure(`Disconnect ${eng.label}?`, `${eng.label} itself keeps running and nothing in it changes.`, "Disconnect", async () => { await api("DELETE", "connections/" + c.role); show(); }) }, "Disconnect"))));

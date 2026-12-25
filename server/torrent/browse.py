@@ -14,6 +14,7 @@ import httpx
 
 from ..connectors import ConnectorError
 from ..hub import Hub
+from ..usenet.client import Usenet
 from .vpn import Vpn
 
 ATTR = ("{http://torznab.com/schemas/2015/feed}attr", "{http://www.newznab.com/DTD/2010/feeds/attributes/}attr")
@@ -64,7 +65,8 @@ def parse_feed(data: bytes) -> list[dict]:
             date = None
         seeds, peers = number(attr.get("seeders")), number(attr.get("peers"))
         out.append({"title": (i.findtext("title") or "Untitled").strip()[:400], "magnet": magnet, "url": web, "date": date, "seeds": seeds,
-                    "leeches": max(peers - (seeds or 0), 0) if peers is not None else None,
+                    "leeches": max(peers - (seeds or 0), 0) if peers is not None else None, "grabs": number(attr.get("grabs")),
+                    "locked": (attr.get("password") or "0") not in ("0", ""),
                     "size": number(attr.get("size")) or number(i.findtext("size")) or number(enclosure.get("length") if enclosure is not None else None) or 0})
     return out
 
@@ -81,8 +83,8 @@ class Browser:
     only Prowlarr can read for now; those go once Huisbios can read them itself.
     """
 
-    def __init__(self, hub: Hub, vpn: Vpn):
-        self.hub, self.vpn = hub, vpn
+    def __init__(self, hub: Hub, vpn: Vpn, usenet: Usenet):
+        self.hub, self.vpn, self.usenet = hub, vpn, usenet
         self.found: dict[str, tuple[float, dict]] = {}      # links can contain keys, so the browser only gets a ticket
         self.coming_in = asyncio.Lock()
 
@@ -207,9 +209,9 @@ class Browser:
             rows = parse_feed(await self.read(x, add_query(x["url"], **extra)))
         return [r | {"source": x["name"], "vpn": x["vpn"]} for r in rows]
 
-    async def browse(self, source: str, query: str, category: str) -> dict:
+    async def browse(self, source: str, query: str, category: str, protocol: str = "torrent") -> dict:
         number_ = CATEGORIES.get(category)
-        chosen = [x for x in self.indexers() if x["protocol"] == "torrent" and (x["on"] if source == "all" else x["id"] == source)]
+        chosen = [x for x in self.indexers() if x["protocol"] == protocol and (x["on"] if source == "all" else x["id"] == source)]
         if not chosen:
             raise ConnectorError("There is no indexer to search. Add one, or turn one on, under Indexers.")
         jobs, names = [], []
@@ -220,7 +222,7 @@ class Browser:
         bridge = [x["prowlarr_id"] for x in chosen if x["kind"] == "prowlarr"]
         if bridge:
             async def through_prowlarr():
-                return await self.hub.use("indexers").search(query, number_, bridge)
+                return await self.hub.use("indexers").search(query, number_, bridge, protocol)
             jobs.append(through_prowlarr())
             names.append("Prowlarr")
         rows, errors = [], []
@@ -231,21 +233,35 @@ class Browser:
                 raise r
             else:
                 rows += r
-        rows.sort(key=(lambda r: -(r["seeds"] or 0)) if query else (lambda r: r["date"] or ""), reverse=not query)
+        if query and protocol == "torrent":
+            rows.sort(key=lambda r: -(r["seeds"] or 0))
+        else:
+            rows.sort(key=lambda r: r["date"] or "", reverse=True)
         now = time.monotonic()
         self.found = {k: v for k, v in self.found.items() if v[0] > now}
         out = []
         for r in rows[:300]:
             ticket = secrets.token_urlsafe(9)
-            self.found[ticket] = (now + 3600, r)
-            out.append({k: r.get(k) for k in ("title", "source", "size", "seeds", "leeches", "date")} | {"ticket": ticket})
+            self.found[ticket] = (now + 3600, r | {"protocol": protocol})
+            out.append({k: r.get(k) for k in ("title", "source", "size", "seeds", "leeches", "date", "grabs", "locked")} | {"ticket": ticket})
         return {"items": out, "errors": errors}
 
-    async def add(self, ticket: str) -> str:
+    def result(self, ticket: str, protocol: str) -> dict:
         hit = self.found.get(ticket)
-        if not hit:
+        if not hit or hit[1]["protocol"] != protocol:
             raise ConnectorError("This result is too old. Search again.")
-        r = hit[1]
+        return hit[1]
+
+    async def nzb(self, ticket: str) -> tuple[str, str]:
+        """The NZB file behind a result, and its title."""
+        r = self.result(ticket, "usenet")
+        got = await self.open(r["url"], r.get("vpn", False)) if r.get("url") else {}
+        if not got.get("data"):
+            raise ConnectorError("This result has no download link.")
+        return got["data"], r["title"]
+
+    async def add(self, ticket: str) -> str:
+        r = self.result(ticket, "torrent")
         got = {"magnet": r["magnet"]} if r.get("magnet") else None
         if r.get("url"):
             try:

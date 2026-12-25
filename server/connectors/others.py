@@ -60,15 +60,15 @@ class Prowlarr(Indexers):
                         "on": bool(i.get("enable")), "suggest": suggest})
         return out
 
-    async def search(self, query: str, category: int | None = None, only: list[int] | None = None) -> list[dict]:
-        """Torrents only. Without a query, most indexers answer with their latest."""
-        params = {"query": query, "type": "search", "indexerIds": only or [-2], "limit": 200}
+    async def search(self, query: str, category: int | None = None, only: list[int] | None = None, protocol: str = "torrent") -> list[dict]:
+        """Without a query, most indexers answer with their latest."""
+        params = {"query": query, "type": "search", "indexerIds": only or [-2 if protocol == "torrent" else -1], "limit": 200}
         if category:
             params["categories"] = [category]
         rows = await self.api.call("GET", "/api/v1/search", params=params, timeout=120)
         out = []
         for r in rows:
-            if r.get("protocol") != "torrent":
+            if r.get("protocol") != protocol:
                 continue
             magnet, url = r.get("magnetUrl"), r.get("downloadUrl")
             if magnet and not magnet.startswith("magnet:"):     # Prowlarr wraps magnets in a link of its own
@@ -79,7 +79,7 @@ class Prowlarr(Indexers):
             if url and "/download?" in url and "apikey=" in url:
                 url = self.own(url)
             out.append({"title": r["title"], "source": r.get("indexer"), "size": r.get("size") or 0, "seeds": r.get("seeders"),
-                        "leeches": r.get("leechers"), "date": r.get("publishDate"), "magnet": magnet, "url": url})
+                        "leeches": r.get("leechers"), "date": r.get("publishDate"), "grabs": r.get("grabs"), "vpn": protocol == "torrent", "magnet": magnet, "url": url})
         return out
 
     def own(self, url: str) -> str:

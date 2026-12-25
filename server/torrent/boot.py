@@ -15,6 +15,7 @@ import base64
 import ipaddress
 import json
 import os
+import secrets
 import signal
 import socket
 import struct
@@ -24,7 +25,7 @@ import threading
 import time
 from pathlib import Path
 
-WEB, AGENT, GROUP = 99, 101, 100
+WEB, AGENT, USENET, GROUP = 99, 101, 102, 100
 TUNNEL, TABLE = "wg0", "51"
 RUN = Path("/tmp/huisbios")
 MARK = "0x4842"                  # on packets that WireGuard has encrypted; needs NET_ADMIN to set
@@ -170,6 +171,8 @@ class Boot:
         # user, so they are stopped by address, also long after the tunnel is closed.
         self.used: list[str] = []
         self.stopping = False
+        self.usenet: subprocess.Popen | None = None
+        self.usenet_env = {"USENET_KEY": secrets.token_hex(16), "USENET_SOCKET": str(RUN / "agent" / "usenet.sock")}
 
     # rules
     def close_everything(self) -> None:
@@ -279,6 +282,12 @@ class Boot:
                "DOWNLOADS": os.environ.get("DOWNLOADS", "/downloads"), "AGENT_SOCKET": str(RUN / "agent" / "agent.sock")}
         self.agent = subprocess.Popen([sys.executable, "-m", "server.torrent.agent"], env=env, umask=0o002, **as_user(AGENT))
 
+    def start_usenet(self) -> None:
+        """NZB downloads use the normal connection, over SSL. As its own user it can't read the settings."""
+        env = {"PATH": os.environ["PATH"], "HOME": "/tmp", "TMPDIR": "/tmp", "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1",
+               "DOWNLOADS": os.environ.get("DOWNLOADS", "/downloads")} | self.usenet_env
+        self.usenet = subprocess.Popen([sys.executable, "-m", "server.usenet.agent"], env=env, umask=0o002, **as_user(USENET))
+
     def stop_agent(self) -> None:
         if not self.agent:
             return
@@ -294,6 +303,9 @@ class Boot:
         while not self.stopping:
             time.sleep(3)
             with self.lock:
+                if self.usenet and self.usenet.poll() is not None and not self.stopping:
+                    print("NZB downloader stopped unexpectedly, starting it again.", flush=True)
+                    self.start_usenet()
                 if not self.address or self.stopping:
                     continue
                 age = self.handshake()
@@ -391,7 +403,7 @@ def main(boot: Boot | None = None) -> int:
     os.umask(0o007)
     (RUN / "agent").mkdir(parents=True, exist_ok=True)
     os.chmod(RUN, 0o750)
-    os.chmod(RUN / "agent", 0o770)
+    os.chmod(RUN / "agent", 0o1770)         # sticky: the clients can't replace each other's socket
     os.environ["XTABLES_LOCKFILE"] = str(RUN / "xtables.lock")
 
     boot = boot or Boot()
@@ -405,7 +417,8 @@ def main(boot: Boot | None = None) -> int:
             boot.problem = str(e)
     print(boot.problem or f"VPN lock active ({boot.firewall.name}).", flush=True)
     boot.listen()
-    web = subprocess.Popen(command, env=os.environ | {"TORRENTS": "on", "HOME": "/tmp"}, umask=0o077, **as_user(WEB))
+    boot.start_usenet()
+    web = subprocess.Popen(command, env=os.environ | {"TORRENTS": "on", "HOME": "/tmp"} | boot.usenet_env, umask=0o077, **as_user(WEB))
 
     def stop(*_):
         web.terminate()
@@ -414,8 +427,13 @@ def main(boot: Boot | None = None) -> int:
     threading.Thread(target=boot.watch, daemon=True).start()
     code = web.wait()
     boot.stopping = True
+    boot.usenet.terminate()
     if boot.firewall:
         boot.down()
+    try:
+        boot.usenet.wait(10)
+    except subprocess.TimeoutExpired:
+        boot.usenet.kill()
     return max(code, 0)
 
 

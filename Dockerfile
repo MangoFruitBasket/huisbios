@@ -5,7 +5,8 @@ RUN gcc -shared -fPIC -O2 -Wall -Wextra -Werror -o /huisbios-dns.so /dns.c -ldl 
 
 FROM python:3.13-slim
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
-RUN apt-get update && apt-get install -y --no-install-recommends iproute2 iptables nftables wireguard-tools && rm -rf /var/lib/apt/lists/*
+# unrar is not free software in Debian's sense, so it is in a separate part of their archive
+RUN sed -i "s/^Components: main$/Components: main non-free/" /etc/apt/sources.list.d/debian.sources && apt-get update && apt-get install -y --no-install-recommends iproute2 iptables nftables wireguard-tools 7zip unrar && rm -rf /var/lib/apt/lists/*
 WORKDIR /srv
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt

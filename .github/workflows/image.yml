@@ -20,13 +20,19 @@ jobs:
           python-version: "3.13"
       - name: Test the app
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q wireguard-tools nftables
+          sudo apt-get update -q && sudo apt-get install -y -q wireguard-tools nftables par2 rar unrar 7zip
           pip install -r requirements.txt pytest
           python -m pytest -q tests
       - name: Build
         run: |
           echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
           docker build --pull --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t huisbios:test .
+      - name: The unpackers are in the image
+        run: |
+          docker run --rm --read-only --tmpfs /tmp huisbios:test sh -ec '
+            unrar | grep -q "UNRAR 7"
+            cd /tmp && echo hello > a && 7z a -bd x.7z a > /dev/null && rm a && 7z x -bd x.7z > /dev/null && grep hello a
+            python -c "import server.usenet.agent"' 2>&1 | grep hello
       - name: Settings survive deleting the container
         run: |
           sudo mkdir -p /srv/config && sudo chown 99:100 /srv/config

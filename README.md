@@ -2,7 +2,7 @@
 
 One interface for Sonarr, Radarr, Prowlarr, NZBGet and Bazarr, plus a request app for friends.
 It talks to the apps you already run. It has no access to your media files or to Docker. It also has a
-torrent client that only works through a VPN.
+torrent client that only works through a VPN, and an NZB downloader that only works over SSL.
 
 ## Install on Unraid
 
@@ -47,8 +47,22 @@ What does not go through the VPN: searches with indexers where you turned the VP
 through Prowlarr (Prowlarr makes those connections itself), logging in to your VPN provider, and one request to api.ipify.org to show your own address. Set `IP_CHECK: ""` under
 `environment` to turn that last one off.
 
-Don't want torrents? Remove the `user`, `cap_add` and `sysctls` lines and the `/downloads` line from the
-compose file. Everything else keeps working, without any special rights.
+Don't want torrents? Remove the `user`, `cap_add` and `sysctls` lines from the compose file. Everything
+else, including NZB, keeps working without any special rights.
+
+## NZB
+
+Add your Usenet provider under Settings, and NZBGeek or another indexer to search. Connections always use SSL
+with a checked certificate; there is no setting to turn that off. NZB downloads use your normal connection,
+not the VPN.
+
+- **Check:** before downloading, the news server is asked for every part. An NZB that is too incomplete to
+  repair is not downloaded, unless you choose "Download anyway". "Check first" does the same without downloading.
+- **Repair:** finished files are verified with par2. Repair files are only downloaded when needed.
+- **Unpack:** RAR, 7z and ZIP, also with a password. Archives and repair files are removed afterwards.
+
+Finished downloads go to `NzbDownloads` in the `Downloads` folder, with the same three folders as torrents.
+Unfinished ones are kept in its hidden `.huisbios` folder and continue after a restart.
 
 ## Indexers
 
@@ -99,7 +113,7 @@ Accounts, requests and both interfaces stay as they are.
 ## Test
 
 ```
-pip install -r requirements.txt pytest
+pip install -r requirements.txt pytest      # NZB tests also need rar, unrar, par2 and 7z
 python -m pytest tests
 ```
 

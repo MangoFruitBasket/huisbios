@@ -146,9 +146,9 @@ class Indexers(Connector):
     async def details(self) -> list[dict]:
         return []
 
-    async def search(self, query: str, category: int | None = None, only: list[int] | None = None) -> list[dict]:
-        """Torrents: title, source, size, seeds, leeches, date, magnet and url."""
-        raise ConnectorError("This app can't search for torrents.")
+    async def search(self, query: str, category: int | None = None, only: list[int] | None = None, protocol: str = "torrent") -> list[dict]:
+        """Results: title, source, size, seeds, leeches, date, magnet and url."""
+        raise ConnectorError("This app can't search.")
 
 
 class Subtitles(Connector):
