@@ -25,20 +25,30 @@ def sh(*a, stdin=None):
     return subprocess.run(a, input=stdin, capture_output=True, text=True, check=True).stdout.strip()
 
 
-def watch(victim: str):
+def watch(gateway: str):
+    """Counts everything that arrives on the normal network, whatever address it claims to come from."""
     sh("nft", "-f", "-", stdin=f"""
 table inet lab {{
+  set seen {{ type ipv4_addr . ipv4_addr . inet_proto; flags dynamic; size 1000; }}
   chain in {{
     type filter hook prerouting priority -400; policy accept;
-    iifname "eth0" ip saddr {victim} udp dport {WG_PORT} counter accept
-    iifname "eth0" ip saddr {victim} counter comment "leak"
+    iifname != "eth0" accept
+    meta nfproto ipv6 accept
+    ip saddr {gateway} accept
+    udp dport {WG_PORT} accept
+    icmp type destination-unreachable counter accept comment "tunnel is closed, says Linux to the VPN server"
+    counter comment "leak"
+    add @seen {{ ip saddr . ip daddr . ip protocol }}
   }}
 }}""")
 
 
 def leaks() -> int:
-    line = next(x for x in sh("nft", "list", "chain", "inet", "lab", "in").splitlines() if "leak" in x)
-    return int(line.split("packets ")[1].split()[0])
+    line = next(x for x in sh("nft", "list", "chain", "inet", "lab", "in").splitlines() if '"leak"' in x)
+    n = int(line.split("packets ")[1].split()[0])
+    if n:
+        print(sh("nft", "list", "set", "inet", "lab", "seen"), file=sys.stderr)
+    return n
 
 
 def dns():
@@ -113,8 +123,8 @@ def follow(session):
         time.sleep(.5)
 
 
-def serve(victim: str):
-    watch(victim)
+def serve(gateway: str):
+    watch(gateway)
     threading.Thread(target=dns, daemon=True).start()
     session = seed()
     threading.Thread(target=follow, args=(session,), daemon=True).start()

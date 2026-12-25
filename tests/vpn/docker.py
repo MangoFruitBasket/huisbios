@@ -70,10 +70,15 @@ def main(firewall):
     file.write_text(json.dumps({"services": {"huisbios": service}, "networks": {"hb": {"external": True}}}))
     sh("docker", "compose", "-f", str(file), "up", "-d")
     mine = ip("huisbios")
+    gateway = sh("docker", "network", "inspect", "-f", "{{range .IPAM.Config}}{{.Gateway}}{{end}}", "hb")
     sh("docker", "run", "-d", "--name", "lab", "--network", "hb", "--user", "0", "--cap-add", "NET_ADMIN", "-v", f"{ROOT}/tests:/srv/tests:ro",
-       "-e", f"LAB_PRIVATE={keys[0]}", "-e", f"LAB_CLIENT={pubs[1]}", IMAGE, "python", "-m", "tests.vpn.lab", "serve", mine)
+       "-e", f"LAB_PRIVATE={keys[0]}", "-e", f"LAB_CLIENT={pubs[1]}", IMAGE, "python", "-m", "tests.vpn.lab", "serve", gateway)
     sh("sudo", "nft", "-f", "-", stdin=f"""table inet hbtrap {{ chain c {{ type filter hook prerouting priority -400; policy accept;
-        iifname "br-{net}" ip saddr {mine} ip daddr != {ip('lab')} tcp sport != {{ 8700, 8701 }} counter
+        iifname != "br-{net}" accept
+        ip saddr {ip('lab')} accept
+        ip daddr {ip('lab')} accept
+        ip saddr {mine} tcp sport {{ 8700, 8701 }} accept
+        meta nfproto ipv4 counter log prefix "HBLEAK "
         }}
         }}""")
     for _ in range(60):
@@ -96,6 +101,8 @@ def main(firewall):
         show = "nft list ruleset; iptables-legacy -nvL; ip rule; ip route show table 51; ip addr show wg0; ip -s link show wg0; wg show; cat /proc/net/tcp; grep -E 'TcpExt|IpExt' /proc/net/netstat; sysctl net.ipv4.conf.all.rp_filter net.ipv4.conf.wg0.rp_filter; cat /proc/net/ip_mr_vif; grep -H . /proc/sys/net/ipv4/conf/*/rp_filter"
         for n, c in (("huisbios", show), ("lab", "wg show; ip route; ip -s link show wg0; cat /proc/net/tcp")):
             r = subprocess.run(["docker", "exec", n, "sh", "-c", c], capture_output=True, text=True)
+            if n == "lab":
+                print(subprocess.run("sudo dmesg | grep HBLEAK | tail -20; docker exec lab nft list table inet lab", shell=True, capture_output=True, text=True).stdout)
             print(f"--- inside {n}\n{r.stdout[-7000:]}{r.stderr[-500:]}")
         for n in ("huisbios", "lab"):
             r = subprocess.run(["docker", "logs", n], capture_output=True, text=True)

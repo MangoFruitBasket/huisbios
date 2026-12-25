@@ -82,12 +82,12 @@ class Nft:
     def setup(self):
         run("nft", "-f", "-", stdin=NFT)
 
-    def allow(self, address: str | None, port: int | None, server: tuple | None):
+    def allow(self, addresses: list[str], port: int | None, server: tuple | None):
         lines = [f"flush set inet huisbios {x}" for x in ("inside", "ports", "server")]
         if server:
             lines.append(f"add element inet huisbios server {{ {server[0]} . {server[1]} }}")
-        if address:
-            lines.append(f"add element inet huisbios inside {{ {address} }}")
+        if addresses:
+            lines.append(f"add element inet huisbios inside {{ {', '.join(addresses)} }}")
         if port:
             lines.append(f"add element inet huisbios ports {{ {port} }}")
         run("nft", "-f", "-", stdin="\n".join(lines))
@@ -98,22 +98,20 @@ class Iptables:
     name = "iptables"
     HEAD = "*filter\n:HB_OUT - [0:0]\n:HB_IN - [0:0]\n"
 
-    def rules(self, address, port, server):
+    def rules(self, addresses, port, server):
         out = [f"-A HB_OUT -m mark --mark {MARK} -d {server[0]} -p udp --dport {server[1]} -j RETURN"] if server else []
         out += [f"-A HB_OUT -m owner --uid-owner {AGENT} -o {TUNNEL} -j RETURN",
                 f"-A HB_OUT -m owner --uid-owner {AGENT} -j DROP"]
-        if address:
-            out.append(f"-A HB_OUT -s {address} ! -o {TUNNEL} -j DROP")
+        out += [f"-A HB_OUT -s {a} ! -o {TUNNEL} -j DROP" for a in addresses]
         out.append(f"-A HB_IN -i {TUNNEL} -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN")
         if port:
             out += [f"-A HB_IN -i {TUNNEL} -p {p} --dport {port} -j RETURN" for p in ("tcp", "udp")]
         out.append(f"-A HB_IN -i {TUNNEL} -j DROP")
-        if address:
-            out.append(f"-A HB_IN -d {address} -j DROP")
+        out += [f"-A HB_IN -d {a} -j DROP" for a in addresses]
         return self.HEAD + "\n".join(out) + "\nCOMMIT\n"
 
     def setup(self):
-        self.allow(None, None, None)
+        self.allow([], None, None)
         run("ip6tables-legacy-restore", "-n", stdin=f"*filter\n:HB_OUT - [0:0]\n-A HB_OUT -m owner --uid-owner {AGENT} -j DROP\nCOMMIT\n")
         for tool in ("iptables-legacy", "ip6tables-legacy"):
             self.jump(tool, "OUTPUT", "HB_OUT")
@@ -126,8 +124,8 @@ class Iptables:
         except Refused:
             run(tool, "-I", chain, "1", "-j", target)
 
-    def allow(self, address, port, server):
-        run("iptables-legacy-restore", "-n", stdin=self.rules(address, port, server))     # replaces both chains in one go
+    def allow(self, addresses, port, server):
+        run("iptables-legacy-restore", "-n", stdin=self.rules(addresses, port, server))     # replaces both chains in one go
 
 
 def as_user(uid: int):
@@ -168,6 +166,9 @@ class Boot:
         self.dns = ""
         self.port: int | None = None
         self.server: tuple | None = None
+        # Linux sends goodbyes for connections whose program is already gone. Those belong to no
+        # user, so they are stopped by address, also long after the tunnel is closed.
+        self.used: list[str] = []
         self.stopping = False
 
     # rules
@@ -220,12 +221,16 @@ class Boot:
             if self.problem:
                 raise Refused(self.problem)
             self.down()
+            if any(c["address"] == x.split("/")[0] for x in run("ip", "-4", "-o", "addr").split()):
+                raise Refused("The VPN gave an address that this server already uses. Try again.")
+            self.used = [a for a in self.used if a != c["address"]][-50:] + [c["address"]]
             self.firewall.setup()        # from scratch each time, whatever happened before
+            self.firewall.allow(self.used, None, None)
             self.prove()
             try:
                 self.make_tunnel(c)
                 self.server = (c["endpoint"], c["endpoint_port"])
-                self.firewall.allow(c["address"], None, self.server)
+                self.firewall.allow(self.used, None, self.server)
                 run("ip", "addr", "add", c["address"] + "/32", "dev", TUNNEL)
                 run("ip", "link", "set", TUNNEL, "mtu", "1380", "up")
                 run("ip", "-4", "rule", "add", "from", c["address"], "lookup", TABLE, "priority", "101")
@@ -253,9 +258,10 @@ class Boot:
                     pass
             self.address = self.port = self.server = None
             try:
-                self.firewall.allow(None, None, None)
+                self.firewall.allow(self.used, None, None)
             except Refused:
                 self.firewall.setup()
+                self.firewall.allow(self.used, None, None)
 
     def open_port(self, port) -> None:
         if not isinstance(port, int) or not 1024 <= port <= 65535:
@@ -263,7 +269,7 @@ class Boot:
         with self.lock:
             if not self.address:
                 raise Refused("The VPN is off.")
-            self.firewall.allow(self.address, port, self.server)
+            self.firewall.allow(self.used, port, self.server)
             self.port = port
 
     # torrent client
