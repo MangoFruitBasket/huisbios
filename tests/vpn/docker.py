@@ -93,6 +93,10 @@ def main(firewall):
     try:
         check(side)
     except BaseException:
+        show = "nft list ruleset; iptables-legacy -nvL; ip rule; ip route show table 51; ip addr show wg0; ip -s link show wg0; wg show; cat /proc/net/tcp; grep -E 'TcpExt|IpExt' /proc/net/netstat; sysctl net.ipv4.conf.all.rp_filter net.ipv4.conf.wg0.rp_filter; cat /proc/net/ip_mr_vif; grep -H . /proc/sys/net/ipv4/conf/*/rp_filter"
+        for n, c in (("huisbios", show), ("lab", "wg show; ip route; ip -s link show wg0; cat /proc/net/tcp")):
+            r = subprocess.run(["docker", "exec", n, "sh", "-c", c], capture_output=True, text=True)
+            print(f"--- inside {n}\n{r.stdout[-7000:]}{r.stderr[-500:]}")
         for n in ("huisbios", "lab"):
             r = subprocess.run(["docker", "logs", n], capture_output=True, text=True)
             print(f"--- {n}\n{r.stdout[-3000:]}{r.stderr[-3000:]}")
