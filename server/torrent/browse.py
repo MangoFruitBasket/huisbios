@@ -14,6 +14,7 @@ import httpx
 
 from ..connectors import ConnectorError
 from ..hub import Hub
+from ..sites import Sites
 from ..usenet.client import Usenet
 from .vpn import Vpn
 
@@ -79,14 +80,15 @@ def add_query(url: str, **extra) -> str:
 class Browser:
     """Your indexers. They are stored in Huisbios.
 
-    kind: rss, torznab or newznab talk to the site directly. "prowlarr" is a bridge for sites that
-    only Prowlarr can read for now; those go once Huisbios can read them itself.
+    kind: rss, torznab or newznab talk to the site directly. "site" reads the pages of a site without
+    a feed (see sites.py). "prowlarr" is a bridge for what only Prowlarr can read.
     """
 
     def __init__(self, hub: Hub, vpn: Vpn, usenet: Usenet):
         self.hub, self.vpn, self.usenet = hub, vpn, usenet
         self.found: dict[str, tuple[float, dict]] = {}      # links can contain keys, so the browser only gets a ticket
         self.coming_in = asyncio.Lock()
+        self.sites = Sites(hub.store, self.fetch)
 
     # the list
     def indexers(self) -> list[dict]:
@@ -126,6 +128,20 @@ class Browser:
                 except ConnectorError as e:
                     return str(e)
         return ""
+
+    async def fetch(self, url: str, vpn: bool, headers: dict) -> bytes:
+        return base64.b64decode((await self.open(url, vpn, headers)).get("data", ""))
+
+    async def put_site(self, site: str, url: str, vpn: bool) -> None:
+        """Adds a site from the list, after reading its latest page as a test."""
+        d = next((d for d in await self.sites.listing() if d["id"] == site), None)
+        if not d or url not in d["links"]:
+            raise ConnectorError("This site is not in the list.")
+        if not await self.sites.search(site, url, vpn, "", None) and not await self.sites.search(site, url, vpn, str(time.localtime().tm_year), None):
+            raise ConnectorError("The site answered, but there were no torrents to read on it. Try another address, or another site.")
+        # what came in through Prowlarr for the same site isn't needed any more
+        rows = [r for r in self.indexers() if r.get("site") != site and not (r["kind"] == "prowlarr" and r["name"].casefold() == d["name"].casefold())]
+        self.store([*rows, {"id": secrets.token_hex(4), "name": d["name"], "protocol": "torrent", "kind": "site", "site": site, "url": url, "vpn": vpn, "on": True}])
 
     async def test(self, x: dict) -> dict:
         """Tries the address as given and with /api behind it, and returns the version that works."""
@@ -167,15 +183,15 @@ class Browser:
         self.store([r for r in self.indexers() if r["id"] != id])
 
     # reading
-    async def open(self, url: str, vpn: bool) -> dict:
+    async def open(self, url: str, vpn: bool, headers: dict | None = None) -> dict:
         """Through the VPN when that was chosen. If the VPN is off this fails: it never falls back."""
         for _ in range(6):
             if url.startswith("magnet:"):
                 return {"magnet": url}
             if vpn and not at_home(url):
-                return await self.vpn.ask("POST", "/fetch", json={"url": url})
+                return await self.vpn.ask("POST", "/fetch", json={"url": url, "headers": headers or {}})
             try:
-                async with httpx.AsyncClient(timeout=60, trust_env=False, headers={"user-agent": "Mozilla/5.0 Huisbios"}) as web:
+                async with httpx.AsyncClient(timeout=60, trust_env=False, headers={"user-agent": "Mozilla/5.0 Huisbios"} | (headers or {})) as web:
                     async with web.stream("GET", url) as r:
                         if r.is_redirect:
                             target = urljoin(url, r.headers.get("location", ""))
@@ -204,6 +220,10 @@ class Browser:
         if x["kind"] == "rss":
             words = query.casefold().split()
             rows = [r for r in parse_feed(await self.read(x, x["url"])) if all(w in r["title"].casefold() for w in words)]
+        elif x["kind"] == "site":
+            rows = await self.sites.search(x["site"], x["url"], x["vpn"], query, category)
+            # a page on the internet may not make Huisbios open something on your own network
+            rows = [r | {"site": x["site"], "home": x["url"]} for r in rows if not r["url"] or at_home(x["url"]) or not at_home(r["url"]) or r["magnet"]]
         else:
             extra = {"t": "search", "q": query} | ({"cat": category} if category else {}) | ({"apikey": x["api_key"]} if x.get("api_key") else {})
             rows = parse_feed(await self.read(x, add_query(x["url"], **extra)))
@@ -275,9 +295,12 @@ class Browser:
     async def torrent_of(self, r: dict) -> dict:
         """The magnet link or torrent file behind a result."""
         got = {"magnet": r["magnet"]} if r.get("magnet") else None
-        if r.get("url"):
+        if r.get("url") and not (r.get("site") and got):       # a site's magnet link is enough
             try:
-                got = await self.open(r["url"], r.get("vpn", True))
+                url = await self.sites.link(r["site"], r["home"], r.get("vpn", True), r["url"]) if r.get("site") else r["url"]
+                if r.get("site") and not url.startswith("magnet:") and at_home(url) and not at_home(r["home"]):
+                    raise ConnectorError("This result points to an address that can't be used.")
+                got = await self.open(url, r.get("vpn", True))
             except ConnectorError:
                 if not got:
                     raise

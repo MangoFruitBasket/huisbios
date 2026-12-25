@@ -180,6 +180,12 @@ class Indexer(BaseModel):
     vpn: bool = True
 
 
+class NewSite(BaseModel):
+    site: str = Field(max_length=100)
+    url: str = Field(max_length=300)
+    vpn: bool = True
+
+
 class IndexerSwitch(BaseModel):
     on: bool | None = None
     vpn: bool | None = None
@@ -494,6 +500,14 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     @app.post("/api/indexers", dependencies=[me])
     async def add_indexer(body: Indexer):
         await browser.put(body.model_dump() | {"url": clean_url(body.url)})
+
+    @app.get("/api/sites", dependencies=[me])
+    async def site_list():
+        return await browser.sites.listing()
+
+    @app.post("/api/sites", dependencies=[me])
+    async def add_site(body: NewSite):
+        await browser.put_site(body.site, body.url, body.vpn)
 
     @app.post("/api/indexers/prowlarr", dependencies=[me])
     async def from_prowlarr():

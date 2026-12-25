@@ -69,10 +69,13 @@ Unfinished ones are kept in its hidden `.huisbios` folder and continue after a r
 Indexers are stored in Huisbios. You can add Torznab, Newznab (NZB) and RSS addresses, and choose for each
 whether it goes through the VPN. An indexer set to VPN never falls back to your normal connection.
 
-If Prowlarr is connected, its indexers are brought in the first time you open the page. They work right
-away, but through Prowlarr. For Torznab and Newznab ones, "Connect without Prowlarr" makes them
-independent; you need the API key from the indexer's website. Sites that only Prowlarr can read keep
-needing it until Huisbios can read them itself.
+Torrent sites without such an address are under `Add from list`. The list and the descriptions of the pages come
+from the [Prowlarr project](https://github.com/Prowlarr/Indexers); your server downloads them and renews them every
+day. Only public sites without a login are in it. A site that wants proof that you are human can't be read.
+
+If Prowlarr is connected, its indexers are brought in the first time you open the page, and work through Prowlarr.
+You can replace them one by one: Torznab and Newznab ones with "Connect without Prowlarr" and the API key from the
+indexer's website, other sites from the list.
 
 ## Series without Sonarr
 
@@ -146,4 +149,4 @@ that touch the connection; `tools/needs_vpn_test.sh` decides. Put `[vpn]` in a c
 
 ## License
 
-GPL-3.0, see `LICENSE`. The rules in `server/series` come from [Sonarr](https://github.com/Sonarr/Sonarr), by Team Sonarr and contributors, which has the same license.
+GPL-3.0, see `LICENSE`. The way `server/sites.py` applies site descriptions follows [Prowlarr](https://github.com/Prowlarr/Prowlarr), also GPL-3.0. The rules in `server/series` come from [Sonarr](https://github.com/Sonarr/Sonarr), by Team Sonarr and contributors, which has the same license.

@@ -35,7 +35,7 @@ def world(tmp_path_factory):
     guide = f"http://127.0.0.1:{PORTS['guide']}"
     env = os.environ | {"CONFIG_DIR": str(tmp_path_factory.mktemp("config")), "OWNER_PORT": "28700", "FRIENDS_PORT": "28701", "DOWNLOADS": str(downloads),
                         "SSL_CERT_FILE": str(certificate(news)), "NEWS": str(news),
-                        "SERIES_DIR": str(series), "TVMAZE_URL": guide, "XEM_URL": guide + "/map"}
+                        "SERIES_DIR": str(series), "TVMAZE_URL": guide, "XEM_URL": guide + "/map", "SITE_LISTS": f"http://127.0.0.1:1/x http://127.0.0.1:{PORTS['prowlarr']}/_sites.zip"}
     root = Path(__file__).parent.parent
     procs = [subprocess.Popen([sys.executable, "-m", m], cwd=root, env=env) for m in ("tests.fakes", "server")]
     for url in (OWNER + "/healthz", FRIENDS + "/healthz", *(f"http://127.0.0.1:{p}/_calls" for p in PORTS.values())):
@@ -257,6 +257,19 @@ def test_torrents_without_the_vpn_part(owner):
     assert len(owner.get("/api/browse").json()["items"]) == 1
     owner.put("/api/connections/indexers", json={"engine": "prowlarr", "url": old["url"], "api_key": KEY})
     assert client(FRIENDS).get("/api/torrents").status_code == 404 and client(FRIENDS).get("/api/indexers").status_code == 404
+
+
+def test_site_without_a_feed(owner):
+    sites = owner.get("/api/sites").json()
+    assert [(s["id"], s["name"], s["guarded"]) for s in sites] == [("harbour", "Harbour", True)]          # the one with a login isn't offered
+    link = sites[0]["links"][0]
+    assert owner.post("/api/sites", json={"site": "harbour", "url": "http://elsewhere.example/", "vpn": False}).status_code == 502
+    r = owner.post("/api/sites", json={"site": "harbour", "url": link, "vpn": False})
+    assert r.status_code == 200, r.text
+    row = next(x for x in owner.get("/api/indexers").json()["rows"] if x["kind"] == "site")
+    found = owner.get("/api/browse", params={"source": row["id"], "q": "night ferry"}).json()
+    assert [i["title"] for i in found["items"]] == ["Night Ferry S01E02 1080p WEB-GRP", "Night Ferry S01E01 1080p WEB-GRP"] and not found["errors"]
+    owner.delete(f"/api/indexers/{row['id']}")
 
 
 def test_nzb(owner, world, tmp_path):

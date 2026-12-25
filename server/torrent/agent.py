@@ -52,6 +52,7 @@ class Settings(BaseModel):
 
 class Fetch(BaseModel):
     url: str = Field(max_length=4000)
+    headers: dict[str, str] = {}
 
 
 class Pia(BaseModel):
@@ -266,7 +267,8 @@ def build(c: Client) -> FastAPI:
     async def fetch(body: Fetch):
         """Opens a web address through the VPN. Used for feeds and torrent files."""
         url = body.url
-        async with httpx.AsyncClient(timeout=30, trust_env=False, headers={"user-agent": "Mozilla/5.0 Huisbios"}) as web:
+        extra = {k: v for k, v in body.headers.items() if k.lower() not in ("host", "cookie") and "\n" not in k + v}
+        async with httpx.AsyncClient(timeout=30, trust_env=False, headers={"user-agent": "Mozilla/5.0 Huisbios"} | extra) as web:
             for _ in range(6):
                 if url.startswith("magnet:"):
                     return {"magnet": url}

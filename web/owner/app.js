@@ -184,7 +184,7 @@ const views = {
     const kind = NZB[which] ? which : "torrent", d = await api("GET", "indexers"), rows = d.rows.filter(x => x.protocol === kind);
     return [h(".row.apart", {}, h("h1", {}, kind === "torrent" ? "Torrent indexers" : "NZB indexers"), h(".row", {},
         d.prowlarr && h("button", { onclick: act(async () => { const { added } = await api("POST", "indexers/prowlarr"); toast(added ? `${one(added, "indexer")} added.` : "Nothing new in Prowlarr."); sources = null; browser = {}; show(); }) }, "Check Prowlarr"),
-        kind === "usenet" && !d.rows.some(x => x.host === "api.nzbgeek.info") && h("button", { onclick: () => editIndexer("usenet", { geek: true }) }, "Add NZBGeek"), h("button.main", { onclick: () => editIndexer(kind) }, "Add indexer"))),
+        kind === "usenet" && !d.rows.some(x => x.host === "api.nzbgeek.info") && h("button", { onclick: () => editIndexer("usenet", { geek: true }) }, "Add NZBGeek"), kind === "torrent" && h("button.main", { onclick: () => siteList(rows) }, "Add from list"), h("button", { class: kind === "torrent" ? "" : "main", onclick: () => editIndexer(kind) }, kind === "torrent" ? "Add by address" : "Add indexer"))),
       h("section", {}, 
         d.problem && h("p.note", {}, d.problem),
         rows.length ? h("ul.list", {}, rows.map(indexer)) : h("p.dim", {}, "No indexers yet."),
@@ -272,9 +272,30 @@ function indexer(x) {
   const how = !x.direct ? "Through Prowlarr for now, with Prowlarr's own connection" : x.home ? `${x.host}, on your own network` : x.vpn ? `${x.host}, through the VPN` : `${x.host}, your normal connection`;
   return h("li", {}, h(".grow", {}, h("strong", {}, x.name), h("p.dim.small", {}, how)), h("span", { class: x.on ? "good" : "dim" }, x.on ? "On" : "Off"),
     h(".row", {}, x.direct && !x.home && h("button", { onclick: change({ vpn: !x.vpn }) }, x.vpn ? "Don't use VPN" : "Use VPN"),
+      !x.direct && x.protocol === "torrent" && !x.suggest && h("button", { onclick: () => siteList([]) }, "Find in the list"),
       !x.direct && x.suggest && h("button", { onclick: () => editIndexer(x.protocol, x) }, "Connect without Prowlarr"),
       h("button", { onclick: change({ on: !x.on }) }, x.on ? "Turn off" : "Turn on"),
-      h("button.danger", { onclick: () => sure(`Remove ${x.name}?`, x.direct ? "You need its address and key to add it again." : "It stays in Prowlarr itself.", "Remove", async () => { await api("DELETE", "indexers/" + x.id); sources = null; browser = {}; show(); }) }, "Remove")));
+      h("button.danger", { onclick: () => sure(`Remove ${x.name}?`, x.kind === "site" ? "You can add it again from the list." : x.direct ? "You need its address and key to add it again." : "It stays in Prowlarr itself.", "Remove", async () => { await api("DELETE", "indexers/" + x.id); sources = null; browser = {}; show(); }) }, "Remove")));
+}
+function siteList(have) {
+  const box = h("div", {}, h("p.dim", { role: "status" }, "Getting the list")), find = h("input", { type: "search", placeholder: "Filter by name", "aria-label": "Filter by name" });
+  const d = modal(h(".stack", {}, h(".row.apart", {}, h("h2", {}, "Add a torrent site"), h("button", { onclick: () => d.close() }, "Close")), find, box, h("p.dim.small", {}, "The list comes from the Prowlarr project, and Huisbios renews it every day. Only public sites without a login.")));
+  api("GET", "sites").then(all => {
+    const names = have.filter(x => x.direct).map(x => x.name);
+    const draw = () => { const q = find.value.toLowerCase(), rows = all.filter(x => (x.name + x.description).toLowerCase().includes(q));
+      box.replaceChildren(rows.length ? h("ul.list", {}, rows.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.name), h("p.dim.small", {}, [x.language, x.description].filter(Boolean).join(", ")), x.guarded && h("p.small", {}, "Often blocks programs, so it may not work.")),
+        names.includes(x.name) ? h("span.good", {}, "Added") : h("button", { onclick: () => { d.close(); addSite(x); } }, "Choose")))) : h("p.dim", {}, "No site with this name.")); };
+    find.addEventListener("input", draw); draw();
+  }).catch(e => box.replaceChildren(h("p.note", {}, e.message)));
+}
+function addSite(x) {
+  const url = h("select", {}, x.links.map(l => h("option", { value: l }, l))), vpn = h("input", { type: "checkbox", checked: true }), error = h("p.bad", { role: "alert" }), go = h("button.main", {}, "Test and save");
+  const d = modal(h("form.stack", { onsubmit: async e => {
+    e.preventDefault(); go.disabled = true; error.textContent = "";
+    try { await api("POST", "sites", { site: x.id, url: url.value, vpn: vpn.checked }); d.close(); toast(`${x.name} works and is saved.`); sources = null; browser = {}; show(); }
+    catch (err) { error.textContent = err.message; go.disabled = false; }
+  } }, h("h2", {}, x.name), h("p.dim", {}, x.description), h("label", {}, "Address", url), h("p.dim.small", {}, "If one address doesn't work, another one may."), h("label.tick", {}, vpn, "Use the VPN for this site"), error,
+    h(".row", {}, go, h("button", { type: "button", onclick: () => d.close() }, "Cancel"))));
 }
 function editIndexer(protocol, x) {
   const name = h("input", { required: true, maxLength: 60, value: x?.geek ? "NZBGeek" : x?.name ?? "" }), url = h("input", { required: true, placeholder: "https://", value: x?.geek ? GEEK : x?.suggest ?? "", autocomplete: "off" }), key = h("input", { type: "password", autocomplete: "off" });

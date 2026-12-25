@@ -337,6 +337,27 @@ async def newznab(t: str, apikey: str = "", q: str = ""):
                     '</link><torznab:attr name="seeders" value="900"/></item></channel></rss>', media_type="text/xml")
 
 
+# a torrent site without a feed, and the list that describes it
+@prowlarr.get("/_sites.zip")
+async def site_list():
+    import io
+    import zipfile
+    from fastapi import Response
+    from tests.sites import HARBOUR, PRIVATE
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("Indexers/definitions/v11/harbour.yml", HARBOUR.replace("https://harbour.example/", f"http://127.0.0.1:{PORTS['prowlarr']}/_harbour/"))
+        z.writestr("Indexers/definitions/v11/private.yml", PRIVATE)
+    return Response(b.getvalue(), media_type="application/zip")
+
+
+@prowlarr.get("/_harbour/{path:path}")
+async def harbour(path: str, request: Request):
+    from fastapi.responses import HTMLResponse
+    from tests.sites import DETAIL, page
+    return HTMLResponse(DETAIL if path.startswith("t/") else page(request.query_params.get("q", "")))
+
+
 # TVmaze and TheXEM in one, for the series engine
 guide = FastAPI()
 GUIDE = {s["tvdbId"]: s for s in [*SERIES.values(), *NEW_SERIES]}
