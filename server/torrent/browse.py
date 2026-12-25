@@ -84,6 +84,7 @@ class Browser:
     def __init__(self, hub: Hub, vpn: Vpn):
         self.hub, self.vpn = hub, vpn
         self.found: dict[str, tuple[float, dict]] = {}      # links can contain keys, so the browser only gets a ticket
+        self.coming_in = asyncio.Lock()
 
     # the list
     def indexers(self) -> list[dict]:
@@ -113,6 +114,16 @@ class Browser:
         self.store([*self.indexers(), *({"id": secrets.token_hex(4), "kind": "prowlarr", "vpn": False} | x for x in new)])
         self.hub.store.put("indexers_brought_in", True)
         return len(new)
+
+    async def first_time(self) -> str:
+        """Once Prowlarr is connected its indexers come in by themselves, one time. Returns a problem, if any."""
+        async with self.coming_in:
+            if self.hub.config("indexers") and not self.hub.store.get("indexers_brought_in"):
+                try:
+                    await self.bring_in()
+                except ConnectorError as e:
+                    return str(e)
+        return ""
 
     async def test(self, x: dict) -> dict:
         """Tries the address as given and with /api behind it, and returns the version that works."""

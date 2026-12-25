@@ -11,7 +11,7 @@ from fastapi import Depends, HTTPException, Request, Response
 from fastapi import Path as PathParam
 from pydantic import BaseModel, Field
 
-from .connectors import ENGINES, ConnectorError
+from .connectors import ENGINES
 from .hub import KINDS, Hub, outcome
 from .requests import Requests
 from .store import Store, hash_password
@@ -384,6 +384,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
 
     @app.get("/api/browse/sources", dependencies=[me])
     async def sources():
+        await browser.first_time()
         return {"categories": list(CATEGORIES), "indexers": [{"id": x["id"], "name": x["name"]} for x in browser.indexers() if x["protocol"] == "torrent" and x["on"]]}
 
     @app.get("/api/browse", dependencies=[me])
@@ -393,13 +394,9 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     # indexers
     @app.get("/api/indexers", dependencies=[me])
     async def indexers():
-        connected, problem = hub.config("indexers") is not None, ""
-        if connected and not store.get("indexers_brought_in"):
-            try:
-                await browser.bring_in()
-            except ConnectorError as e:
-                problem = str(e)
-        return {"rows": sorted(map(browser.public, browser.indexers()), key=lambda x: x["name"].casefold()), "prowlarr": connected, "problem": problem}
+        problem = await browser.first_time()
+        return {"rows": sorted(map(browser.public, browser.indexers()), key=lambda x: x["name"].casefold()),
+                "prowlarr": hub.config("indexers") is not None, "problem": problem}
 
     @app.post("/api/indexers", dependencies=[me])
     async def add_indexer(body: Indexer):
