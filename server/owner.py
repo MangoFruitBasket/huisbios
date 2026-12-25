@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from .connectors import ENGINES
 from .hub import KINDS, Hub, outcome
 from .requests import Requests
+from .series.choose import CHOICES
 from .series.engine import SHARE_DAYS, STALLED
 from .store import Store, hash_password
 from .torrent.browse import CATEGORIES, Browser
@@ -192,7 +193,8 @@ class IndexerSwitch(BaseModel):
 
 
 class SeriesProfile(BaseModel):
-    profile: int = Field(ge=1, le=6)
+    profile: int | None = Field(None, ge=1, le=6)
+    language: Literal["", "any", *CHOICES] | None = None        # empty is the original version
 
 
 class SeriesSetup(BaseModel):
@@ -295,7 +297,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         if not t:
             raise HTTPException(404, "This title is no longer in the library.")
         return t.dict() | {"episodes": await hub.library(kind).episodes(id), "busy": id in await hub.busy(kind)} | \
-            ({"own": {"profile": hub.own_series.one(id)["profile"], "profiles": (await hub.own_series.options())["profiles"]}} if hub.built_in(kind) else {})
+            ({"own": {k: hub.own_series.one(id)[k] for k in ("profile", "language", "wanted_language")} | {"languages": CHOICES, "profiles": (await hub.own_series.options())["profiles"]}} if hub.built_in(kind) else {})
 
     @app.delete("/api/library/{kind}/{id}", dependencies=[me])
     async def remove(kind: Kind, id: int, files: bool = False):
@@ -614,7 +616,10 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
 
     @app.put("/api/series/{id}", dependencies=[me])
     async def change_one_series(id: int, body: SeriesProfile):
-        store.run("UPDATE series SET profile=? WHERE id=?", body.profile, id)
+        if body.profile is not None:
+            store.run("UPDATE series SET profile=? WHERE id=?", body.profile, id)
+        if body.language is not None:
+            store.run("UPDATE series SET wanted_language=? WHERE id=?", body.language, id)
 
     @app.post("/api/series/stuck/{id}", dependencies=[me])
     async def try_filing_again(id: int):

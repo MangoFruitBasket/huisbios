@@ -366,6 +366,10 @@ def test_series_without_sonarr(owner, world):
     t = owner.get(f"/api/library/series/{mine['Polder']['id']}").json()
     assert t["own"]["profile"] == 5 and [e["have"] for e in t["episodes"] if e["season"] == 1][:3] == [False, True, False]
     assert owner.put(f"/api/series/{t['id']}", json={"profile": 3}).status_code == 200
+    assert (t["own"]["language"], t["own"]["wanted_language"]) == ("English", "")
+    assert owner.put(f"/api/series/{t['id']}", json={"language": "Dutch"}).status_code == 200 and owner.put(f"/api/series/{t['id']}", json={"language": "Klingon"}).status_code == 422
+    own = owner.get(f"/api/library/series/{t['id']}").json()["own"]
+    assert (own["profile"], own["wanted_language"]) == (3, "Dutch")
     assert owner.get("/api/series").json()["stalled"] == 12
     assert owner.put("/api/series", json={"stalled": 0}).status_code == 422
     assert owner.put("/api/series", json={"stalled": 36}).status_code == 200 and owner.get("/api/series").json()["stalled"] == 36

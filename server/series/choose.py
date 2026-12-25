@@ -143,6 +143,42 @@ def better(new: names.Quality, group: str | None, old: dict) -> bool:
     return not new.repack or bool(group) and (old.get("group") or "").lower() == group.lower()
 
 
+# what else counts as this language
+SAME = {"Dutch": {"Flemish"}, "Portuguese": {"PortugueseBrazil"}, "Spanish": {"SpanishLatino"}, "Norwegian": {"Bokmal", "Nynorsk"}}
+CHOICES = ["English", "Dutch", "German", "French", "Spanish", "Italian", "Portuguese", "Japanese", "Korean", "Chinese", "Danish", "Swedish", "Norwegian", "Finnish", "Polish", "Turkish"]
+DUBBED = re.compile(r"(?<![a-z])(dubbed|dub)(?![a-z])", re.I)
+SEVERAL = re.compile(r"(?<![a-z])(multi|dual[-_. ]?audio|dual)(?![a-z])", re.I)
+
+
+def wrong_language(p: Parsed, series: dict, episodes: list[dict]) -> str:
+    """Why a release is in the wrong language, or nothing. Wanted is the original version, unless another choice was made for the series.
+
+    A release that names no language is the original version: groups only name it when it is something else.
+    """
+    chosen, original = series.get("wanted_language") or "", series.get("language") or "English"
+    if chosen == "any":
+        return ""
+    wanted = chosen or original
+    named = set(p.languages) - {"Unknown"}
+    # "The Russian Guest" as the title of an episode says nothing about the language
+    rest = p.release_title.lower()
+    for e in episodes[:3]:
+        for part in re.findall(r"\w+", e["title"].lower()):
+            if part.capitalize() in named and len(re.findall(rf"(?<![a-z]){part}(?![a-z])", rest)) == 1:
+                named.discard(part.capitalize())
+    if wanted in named or SAME.get(wanted, set()) & named:
+        return ""
+    if wanted == original:
+        if "Original" in named or named and SEVERAL.search(p.release_title):
+            return ""                       # another language next to the original
+        if named:
+            return f"The language is {', '.join(sorted(named))}, and you want {wanted}."
+        return f"This is dubbed, and you want the original version in {original}." if DUBBED.search(p.release_title) else ""
+    if named - {"Original"}:
+        return f"The language is {', '.join(sorted(named - {'Original'}))}, and you want {wanted}."
+    return f"It doesn't say that it is in {wanted}, so it is most likely in {original}."
+
+
 def judge(row: dict, parsed: Parsed | None, series: dict | None, found: list[dict], *, profile: int, blocked, under_way: dict[int, dict], wanted_only: bool = True) -> Choice:
     c = Choice(row, parsed, found)
     no = c.why.append
@@ -173,9 +209,8 @@ def judge(row: dict, parsed: Parsed | None, series: dict | None, found: list[dic
         no("This episode has no air date yet.")
     elif any(e["date"] > (now + timedelta(days=1)).strftime("%Y-%m-%d") for e in found if e["date"]):
         no("This episode hasn't aired, so this can't be real.")
-    language = series.get("language") or "English"
-    if not {"Unknown", "Original", language} & set(parsed.languages) and not (language == "Dutch" and "Flemish" in parsed.languages):
-        no(f"The language is {', '.join(parsed.languages)}, and the series is in {language}.")
+    if why := wrong_language(parsed, series, found):
+        no(why)
     runtime = sum(e["runtime"] or series["runtime"] or 0 for e in found)
     if row["size"] and runtime and not parsed.special and q.name in SIZE:
         low, high = SIZE[q.name]

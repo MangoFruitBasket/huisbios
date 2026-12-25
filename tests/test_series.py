@@ -325,6 +325,33 @@ async def test_refusals(w):
 
 
 @run
+async def test_language(w):
+    SHOWS[6][1][1]["name"] = "The Russian Guest"
+    box, wind = await add(w, 1006), await add(w, 1004)
+    SHOWS[6][1][1]["name"] = "Part 2 of 1"
+
+    def ok(title, id=box, want="", size=2000):
+        w.store.run("UPDATE series SET wanted_language=? WHERE id=?", want, id)
+        c = w.e.judge(row(title, size))
+        assert codes(c), title
+        assert c.ok or all("anguage" in x or "dubbed" in x or "most likely" in x for x in c.why), (title, c.why)
+        return c.ok
+    S = "Signal.Box.S01E01."
+    # the original version, English here
+    assert ok(S + "1080p.WEB-DL-GRP") and ok(S + "ENGLISH.1080p.WEB-DL-GRP") and ok(S + "GERMAN.DL.1080p.WEB-DL-GRP") and ok(S + "iTA.ENG.1080p.WEB-DL-GRP") and ok(S + "FRENCH.MULTi.1080p.WEB-DL-GRP")
+    assert not ok(S + "GERMAN.1080p.WEB-DL-GRP") and not ok(S + "DUTCH.1080p.WEB-DL-GRP") and not ok(S + "DUBBED.1080p.WEB-DL-GRP")
+    assert ok("Signal.Box.S01E02.The.Russian.Guest.1080p.WEB-DL-GRP") and not ok("Signal.Box.S01E02.The.Russian.Guest.RUSSIAN.1080p.WEB-DL-GRP")
+    # Japanese here, so an English dub is not the original
+    K = "[Group] Kaze no Machi - 03 "
+    assert ok(K + "[1080p].mkv", wind) and ok(K + "[Dual Audio][1080p].mkv", wind) and not ok(K + "(English Dub) [1080p].mkv", wind)
+    assert ok(K + "(English Dub) [1080p].mkv", wind, "English")
+    # another choice: then it has to be named
+    assert ok(S + "DUTCH.1080p.WEB-DL-GRP", want="Dutch") and ok(S + "FLEMISH.1080p.WEB-DL-GRP", want="Dutch")
+    assert not ok(S + "1080p.WEB-DL-GRP", want="Dutch") and not ok(S + "GERMAN.DL.1080p.WEB-DL-GRP", want="Dutch")
+    assert ok(S + "GERMAN.1080p.WEB-DL-GRP", want="any")
+
+
+@run
 async def test_order(w):
     id = await add(w, 1001)
     s = w.e.one(id)

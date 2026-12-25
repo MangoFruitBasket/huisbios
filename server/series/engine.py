@@ -60,6 +60,8 @@ class BuiltinSeries(Library):
         self.copying: dict | None = None
         with store.lock:
             store.db.executescript(SCHEMA)
+            if "wanted_language" not in {r[1] for r in store.db.execute("PRAGMA table_info(series)")}:
+                store.db.execute("ALTER TABLE series ADD COLUMN wanted_language TEXT NOT NULL DEFAULT ''")      # empty: the original version
         self.disk, self.tidying, self.tasks = asyncio.Lock(), asyncio.Lock(), set()
         self.searching: set[int] = set()
         self.watched: dict[int, float] = {}         # when each download was last seen

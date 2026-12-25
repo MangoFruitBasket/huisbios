@@ -500,6 +500,8 @@ async function title(kind, id) {
     h(".row", {}, h("button.main", { onclick: act(() => api("POST", `library/${kind}/${id}/search`, {}), "Search started.") }, kind === "film" ? "Search now" : "Search all missing"),
       kind === "film" && h("button", { onclick: () => releases(kind, id, {}, t.title) }, "Choose release"), h("button", { onclick: () => d.close() }, "Close")),
     t.own && h("label", {}, "Quality", h("select", { onchange: async e => { try { await api("PUT", "series/" + id, { profile: +e.target.value }); toast("Quality saved."); } catch (x) { lost(x); } } }, t.own.profiles.map(p => h("option", { value: p.id, selected: p.id === t.own.profile }, p.name)))),
+    t.own && h("label", {}, "Language", h("select", { onchange: async e => { try { await api("PUT", "series/" + id, { language: e.target.value }); toast("Language saved."); } catch (x) { lost(x); } } },
+      [["", `Original version${t.own.language ? ` (${t.own.language})` : ""}`], ...t.own.languages.filter(l => l !== t.own.language).map(l => [l, l]), ["any", "Any language"]].map(([k, v]) => h("option", { value: k, selected: k === t.own.wanted_language }, v)))),
     kind === "series" && h("div", {}, [...t.seasons].sort((a, b) => (b.number || -1) - (a.number || -1)).map(season)),
     h("details", {}, h("summary.bad", {}, "Remove from library"), h("label.tick", {}, files, t.own ? "Also remove the files. They stay in the bin for 30 days." : "Also delete the files. This can't be undone."),
       h("button.danger", { onclick: act(async () => { await api("DELETE", `library/${kind}/${id}?files=${files.checked}`); d.close(); show(); }, `${t.title} removed.`) }, "Remove"))));
