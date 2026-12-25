@@ -209,7 +209,7 @@ class Browser:
             rows = parse_feed(await self.read(x, add_query(x["url"], **extra)))
         return [r | {"source": x["name"], "vpn": x["vpn"]} for r in rows]
 
-    async def browse(self, source: str, query: str, category: str, protocol: str = "torrent") -> dict:
+    async def find(self, source: str, query: str, category: str, protocol: str = "torrent") -> tuple[list[dict], list[str]]:
         number_ = CATEGORIES.get(category)
         chosen = [x for x in self.indexers() if x["protocol"] == protocol and (x["on"] if source == "all" else x["id"] == source)]
         if not chosen:
@@ -232,19 +232,24 @@ class Browser:
             elif isinstance(r, BaseException):
                 raise r
             else:
-                rows += r
+                rows += [x | {"protocol": protocol} for x in r]
         if query and protocol == "torrent":
             rows.sort(key=lambda r: -(r["seeds"] or 0))
         else:
             rows.sort(key=lambda r: r["date"] or "", reverse=True)
+        return rows, errors
+
+    async def browse(self, source: str, query: str, category: str, protocol: str = "torrent") -> dict:
+        """For the screen: links stay here, the page gets tickets."""
+        rows, errors = await self.find(source, query, category, protocol)
         now = time.monotonic()
         self.found = {k: v for k, v in self.found.items() if v[0] > now}
-        out = []
-        for r in rows[:300]:
-            ticket = secrets.token_urlsafe(9)
-            self.found[ticket] = (now + 3600, r | {"protocol": protocol})
-            out.append({k: r.get(k) for k in ("title", "source", "size", "seeds", "leeches", "date", "grabs", "locked")} | {"ticket": ticket})
-        return {"items": out, "errors": errors}
+        return {"items": [{k: r.get(k) for k in ("title", "source", "size", "seeds", "leeches", "date", "grabs", "locked")} | {"ticket": self.ticket(r)} for r in rows[:300]], "errors": errors}
+
+    def ticket(self, row: dict) -> str:
+        ticket = secrets.token_urlsafe(9)
+        self.found[ticket] = (time.monotonic() + 3600, row)
+        return ticket
 
     def result(self, ticket: str, protocol: str) -> dict:
         hit = self.found.get(ticket)
@@ -253,15 +258,22 @@ class Browser:
         return hit[1]
 
     async def nzb(self, ticket: str) -> tuple[str, str]:
-        """The NZB file behind a result, and its title."""
         r = self.result(ticket, "usenet")
+        return await self.nzb_of(r), r["title"]
+
+    async def nzb_of(self, r: dict) -> str:
+        """The NZB file behind a result."""
         got = await self.open(r["url"], r.get("vpn", False)) if r.get("url") else {}
         if not got.get("data"):
             raise ConnectorError("This result has no download link.")
-        return got["data"], r["title"]
+        return got["data"]
 
     async def add(self, ticket: str) -> str:
-        r = self.result(ticket, "torrent")
+        got = await self.torrent_of(self.result(ticket, "torrent"))
+        return await self.start(magnet=got.get("magnet"), file=got.get("data"))
+
+    async def torrent_of(self, r: dict) -> dict:
+        """The magnet link or torrent file behind a result."""
         got = {"magnet": r["magnet"]} if r.get("magnet") else None
         if r.get("url"):
             try:
@@ -271,7 +283,7 @@ class Browser:
                     raise
         if not got:
             raise ConnectorError("This result has no download link.")
-        return await self.start(magnet=got.get("magnet"), file=got.get("data"))
+        return got
 
     async def start(self, magnet: str | None = None, file: str | None = None) -> str:
         """Added by hand, so it goes to Manual downloads."""

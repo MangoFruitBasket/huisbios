@@ -23,6 +23,7 @@
 
 .vpn { border-left: 6px solid var(--stop); background: var(--wall); padding: 1.1rem 1.25rem; display: grid; gap: .75rem; }
 .vpn.on { border-color: var(--go); } .vpn.connecting, .vpn.waiting { border-color: var(--ticket); }
+.vpn.idle { border-color: var(--dim); }
 .facts { display: flex; flex-wrap: wrap; gap: .75rem 2.5rem; margin: 0; } .facts dt { color: var(--dim); font-size: .875rem; } .facts dd { margin: 0; font-weight: 600; }
 .filters select { width: auto; }
 .filters input { width: 14rem; }

@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 
 KEY = "test-key"
 NOW = datetime.now(timezone.utc)
-PORTS = {"sonarr": 18989, "radarr": 17878, "prowlarr": 19696, "nzbget": 16789, "bazarr": 16767}
+PORTS = {"sonarr": 18989, "radarr": 17878, "prowlarr": 19696, "nzbget": 16789, "bazarr": 16767, "guide": 16768}
 CALLS: list[tuple[str, str, str, tuple]] = []
 
 
@@ -217,6 +217,11 @@ async def s_missing():
     return {"totalRecords": len(rows), "records": rows}
 
 
+@sonarr.get("/api/v3/history/since")
+async def s_since(date: datetime, eventType: str):
+    return []
+
+
 @radarr.get("/api/v3/calendar")
 async def r_calendar():
     return [MOVIES[3]]
@@ -319,8 +324,58 @@ async def newznab(t: str, apikey: str = "", q: str = ""):
                     '</link><torznab:attr name="seeders" value="900"/></item></channel></rss>', media_type="text/xml")
 
 
+# TVmaze and TheXEM in one, for the series engine
+guide = FastAPI()
+GUIDE = {s["tvdbId"]: s for s in [*SERIES.values(), *NEW_SERIES]}
+
+
+def maze(s):
+    return {"id": s["tvdbId"], "name": s["title"], "premiered": f"{s['year']}-01-01", "status": "Running", "type": "Scripted", "genres": [], "language": "English", "averageRuntime": 45,
+            "externals": {"thetvdb": s["tvdbId"]}, "summary": f"<p>{s['overview']}</p>", "image": None, "schedule": {"days": []}}
+
+
+@guide.get("/_calls")
+async def guide_calls():
+    return []
+
+
+@guide.get("/search/shows")
+async def maze_search(q: str):
+    return [{"show": maze(s)} for s in GUIDE.values() if q.lower() in s["title"].lower()]
+
+
+@guide.get("/lookup/shows")
+async def maze_lookup(thetvdb: int):
+    return maze(GUIDE[thetvdb]) if thetvdb in GUIDE else JSONResponse({}, 404)
+
+
+@guide.get("/shows/{id}")
+async def maze_show(id: int):
+    return maze(GUIDE[id])
+
+
+@guide.get("/shows/{id}/akas")
+async def maze_akas(id: int):
+    return []
+
+
+@guide.get("/shows/{id}/episodes")
+async def maze_episodes(id: int):
+    out = []
+    for x in GUIDE[id]["seasons"]:
+        for n in range(1, x["statistics"]["totalEpisodeCount"] + 1) if x["seasonNumber"] else ():
+            when = NOW - timedelta(days=700 - 180 * x["seasonNumber"] - 7 * n)
+            out.append({"season": x["seasonNumber"], "number": n, "name": f"Chapter {n}", "airdate": when.strftime("%Y-%m-%d"), "airstamp": when.isoformat(), "runtime": 45})
+    return out
+
+
+@guide.get("/map/{what}")
+async def xem(what: str):
+    return {"result": "success", "data": {} if what == "allNames" else []}
+
+
 async def main():
-    apps = {"sonarr": sonarr, "radarr": radarr, "prowlarr": prowlarr, "nzbget": nzbget, "bazarr": bazarr}
+    apps = {"guide": guide, "sonarr": sonarr, "radarr": radarr, "prowlarr": prowlarr, "nzbget": nzbget, "bazarr": bazarr}
     await asyncio.gather(*(uvicorn.Server(uvicorn.Config(a, port=PORTS[n], log_level="error"))._serve() for n, a in apps.items()))
 
 if __name__ == "__main__":

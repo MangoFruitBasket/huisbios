@@ -184,6 +184,15 @@ class IndexerSwitch(BaseModel):
     vpn: bool | None = None
 
 
+class SeriesProfile(BaseModel):
+    profile: int = Field(ge=1, le=6)
+
+
+class SeriesSetup(BaseModel):
+    mode: Literal["off", "trial", "on"] | None = None
+    profile: int | None = Field(None, ge=1, le=6)
+
+
 def clean_url(url: str) -> str:
     url = url.strip().rstrip("/")
     if url and "://" not in url:
@@ -240,7 +249,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         return {"health": health, "downloads": down, "calendar": cal,
                 "libraries": {k: {"count": len(r["data"]), "size": sum(t.size for t in r["data"])} if r["ok"] else None
                               for k, r in zip(KINDS, libs)},
-                "connected": [r for r in ENGINES if hub.config(r)]}
+                "connected": [r for r in ENGINES if hub.config(r) or hub.built_in(r)]}
 
     @app.get("/api/pending", dependencies=[me])
     async def pending():
@@ -259,6 +268,8 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
 
     @app.get("/api/options/{kind}", dependencies=[me])
     async def options(kind: Kind):
+        if hub.built_in(kind):
+            return await hub.library(kind).options() | {"profile": store.get("series_profile", 5), "folder": str(hub.own_series.root)}
         chosen = hub.config(kind) or {}
         return await hub.library(kind).options() | {"profile": chosen.get("profile"), "folder": chosen.get("folder")}
 
@@ -274,7 +285,8 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         t = next((t for t in await hub.titles(kind) if t.id == id), None)
         if not t:
             raise HTTPException(404, "This title is no longer in the library.")
-        return t.dict() | {"episodes": await hub.library(kind).episodes(id), "busy": id in await hub.busy(kind)}
+        return t.dict() | {"episodes": await hub.library(kind).episodes(id), "busy": id in await hub.busy(kind)} | \
+            ({"own": {"profile": hub.own_series.one(id)["profile"], "profiles": (await hub.own_series.options())["profiles"]}} if hub.built_in(kind) else {})
 
     @app.delete("/api/library/{kind}/{id}", dependencies=[me])
     async def remove(kind: Kind, id: int, files: bool = False):
@@ -545,6 +557,45 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         with store.transaction():
             store.run("DELETE FROM users WHERE id=? AND role='friend'", id)
             store.run("DELETE FROM requests WHERE status='pending' AND id NOT IN (SELECT request_id FROM request_people)")
+
+    # series without Sonarr
+    @app.get("/api/series", dependencies=[me])
+    async def own_series():
+        s = hub.own_series
+        folder = await outcome(lambda: s.check(s.mode == "on"))
+
+        async def sonarr():
+            return await asyncio.wait_for(hub.connected("series").check(), 5)
+        try:
+            app_ = await hub.cached("sonarr", 20, lambda: outcome(sonarr))
+        except TimeoutError:
+            app_ = {"ok": False}
+        count = {r["what"]: r["n"] for r in store.all("SELECT what, COUNT(*) n FROM series_log WHERE trial=1 GROUP BY what")}
+        return {"mode": s.mode, "folder": folder["ok"], "sonarr": app_["ok"], "sonarr_known": bool(hub.config("series")), "indexers": any(x["on"] for x in browser.indexers()),
+                "series": len(s.every()), "copying": s.copying, "profile": store.get("series_profile", 5), "profiles": (await s.options())["profiles"],
+                "compared": {"same": count.get("Same choice as Sonarr", 0), "other": count.get("Another choice than Sonarr", 0), "only": count.get("Only Sonarr took this", 0)},
+                "warnings": store.all("SELECT title, warning FROM series WHERE warning != '' ORDER BY title"),
+                "stuck": store.all("SELECT g.id, g.release, g.problem, s.title FROM grabs g JOIN series s ON s.id=g.series_id WHERE g.state='attention'"), "log": s.log()}
+
+    @app.put("/api/series", dependencies=[me])
+    async def change_series(body: SeriesSetup):
+        if body.profile is not None:
+            store.put("series_profile", body.profile)
+        if body.mode is not None:
+            await hub.own_series.switch(body.mode)
+            hub.cache.clear()
+
+    @app.post("/api/series/copy", dependencies=[me])
+    async def copy_series():
+        await hub.own_series.copy_from(hub.connected("series"))
+
+    @app.put("/api/series/{id}", dependencies=[me])
+    async def change_one_series(id: int, body: SeriesProfile):
+        store.run("UPDATE series SET profile=? WHERE id=?", body.profile, id)
+
+    @app.post("/api/series/stuck/{id}", dependencies=[me])
+    async def try_filing_again(id: int):
+        await hub.own_series.retry_import(id)
 
     # settings
     @app.get("/api/connections", dependencies=[me])

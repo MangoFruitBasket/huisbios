@@ -1,0 +1,453 @@
+"""The series engine against stand-ins for TVmaze, TheXEM, the indexers and the downloaders."""
+import asyncio
+import json
+import os
+import random
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import httpx
+import pytest
+
+from server.connectors import ConnectorError
+from server.series import files
+from server.series.engine import BuiltinSeries
+from server.store import Store
+
+NOW = datetime.now(timezone.utc)
+MB = 1024 * 1024
+
+
+def day(n):
+    return (NOW + timedelta(days=n)).strftime("%Y-%m-%d")
+
+
+def stamp(n):
+    return (NOW + timedelta(days=n)).isoformat(timespec="seconds")
+
+
+def show(id, tvdb, name, year=2021, **kw):
+    return {"id": id, "name": name, "premiered": f"{year}-01-05", "status": "Running", "type": "Scripted", "genres": [], "language": "English", "averageRuntime": 45,
+            "externals": {"thetvdb": tvdb}, "summary": "<p>An <b>invented</b> series &amp; more.</p>", "image": {"medium": "https://static.tvmaze.com/x.jpg"}, "schedule": {"days": ["Monday"]}} | kw
+
+
+def eps(*seasons, start=-400):
+    """Season lengths; one episode a week."""
+    out, n = [], 0
+    for s, count in enumerate(seasons, 1):
+        for e in range(1, count + 1):
+            out.append({"season": s, "number": e, "name": f"Part {e} of {s}", "airdate": day(start + n * 7), "airstamp": stamp(start + n * 7), "runtime": 45})
+            n += 1
+    return out
+
+
+SHOWS = {
+    1: (show(1, 1001, "Lighthouse North"), eps(8, 8), []),
+    2: (show(2, 1002, "Harbor", 1998), eps(6), []),
+    3: (show(3, 1003, "Harbor", 2022), eps(6), []),
+    4: (show(4, 1004, "Kaze no Machi", genres=["Anime"], type="Animation", language="Japanese"), eps(24), ["City of Wind"]),
+    5: (show(5, 1005, "Evening Table", type="Talk Show"), [{"season": 2026, "number": i, "name": f"Guest {i}", "airdate": day(-10 + i), "airstamp": stamp(-10 + i), "runtime": 45} for i in range(1, 6)], []),
+    6: (show(6, 1006, "Signal Box"), eps(3, start=-15) + [{"season": 1, "number": None, "name": "The Winter Special", "airdate": day(-3), "airstamp": stamp(-3), "runtime": 60}], []),
+}
+# groups upload the second half of this series as season two
+XEM = {1004: [{"scene": {"season": 1 + (n > 12), "episode": n - 12 * (n > 12), "absolute": n}, "tvdb": {"season": 1, "episode": n, "absolute": n}} for n in range(1, 25)]}
+
+
+class Web:
+    down = False
+
+    def __call__(self, r: httpx.Request) -> httpx.Response:
+        p, q = r.url.path, r.url.params
+        if r.url.host == "thexem.info":
+            if self.down:
+                return httpx.Response(503)
+            data = {"/map/havemap": [str(k) for k in XEM], "/map/all": XEM.get(int(q.get("id", 0)), []),
+                    "/map/allNames": {"1004": [{"Kaze no Machi Zoku": 2}, {"Wind Town": -1}, {"Odd": "x"}]}}[p]
+            return httpx.Response(200, json={"result": "success", "data": data})
+        if p == "/search/shows":
+            return httpx.Response(200, json=[{"show": s} for s, _, _ in SHOWS.values() if q["q"].lower() in s["name"].lower()])
+        if p == "/lookup/shows":
+            hit = [s for s, _, _ in SHOWS.values() if str(s["externals"]["thetvdb"]) == q["thetvdb"]]
+            return httpx.Response(200, json=hit[0]) if hit else httpx.Response(404)
+        part = p.split("/")
+        s, e, a = SHOWS[int(part[2])]
+        return httpx.Response(200, json=e if p.endswith("episodes") else [{"name": x} for x in a] if p.endswith("akas") else s)
+
+
+class Browser:
+    def __init__(self):
+        self.rows, self.found, self.asked, self.broken = [], {}, [], set()
+
+    def indexers(self):
+        return [{"on": True, "protocol": "usenet"}, {"on": True, "protocol": "torrent"}]
+
+    async def find(self, source, query, category, protocol):
+        self.asked.append(query)
+        words = query.lower().split()
+        return [r for r in self.rows if r["protocol"] == protocol and all(w in r["title"].lower().replace(".", " ") for w in words[:-1])], []
+
+    async def nzb_of(self, row):
+        if row["title"] in self.broken:
+            raise ConnectorError("gone")
+        return row["title"]
+
+    async def torrent_of(self, row):
+        return {"magnet": row["title"]}
+
+    def ticket(self, row):
+        self.found[row["title"]] = (0, row)
+        return row["title"]
+
+
+class Client:
+    def __init__(self, id):
+        self.id, self.jobs, self.gone = id, {}, []
+
+    async def ask(self, method, path, **kw):
+        if method == "POST":
+            b = kw["json"]
+            assert b["place"] == "series"
+            name = b.get("name") or b["magnet"]
+            self.jobs[f"job{len(self.jobs)}"] = {self.id: f"job{len(self.jobs)}", "name": name, "state": "downloading", "size": 100, "done": 1, "folder": "TV Downloads", "result": f"TV Downloads/{name}"}
+            return {self.id: f"job{len(self.jobs) - 1}"}
+        if method == "DELETE":
+            self.gone.append(self.jobs.pop(path.rsplit("/", 1)[1])["name"])
+            return None
+        return list(self.jobs.values())
+
+
+def row(title, size=2000, protocol="usenet", seeds=20, days=3, **kw):
+    return {"title": title, "size": size * MB, "protocol": protocol, "seeds": seeds if protocol == "torrent" else None, "leeches": 0, "source": "Test", "date": stamp(-days), **kw}
+
+
+@pytest.fixture
+def w(tmp_path, monkeypatch):
+    monkeypatch.setenv("DOWNLOADS", str(tmp_path / "downloads"))
+    w = type("World", (), {})()
+    w.root, w.down = tmp_path / "series", tmp_path / "downloads"
+    w.root.mkdir()
+    (w.root / "Other").mkdir()
+    w.browser, w.vpn, w.nzb, w.web = Browser(), Client("hash"), Client("id"), Web()
+    w.store = Store(tmp_path / "config")
+    w.store.put("series_mode", "on")
+    w.new = lambda: BuiltinSeries(w.store, w.browser, w.vpn, w.nzb, root=str(w.root))
+    w.e = w.new()
+    w.e.guide.web = httpx.AsyncClient(transport=httpx.MockTransport(w.web))
+    real = asyncio.sleep
+    monkeypatch.setattr(asyncio, "sleep", lambda s, *a: real(0))
+    return w
+
+
+async def settle(e):
+    while e.tasks:
+        await asyncio.gather(*e.tasks)
+
+
+async def add(w, tvdb, scope="all"):
+    id = await w.e.add(f"tvdb:{tvdb}", scope)
+    await settle(w.e)
+    return id
+
+
+def video(folder: Path, name: str, size=300_000):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_bytes(random.Random(name).randbytes(size))
+    return folder / name
+
+
+def grabbed(w):
+    return [j["name"] for c in (w.nzb, w.vpn) for j in c.jobs.values()]
+
+
+def have(w, id):
+    return {(e["season"], e["number"]): e["file"] for e in w.e.parts(id) if e["file"]}
+
+
+def judged(w, title, **kw):
+    return w.e.judge(row(title, **kw))
+
+
+def codes(c):
+    return [(e["season"], e["number"]) for e in c.episodes]
+
+
+def run(test):
+    def go(w):
+        asyncio.run(test(w))
+    go.__name__ = test.__name__
+    return go
+
+
+@run
+async def test_whole_series_goes_by_seasons(w):
+    w.browser.rows = [row("Lighthouse.North.S01.1080p.WEB-DL.H264-GRP", 16000), row("Lighthouse.North.S01.720p.WEB-DL.H264-GRP", 9000),
+                      row("Lighthouse.North.S01.2160p.WEB-DL.H264-GRP", 30000), row("Lighthouse.South.S01.1080p.WEB-DL-GRP", 16000), row("Lighthouse.North.S02E03.1080p.WEB-DL-GRP")]
+    id = await add(w, 1001)
+    assert sorted(grabbed(w)) == ["Lighthouse.North.S01.1080p.WEB-DL.H264-GRP", "Lighthouse.North.S02E03.1080p.WEB-DL-GRP"]
+    # import: three files of season one, and one that isn't part of it
+    folder = w.down / "NzbDownloads/TV Downloads/Lighthouse.North.S01.1080p.WEB-DL.H264-GRP"
+    for n in (1, 2, 3):
+        video(folder, f"lighthouse.north.s01e0{n}.1080p.web-dl.h264-grp.mkv")
+    (folder / "lighthouse.north.s01e01.1080p.web-dl.h264-grp.en.srt").write_text("hello")
+    video(folder / "Sample", "lighthouse.north.s01e01.sample.mkv", 1000)
+    w.nzb.jobs["job0"].update(state="done", done=100)
+    await w.e.follow_downloads()
+    season = w.root / "Lighthouse North (2021)/Season 1"
+    assert sorted(p.name for p in season.iterdir()) == [
+        "Lighthouse North - S01E01 - Part 1 of 1 WEBDL-1080p.en.srt", "Lighthouse North - S01E01 - Part 1 of 1 WEBDL-1080p.mkv", "Lighthouse North - S01E02 - Part 2 of 1 WEBDL-1080p.mkv",
+        "Lighthouse North - S01E03 - Part 3 of 1 WEBDL-1080p.mkv"]
+    assert set(have(w, id)) == {(1, 1), (1, 2), (1, 3)} and w.nzb.gone == ["Lighthouse.North.S01.1080p.WEB-DL.H264-GRP"]
+    t = (await w.e.titles())[0]
+    assert (t.state, t.have, t.total, t.seasons[0]["have"]) == ("partial", 3, 16, 3)
+    # reading our own names back gives the same
+    before = have(w, id)
+    await w.e.look_at_files(id)
+    assert have(w, id) == before
+
+
+@run
+async def test_upgrade_goes_through_the_bin(w):
+    old = video(w.root / "Lighthouse North (2021)/Season 01", "Lighthouse North - S01E01 - Part 1 HDTV-720p.mkv")
+    (old.with_suffix(".nl.srt")).write_text("hoi")
+    id = await add(w, 1001)
+    assert have(w, id)[(1, 1)]["quality"] == "HDTV720p"
+    assert judged(w, "Lighthouse.North.S01E01.720p.HDTV-GRP", size=1500).why == ["What you have is as good or better."]
+    assert judged(w, "Lighthouse.North.S01E01.PROPER.720p.HDTV-GRP", size=1500).ok
+    w.browser.rows = [row("Lighthouse.North.S01E01.1080p.WEB-DL-GRP")]
+    await w.e.news()
+    video(w.down / "NzbDownloads/TV Downloads/Lighthouse.North.S01E01.1080p.WEB-DL-GRP", "abcdef0123.mkv")
+    w.nzb.jobs["job0"].update(state="done")
+    await w.e.follow_downloads()
+    # the folder style that was there is kept
+    assert [p.name for p in (w.root / "Lighthouse North (2021)/Season 01").iterdir()] == ["Lighthouse North - S01E01 - Part 1 of 1 WEBDL-1080p.mkv"]
+    bin_ = [p for p in (w.root / files.RECYCLE).rglob("*") if p.is_file()]
+    assert sorted(p.name for p in bin_) == ["Lighthouse North - S01E01 - Part 1 HDTV-720p.mkv", "Lighthouse North - S01E01 - Part 1 HDTV-720p.nl.srt"]
+    files.empty_bin(w.root)
+    assert all(p.exists() for p in bin_)
+    for p in bin_:
+        os.utime(p, (time.time() - 31 * 86400,) * 2)
+    files.empty_bin(w.root)
+    assert not any(p.exists() for p in bin_)
+    # a repack only counts for the group that made the first one
+    assert not judged(w, "Lighthouse.North.S01E01.REPACK.1080p.WEB-DL-OTHER").ok
+    assert judged(w, "Lighthouse.North.S01E01.REPACK.1080p.WEB-DL-GRP").ok
+
+
+@run
+async def test_torrents_keep_sharing(w):
+    w.browser.rows = [row("Signal.Box.S01E02.1080p.WEB-DL-GRP", protocol="torrent")]
+    id = await add(w, 1006)
+    source = video(w.down / "Torrent downloads/TV Downloads", "Signal.Box.S01E02.1080p.WEB-DL-GRP")
+    source.rename(source.with_name(source.name + ".mkv"))
+    w.vpn.jobs["job0"].update(state="seeding", name=source.name + ".mkv")
+    await w.e.follow_downloads()
+    assert set(have(w, id)) == {(1, 2)} and source.with_name(source.name + ".mkv").exists() and w.vpn.jobs
+
+
+@run
+async def test_scene_numbers(w):
+    id = await add(w, 1004)
+    assert "Kaze no Machi 13" in w.browser.asked and "Kaze no Machi S02E01" in w.browser.asked
+    assert codes(judged(w, "[Group] Kaze no Machi - 15 [1080p].mkv")) == [(1, 15)]
+    assert codes(judged(w, "Kaze.no.Machi.S02E03.1080p.WEB-DL-GRP")) == [(1, 15)]
+    assert codes(judged(w, "[Group] Kaze no Machi Zoku - 03 [1080p].mkv")) == [(1, 15)]
+    assert codes(judged(w, "City.of.Wind.S01E03.1080p.WEB-DL-GRP")) == [(1, 3)]
+    assert codes(judged(w, "Kaze.no.Machi.S02.1080p.WEB-DL-GRP", size=20000)) == [(1, n) for n in range(13, 25)]
+    assert codes(judged(w, "Kaze.no.Machi.S01E15.1080p.WEB-DL-GRP")) == []       # doesn't exist in scene numbers
+    # TheXEM being away changes nothing
+    w.web.down = True
+    w.store.put("xem", w.e.guide.kept() | {"at": 0})
+    await w.e.refresh(id)
+    assert codes(judged(w, "Kaze.no.Machi.S02E03.1080p.WEB-DL-GRP")) == [(1, 15)]
+    # a file that we named ourselves is not translated again
+    video(w.root / "Kaze no Machi (2021)/Season 1", "Kaze no Machi - S01E15 - 015 - Part 15 of 1 WEBDL-1080p.mkv")
+    await w.e.look_at_files(id)
+    assert set(have(w, id)) == {(1, 15)}
+
+
+@run
+async def test_which_series(w):
+    old, new = await add(w, 1002), await add(w, 1003)
+    assert w.e.one(old)["path"] == "Harbor (1998)" and w.e.one(new)["path"] == "Harbor (2022)"
+    assert not judged(w, "Harbor.S01E02.1080p.WEB-DL-GRP").episodes                 # could be both
+    assert judged(w, "Harbor.2022.S01E02.1080p.WEB-DL-GRP").episodes[0]["series_id"] == new
+    assert judged(w, "Harbor.1998.S01E02.1080p.WEB-DL-GRP").episodes[0]["series_id"] == old
+    assert not judged(w, "Harbor.Nights.S01E02.1080p.WEB-DL-GRP").episodes
+
+
+@run
+async def test_daily_and_specials(w):
+    await add(w, 1005)
+    await add(w, 1006)
+    assert codes(judged(w, f"Evening.Table.{day(-8).replace('-', '.')}.1080p.WEB-DL-GRP")) == [(2026, 2)]
+    assert f"Evening Table {day(-8).replace('-', ' ')}" in w.browser.asked
+    assert codes(judged(w, "Signal.Box.S00E07.The.Winter.Special.1080p.WEB-DL-GRP")) == [(0, 1)]
+    assert codes(judged(w, "Signal.Box.S00E01.1080p.WEB-DL-GRP")) == []              # the number alone says nothing
+
+
+@run
+async def test_refusals(w):
+    await add(w, 1001)
+    w.browser.rows = []
+    for title, kw, why in [
+        ("Lighthouse.North.S01E01.2160p.WEB-DL-GRP", {"size": 5000}, "not in the quality profile"),
+        ("Lighthouse.North.S01E01.GERMAN.1080p.WEB-DL-GRP", {}, "language"),
+        ("Lighthouse.North.S01E01.1080p.WEB-DL-GRP", {"size": 60}, "Too small"),
+        ("Lighthouse.North.S01E01.1080p.WEB-DL-GRP", {"size": 50000}, "Larger"),
+        ("Lighthouse.North.S01E01.1080p.WEB-DL-GRP", {"protocol": "torrent", "seeds": 0}, "Nobody"),
+        ("Lighthouse.North.S01E01.1080p.WEB-DL-GRP", {"locked": True}, "password"),
+        ("Lighthouse.North.S01.DISC.1.1080p.BluRay.x264-GRP", {}, "disc"),
+        ("Lighthouse.North.S09E01.1080p.WEB-DL-GRP", {}, "which episodes"),
+        ("Some.Film.2020.1080p.WEB-DL-GRP", {}, ""),
+    ]:
+        c = judged(w, title, **kw)
+        assert not c.ok and any(why in x for x in c.why), (title, c.why)
+    SHOWS[6][1].append({"season": 1, "number": 4, "name": "Later", "airdate": day(5), "airstamp": stamp(5), "runtime": 45})
+    await add(w, 1006)
+    SHOWS[6][1].pop()
+    assert "hasn't aired" in judged(w, "Signal.Box.S01E04.1080p.WEB-DL-GRP").why[0]
+    assert "aired" in judged(w, "Signal.Box.S01.1080p.WEB-DL-GRP", size=6000).why[0]
+
+
+@run
+async def test_order(w):
+    id = await add(w, 1001)
+    s = w.e.one(id)
+    parts = w.e.parts(id)
+
+    async def first(*rows):
+        w.browser.rows = list(rows)
+        return (await w.e.look(s, parts, parts[:1], whole=False))[0][0].row
+    hd, sd = row("Lighthouse.North.S01E01.1080p.WEB-DL-A"), row("Lighthouse.North.S01E01.720p.WEB-DL-A")
+    assert await first(sd, hd) is hd
+    t = row("Lighthouse.North.S01E01.1080p.WEB-DL-T", protocol="torrent", seeds=900)
+    assert await first(t, hd) is hd                       # usenet before torrents
+    more = row("Lighthouse.North.S01E01.1080p.WEB-DL-U", protocol="torrent", seeds=9000)
+    assert await first(t, more) is more
+    normal = row("Lighthouse.North.S01E01.1080p.WEB-DL-N", 45 * 95)
+    assert await first(hd, normal) is normal
+    proper = row("Lighthouse.North.S01E01.PROPER.1080p.WEB-DL-P", 1000)
+    assert await first(normal, proper) is proper
+
+
+@run
+async def test_failure_takes_the_next(w):
+    w.browser.rows = [row("Signal.Box.S01E01.1080p.WEB-DL-ONE"), row("Signal.Box.S01E01.1080p.WEB-DL-TWO", 1500), row("Signal.Box.S01E01.720p.WEB-DL-THREE"), row("Signal.Box.S01E01.720p.HDTV-FOUR")]
+    w.browser.broken = {"Signal.Box.S01E01.1080p.WEB-DL-ONE"}
+    id = await add(w, 1006)
+    assert grabbed(w) == ["Signal.Box.S01E01.1080p.WEB-DL-TWO"]         # the first couldn't be fetched
+    w.nzb.jobs["job0"].update(state="failed", message="Too much is missing.")
+    w.browser.broken = {"Signal.Box.S01E01.1080p.WEB-DL-ONE"}
+    await w.e.follow_downloads()
+    await settle(w.e)
+    assert grabbed(w) == ["Signal.Box.S01E01.720p.WEB-DL-THREE"]
+    # a fake without a video is a failure as well
+    folder = w.down / "NzbDownloads/TV Downloads/Signal.Box.S01E01.720p.WEB-DL-THREE"
+    folder.mkdir(parents=True)
+    (folder / "setup.exe").write_text("x")
+    next(iter(w.nzb.jobs.values())).update(state="done")
+    await w.e.follow_downloads()
+    await settle(w.e)
+    assert grabbed(w) == ["Signal.Box.S01E01.720p.HDTV-FOUR"] and not have(w, id)
+
+
+@run
+async def test_wrong_contents_are_not_filed(w):
+    w.browser.rows = [row("Signal.Box.S01E01.1080p.WEB-DL-ONE")]
+    id = await add(w, 1006)
+    f = video(w.down / "NzbDownloads/TV Downloads/Signal.Box.S01E01.1080p.WEB-DL-ONE", "Signal.Box.S01E03.1080p.WEB-DL-ONE.mkv")
+    w.nzb.jobs["job0"].update(state="done")
+    await w.e.follow_downloads()
+    q = await w.e.queue()
+    assert q[0].state == "import waiting" and "S01E03" in q[0].problems[0] and f.exists() and not have(w, id)
+
+
+@run
+async def test_missing_disk_is_not_missing_episodes(w):
+    video(w.root / "Signal Box (2021)/Season 1", "Signal Box - S01E01 - Part 1 WEBDL-1080p.mkv")
+    id = await add(w, 1006)
+    assert have(w, id)
+    w.root.rename(w.root.with_name("elsewhere"))
+    w.root.mkdir()
+    await w.e.look_at_files(id)
+    assert have(w, id)
+
+
+@run
+async def test_trial_touches_nothing(w):
+    w.store.put("series_mode", "trial")
+    f = video(w.root / "Signal Box/Season 1", "Signal Box - S01E01 - Part 1 WEBDL-1080p.mkv")
+    history = []
+
+    class Sonarr:
+        async def get(self, path, **kw):
+            episodes = [{"id": n, "seasonNumber": 1, "episodeNumber": n, "airDate": day(-14 + 7 * (n - 1)), "monitored": n != 3} for n in (1, 2, 3)]
+            if path == "episode" and kw["seriesId"] == 4:
+                return [{"id": n, "seasonNumber": 1, "episodeNumber": n, "airDate": day(-400 + 7 * (n - 1)), "monitored": True, "hasFile": n < 4} for n in range(1, 7)]
+            other = [{"id": 9, "seasonNumber": s, "episodeNumber": n, "airDate": day(-300), "monitored": True} for s in (1, 2, 3, 4) for n in range(1, 5)]
+            return {"series": [{"id": 1, "tvdbId": 1006, "title": "Signal Box", "path": "/tv/Signal Box", "monitored": True, "qualityProfileId": 4, "seriesType": "standard"},
+                               {"id": 2, "tvdbId": 1001, "title": "Lighthouse North", "path": "/tv/Lighthouse North", "monitored": True, "qualityProfileId": 4},
+                               {"id": 4, "tvdbId": 1003, "title": "Harbor", "path": "/tv2/Harbor", "monitored": True, "qualityProfileId": 4},
+                               {"id": 3, "tvdbId": 9999, "title": "Unknown One", "path": "/tv/x"}],
+                    "qualityprofile": [{"id": 4, "items": [{"allowed": True, "quality": {"resolution": 1080}}, {"allowed": False, "quality": {"resolution": 2160}}]}],
+                    "episode": episodes if kw.get("seriesId") == 1 else other, "history/since": history}[path]
+    w.e.sonarr = Sonarr
+    await w.e.copy_from(Sonarr())
+    await settle(w.e)
+    assert w.e.copying["copied"] == 3 and w.e.copying["skipped"] == ["Unknown One: TVmaze doesn't have it."]
+    harbor, light, box = w.e.every()
+    assert harbor["warning"].startswith("Folder") and not harbor["monitored"]
+    assert [e["monitored"] for e in w.e.parts(harbor["id"])] == [False] * 3 + [True] * 3      # Sonarr has the first three
+    assert box["profile"] == 4 and box["path"] == "Signal Box" and set(have(w, box["id"])) == {(1, 1)}
+    assert [e["monitored"] for e in w.e.parts(box["id"]) if e["season"]] == [True, True, False]
+    assert "Numbering" in light["warning"] and not light["monitored"]
+    w.browser.rows = [row("Signal.Box.S01E02.1080p.WEB-DL-GRP"), row("Signal.Box.S01E03.1080p.WEB-DL-GRP"), row("Lighthouse.North.S02E03.1080p.WEB-DL-GRP")]
+    await w.e.news()
+    await w.e.news()
+    assert [x["detail"] for x in w.e.log() if x["what"].startswith("Would")] == ["Signal.Box.S01E02.1080p.WEB-DL-GRP from Test"]
+    w.store.put("series_compared", time.time() - 9000)
+    old = (NOW - timedelta(hours=1)).isoformat()
+    history += [{"date": old, "sourceTitle": t, "series": {"tvdbId": 1006}, "episode": {"seasonNumber": 1, "episodeNumber": n}} for t, n in
+                (("Signal.Box.S01E02.1080p.WEB-DL-GRP", 2), ("Signal.Box.S01E02.1080p.WEB-DL-OTHER", 2), ("Signal.Box.S01E03.1080p.WEB-DL-GRP", 3))]
+    await w.e.compare_choices()
+    assert [x["what"] for x in w.e.log(3)] == ["Only Sonarr took this", "Another choice than Sonarr", "Same choice as Sonarr"], w.e.log(3)
+    assert not grabbed(w) and f.exists() and not (w.root / files.RECYCLE).exists()
+    assert not await w.e.queue()
+
+
+@run
+async def test_the_rest_of_the_contract(w):
+    id = await add(w, 1006, "future")
+    assert not w.browser.asked and not any(e["monitored"] for e in w.e.parts(id))
+    await w.e.watch_season(id, 1, True)
+    await settle(w.e)
+    assert (await w.e.missing())["total"] == 3
+    assert len(await w.e.calendar(NOW - timedelta(days=16), NOW)) == 3
+    w.browser.rows = [row("Signal.Box.S01E01.1080p.WEB-DL-GRP"), row("Signal.Box.S01E01.480p.WEB-DL-GRP", 400)]
+    found = await w.e.releases(id, episode_id=(await w.e.episodes(id))[1]["id"])
+    assert [r["ok"] for r in found] == [True, False] and "profile" in found[1]["why"][0]
+    await w.e.grab(found[1]["guid"], 0)                 # by hand everything is allowed
+    q = await w.e.queue()
+    assert q[0].label == "Signal Box S01E01"
+    await w.e.drop(q[0].id, True)
+    await settle(w.e)
+    assert w.nzb.gone == ["Signal.Box.S01E01.480p.WEB-DL-GRP"] and grabbed(w) == ["Signal.Box.S01E01.1080p.WEB-DL-GRP"]
+    f = video(w.root / "Signal Box (2021)/Season 1", "Signal Box - S01E03 - Part 3 WEBDL-1080p.mkv")
+    await w.e.look_at_files(id)
+    await w.e.remove(id, True)
+    assert not f.exists() and any(p.name == f.name for p in (w.root / files.RECYCLE).rglob("*"))
+    assert await w.e.titles() == [] and not w.store.all("SELECT * FROM episodes")
+    assert (w.root / "Other").exists()
+    with pytest.raises(ConnectorError):
+        await w.e.add("tvdb:424242")
+
+
+def test_file_names():
+    q = files.names.Quality("WEBDL1080p")
+    s = {"title": "What: Now? / Then", "year": 2020, "kind": "standard"}
+    e = {"season": 1, "number": 2, "title": "A/B: C" + "é" * 300, "absolute": 2, "date": "2020-01-01"}
+    name = files.file_name(s, [e], q)
+    assert name.startswith("What - Now + Then - S01E02 - A+B - Cé") and name.endswith(" WEBDL-1080p") and len(name.encode()) < 245
+    assert files.folder_name(s | {"title": "../../etc"}) == "+..+etc (2020)"
+    json.dumps(name)

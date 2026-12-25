@@ -1,0 +1,178 @@
+"""Episode files: finding them, giving them their place, and replacing them.
+
+Nothing is ever deleted outright. A file that is replaced or removed goes to the hidden
+.huisbios-recycle folder of the series folder, and only leaves that after thirty days.
+"""
+from __future__ import annotations
+
+import contextlib
+import os
+import re
+import shutil
+import time
+from pathlib import Path
+
+from . import names
+
+VIDEO = {".mkv", ".mp4", ".m4v", ".avi", ".ts", ".m2ts", ".wmv", ".mpg", ".mpeg", ".mov", ".webm", ".divx", ".ogm", ".flv", ".wtv"}
+SUBS = {".srt", ".ass", ".ssa", ".sub", ".idx", ".vtt", ".sup"}
+RECYCLE, KEEP_DAYS = ".huisbios-recycle", 30
+SAMPLE = re.compile(r"(^|[-_. /])(sample|proof)([-_. /]|$)", re.I)
+
+
+class ImportProblem(Exception):
+    """Why a download was left where it is, in words for the owner."""
+
+
+class NoVideo(ImportProblem):
+    """There is nothing to watch in it: a fake, or the wrong thing."""
+
+
+def safe(text: str) -> str:
+    """A name that every system accepts, close to how Sonarr writes them."""
+    text = re.sub(r"\s*:\s+", " - ", text).replace(":", "-").replace("/", "+").replace("\\", "+")
+    text = re.sub(r'[\x00-\x1f?*<>|"]', "", text)
+    return re.sub(r"\s{2,}", " ", text).strip(" .") or "Untitled"
+
+
+def cut(text: str, room: int) -> str:
+    while len(text.encode()) > room:
+        text = text[:-1]
+    return text.rstrip(" .-")
+
+
+def folder_name(series: dict) -> str:
+    title = series["title"]
+    return cut(safe(title if not series["year"] or str(series["year"]) in title else f"{title} ({series['year']})"), 200)
+
+
+def file_name(series: dict, episodes: list[dict], quality: names.Quality) -> str:
+    """Series - S01E02 - Title WEBDL-1080p, or with the date for daily series."""
+    eps = sorted(episodes, key=lambda e: (e["season"], e["number"]))
+    if series["kind"] == "daily" and len(eps) == 1 and eps[0]["date"] and eps[0]["season"]:
+        code = eps[0]["date"]
+    else:
+        code = f"S{eps[0]['season']:02}E" + "-E".join(f"{e['number']:02}" for e in ([eps[0], eps[-1]] if len(eps) > 1 else eps))
+        if series["kind"] == "anime" and eps[0]["absolute"]:
+            code += " - " + "-".join(f"{e['absolute']:03}" for e in ([eps[0], eps[-1]] if len(eps) > 1 else eps) if e["absolute"])
+    titles = list(dict.fromkeys(re.sub(r"\s*\(\d+\)$", "", e["title"]) for e in eps if e["title"]))
+    extra = " Proper" if quality.version > 1 else ""
+    tail = f" {quality.label}{extra}"
+    middle = f"{cut(safe(series['title']), 90)} - {code}"
+    title = cut(safe(" + ".join(titles[:3])), 235 - len((middle + tail).encode())) if titles else ""
+    return middle + (f" - {title}" if title else "") + tail
+
+
+def videos(folder: Path) -> list[Path]:
+    """Real video files, without samples."""
+    if folder.is_file():
+        return [folder] if folder.suffix.lower() in VIDEO else []
+    found = [p for p in folder.rglob("*") if p.suffix.lower() in VIDEO and p.is_file() and not p.is_symlink() and not any(x.startswith(".") for x in p.relative_to(folder).parts)]
+    largest = max((p.stat().st_size for p in found), default=0)
+    return sorted(p for p in found if not (SAMPLE.search(str(p.relative_to(folder))) and p.stat().st_size < largest / 5))
+
+
+def season_dir(folder: Path, season: int) -> Path:
+    """The folder that is already used for this season, or a new one in the same style."""
+    here = [p for p in folder.iterdir() if p.is_dir() and not p.name.startswith(".")] if folder.exists() else []
+    for p in here:
+        if p.name.lower() in ("specials", "special") and season == 0 or names.season_folder(p.name) == season:
+            return p
+    if not season:
+        return folder / "Specials"
+    two = any(re.search(r"\b0\d$", p.name) for p in here)
+    return folder / (f"Season {season:02}" if two else f"Season {season}")
+
+
+def scan(folder: Path) -> list[tuple[Path, names.Parsed | None]]:
+    return [(p, names.parse_path(str(p))) for p in videos(folder)] if folder.exists() else []
+
+
+def describe(path: Path, root: Path, q: names.Quality, group: str | None, languages: list[str], release: str = "") -> dict:
+    return {"path": str(path.relative_to(root)), "size": path.stat().st_size, "quality": q.name, "version": q.version, "real": q.real, "group": group or "",
+            "languages": languages, "release": release, "added": time.time()}
+
+
+def make_dirs(path: Path, root: Path) -> None:
+    for p in [*reversed(path.relative_to(root).parents), path.relative_to(root)]:
+        full = root / p
+        if not full.exists():
+            full.mkdir()
+            full.chmod(0o775)
+
+
+def recycle(path: Path, root: Path) -> None:
+    """Moves a file, with its subtitles, out of the way."""
+    bin_ = root / RECYCLE / time.strftime("%Y-%m-%d")
+    for p in [path, *beside(path)]:
+        target = bin_ / p.relative_to(root)
+        make_dirs(target.parent, root)
+        while target.exists():
+            target = target.with_name("_" + target.name)
+        p.rename(target)
+        os.utime(target)
+
+
+def beside(video: Path) -> list[Path]:
+    """Subtitles that belong to a video: the same name, with perhaps a language behind it."""
+    if not video.parent.exists():
+        return []
+    return [p for p in video.parent.iterdir() if p.suffix.lower() in SUBS and p.is_file() and (p.stem == video.stem or p.stem.startswith(video.stem + "."))]
+
+
+def empty_bin(root: Path) -> None:
+    folder = root / RECYCLE
+    if not folder.exists():
+        return
+    old = time.time() - KEEP_DAYS * 86400
+    for p in sorted(folder.rglob("*"), reverse=True):
+        if p.is_file() and p.stat().st_mtime < old:
+            p.unlink()
+        elif p.is_dir() and not any(p.iterdir()):
+            p.rmdir()
+
+
+def bring_in(source: Path, target: Path, root: Path, move: bool) -> None:
+    """Copies or moves a file to its place. It only appears there when it is complete."""
+    if shutil.disk_usage(root).free < source.stat().st_size + 500 * 1024 * 1024:
+        raise ImportProblem("There is not enough space in the series folder.")
+    make_dirs(target.parent, root)
+    temp = target.with_name(f".{target.stem[:60]}.partial")
+    try:
+        try:
+            if not move:
+                raise OSError
+            source.rename(temp)
+        except OSError:             # another disk or mapping
+            shutil.copyfile(source, temp)
+            if temp.stat().st_size != source.stat().st_size:
+                raise ImportProblem("The copy was not complete.") from None
+            if move:
+                source.unlink()
+        with contextlib.suppress(PermissionError):      # moved, and still owned by the downloader
+            temp.chmod(0o664)
+        temp.replace(target)
+    except OSError as e:
+        temp.unlink(missing_ok=True)
+        raise ImportProblem(f"The file can't be placed: {e.strerror or e}") from None
+
+
+def place(source: Path, series: dict, episodes: list[dict], q: names.Quality, root: Path, move: bool) -> Path:
+    """Gives a video, and its subtitles, their final place. Whatever is there goes to the bin first."""
+    folder = root / series["path"]
+    target = season_dir(folder, episodes[0]["season"]) / (file_name(series, episodes, q) + source.suffix.lower())
+    subs = beside(source)
+    fresh = target.with_name(target.stem + ".new" + target.suffix)
+    bring_in(source, fresh, root, move)
+    # only now that the new file is safely there, the old one makes room
+    for e in episodes:
+        if e["file"] and (old := root / e["file"]["path"]).exists() and old != fresh:
+            recycle(old, root)
+    if target.exists():
+        recycle(target, root)
+    fresh.rename(target)
+    for p in subs:
+        name = target.with_name(target.stem + p.name[len(source.stem):].lower())
+        if not name.exists():
+            bring_in(p, name, root, move)
+    return target

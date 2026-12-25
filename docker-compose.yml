@@ -12,6 +12,7 @@ services:
     volumes:
       - /mnt/user/appdata/huisbios/config:/config   # all your settings live here
       - /mnt/user/Downloads:/downloads              # torrents and NZB files, each in their own folder
+      # - /mnt/user/YOUR-SERIES-FOLDER:/series    # for series without Sonarr: the folder Sonarr uses now
     read_only: true
     tmpfs:
       - /tmp

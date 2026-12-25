@@ -31,9 +31,11 @@ def log(name):
 
 @pytest.fixture(scope="module")
 def world(tmp_path_factory):
-    news, downloads = tmp_path_factory.mktemp("news"), tmp_path_factory.mktemp("downloads")
+    news, downloads, series = (tmp_path_factory.mktemp(n) for n in ("news", "downloads", "series"))
+    guide = f"http://127.0.0.1:{PORTS['guide']}"
     env = os.environ | {"CONFIG_DIR": str(tmp_path_factory.mktemp("config")), "OWNER_PORT": "28700", "FRIENDS_PORT": "28701", "DOWNLOADS": str(downloads),
-                        "SSL_CERT_FILE": str(certificate(news)), "NEWS": str(news)}
+                        "SSL_CERT_FILE": str(certificate(news)), "NEWS": str(news),
+                        "SERIES_DIR": str(series), "TVMAZE_URL": guide, "XEM_URL": guide + "/map"}
     root = Path(__file__).parent.parent
     procs = [subprocess.Popen([sys.executable, "-m", m], cwd=root, env=env) for m in ("tests.fakes", "server")]
     for url in (OWNER + "/healthz", FRIENDS + "/healthz", *(f"http://127.0.0.1:{p}/_calls" for p in PORTS.values())):
@@ -315,6 +317,43 @@ def test_one_app_down(owner):
     assert owner.get("/api/overview").status_code == 200
     assert owner.get("/api/missing").json()["series"]["ok"]
     owner.put("/api/connections/film", json={"engine": "radarr", "url": f"127.0.0.1:{PORTS['radarr']}", "api_key": KEY})
+
+
+def test_series_without_sonarr(owner, world):
+    root, count = Path(world["SERIES_DIR"]), len(owner.get("/api/library/series").json())
+    state = lambda: owner.get("/api/series").json()
+    s = state()
+    assert (s["mode"], s["folder"], s["sonarr"], s["series"]) == ("off", True, True, 0)
+    assert "another folder" in owner.post("/api/series/copy").json()["detail"]
+    folder = root / "Polder/Season 1"
+    folder.mkdir(parents=True)
+    (folder / "Polder - S01E02 - Chapter 2 WEBDL-1080p.mkv").write_bytes(b"x" * 1000)
+    assert owner.post("/api/series/copy").status_code == 200
+    for _ in range(150):
+        if (s := state())["copying"]["ended"]:
+            break
+        time.sleep(.2)
+    assert s["copying"]["copied"] == count and not s["copying"]["skipped"], s
+    before = owner.get("/api/library/series").json()
+    assert owner.put("/api/series", json={"mode": "trial"}).status_code == 200
+    assert owner.get("/api/library/series").json() == before          # Sonarr still does the work
+    assert owner.put("/api/series", json={"mode": "on"}).status_code == 200
+    mine = {t["title"]: t for t in owner.get("/api/library/series").json()}
+    assert len(mine) == count and mine["Polder"]["have"] == 1 and mine["Polder"]["state"] == "partial"
+    t = owner.get(f"/api/library/series/{mine['Polder']['id']}").json()
+    assert t["own"]["profile"] == 5 and [e["have"] for e in t["episodes"] if e["season"] == 1][:3] == [False, True, False]
+    assert owner.put(f"/api/series/{t['id']}", json={"profile": 3}).status_code == 200
+    # a friend's request goes to the new engine, with no change for the friend
+    bea = friend(owner, "Bea", auto_approve=True)
+    assert bea.post("/api/requests", json={"kind": "series", "ref": "tvdb:2003", "scope": "all"}).status_code == 200
+    assert "Broken Upstream" in {t["title"] for t in owner.get("/api/library/series").json()}
+    assert {x["name"] for x in owner.get("/api/overview").json()["health"]} >= {"Series", "Radarr"}
+    assert owner.get("/api/missing").json()["series"]["ok"]
+    assert bea.get("/api/series").status_code == 404
+    # and back again
+    assert owner.put("/api/series", json={"mode": "off"}).status_code == 200
+    assert owner.get("/api/library/series").json() == before
+    assert client(OWNER).get("/api/series").status_code == 401
 
 
 def test_calls_exist_in_official_api(owner):

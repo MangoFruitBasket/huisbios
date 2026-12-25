@@ -110,6 +110,7 @@ def _number(s: str) -> int:
     return int(n) if n.isdigit() else NUMBERS.index(s.lower())
 
 
+@lru_cache(20000)
 def clean_title(title: str) -> str:
     """The form in which titles are compared."""
     if not title.strip() or plain.fullmatch(r"\s*[+-]?\d+\s*", title):

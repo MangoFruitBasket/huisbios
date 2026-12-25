@@ -74,6 +74,22 @@ away, but through Prowlarr. For Torznab and Newznab ones, "Connect without Prowl
 independent; you need the API key from the indexer's website. Sites that only Prowlarr can read keep
 needing it until Huisbios can read them itself.
 
+## Series without Sonarr
+
+Huisbios can follow, find, download and file series itself. Under Settings, open `Series without Sonarr`.
+
+1. Add your series folder to the compose file: `- /mnt/user/YOUR-SERIES-FOLDER:/series`.
+2. Copy the list from Sonarr. This only reads. Series that are numbered differently, or that aren't in
+   this folder, get a warning and are not followed.
+3. Start a trial. Huisbios chooses what it would download and compares it with Sonarr. It changes nothing.
+4. Switch to Huisbios, and stop the Sonarr container. You can go back at any time.
+
+A replaced or removed file goes to `.huisbios-recycle` in the series folder and stays there for 30 days.
+Bazarr depends on Sonarr, so new episodes don't get subtitles from it any more.
+
+Release names are read with the rules of Sonarr (`tools/import_sonarr.py` renews them). Episodes come from
+[TVmaze](https://www.tvmaze.com) (CC BY-SA 4.0), scene numbering from [TheXEM](https://thexem.info).
+
 ## Friends app
 
 It runs on port 8701. In Settings, enter the address your friends will use. Then go to Requests and
@@ -118,3 +134,7 @@ python -m pytest tests
 ```
 
 `python -m tests.fakes` starts stand-ins with invented titles, so you can try things without touching your real setup.
+
+## License
+
+GPL-3.0, see `LICENSE`. The rules in `server/series` come from [Sonarr](https://github.com/Sonarr/Sonarr), by Team Sonarr and contributors, which has the same license.

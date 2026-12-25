@@ -32,6 +32,10 @@ class Hub:
         self.live: dict[str, Connector] = {}
         self.cache: dict[str, tuple[float, object]] = {}
         self.locks: dict[str, asyncio.Lock] = {}
+        self.own_series = None      # the built-in replacement of Sonarr, set at the start
+
+    def built_in(self, role: str) -> bool:
+        return role == "series" and self.own_series is not None and self.own_series.mode == "on"
 
     def config(self, role: str) -> dict | None:
         return self.store.get(f"connection.{role}")
@@ -40,6 +44,10 @@ class Hub:
         return ENGINES[role][config["engine"]](config)
 
     def use(self, role: str):
+        return self.own_series if self.built_in(role) else self.connected(role)
+
+    def connected(self, role: str):
+        """The app of your own, also while the built-in engine does the work."""
         if role not in self.live:
             config = self.config(role)
             if not config:
@@ -147,10 +155,10 @@ class Hub:
             c = self.use(role)
             version, warnings = await asyncio.gather(c.check(), c.warnings())
             return {"version": version, "warnings": warnings}
-        roles = [r for r in ENGINES if self.config(r)]
+        roles = [r for r in ENGINES if self.config(r) or self.built_in(r)]
 
         async def everything():
             found = await asyncio.gather(*(outcome(lambda r=r: one(r)) for r in roles))
-            return [{"role": r, "name": ENGINES[r][self.config(r)["engine"]].label, **f}
+            return [{"role": r, "name": "Series" if self.built_in(r) else ENGINES[r][self.config(r)["engine"]].label, **f}
                     for r, f in zip(roles, found)]
         return await self.cached("health", 60, everything)

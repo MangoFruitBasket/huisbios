@@ -1,0 +1,798 @@
+"""The library of series: what Sonarr does, inside Huisbios.
+
+Works through the same Library contract as the Sonarr connector, so the rest of the app
+sees no difference. In trial mode it decides everything and does nothing.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from ..connectors.base import ConnectorError, Library, QueueItem, Title
+from ..store import Store
+from . import choose, files, names
+from .guide import Guide, number_scene
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS series (
+  id INTEGER PRIMARY KEY, tvdb INTEGER NOT NULL UNIQUE, maze INTEGER NOT NULL, title TEXT NOT NULL, year INTEGER, kind TEXT NOT NULL, language TEXT NOT NULL DEFAULT '',
+  runtime INTEGER NOT NULL DEFAULT 0, ended INTEGER NOT NULL DEFAULT 0, started INTEGER NOT NULL DEFAULT 1, overview TEXT NOT NULL DEFAULT '', poster TEXT, path TEXT NOT NULL,
+  profile INTEGER NOT NULL, monitored INTEGER NOT NULL DEFAULT 1, names TEXT NOT NULL DEFAULT '[]', added REAL NOT NULL, refreshed REAL NOT NULL DEFAULT 0, scene INTEGER NOT NULL DEFAULT 0,
+  warning TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS episodes (
+  id INTEGER PRIMARY KEY, series_id INTEGER NOT NULL REFERENCES series(id) ON DELETE CASCADE, season INTEGER NOT NULL, number INTEGER NOT NULL, absolute INTEGER, title TEXT NOT NULL,
+  date TEXT, stamp TEXT, runtime INTEGER NOT NULL DEFAULT 0, monitored INTEGER NOT NULL DEFAULT 1, scene TEXT, scene2 TEXT, file TEXT, searched REAL NOT NULL DEFAULT 0,
+  UNIQUE (series_id, season, number));
+CREATE TABLE IF NOT EXISTS grabs (
+  id INTEGER PRIMARY KEY, series_id INTEGER NOT NULL REFERENCES series(id) ON DELETE CASCADE, episodes TEXT NOT NULL, release TEXT NOT NULL, protocol TEXT NOT NULL, job TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT '', size INTEGER NOT NULL DEFAULT 0, quality TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'downloading', problem TEXT NOT NULL DEFAULT '',
+  created REAL NOT NULL, moved REAL NOT NULL, done INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS refused_releases (release TEXT NOT NULL, source TEXT NOT NULL, why TEXT NOT NULL, created REAL NOT NULL, PRIMARY KEY (release, source));
+CREATE TABLE IF NOT EXISTS series_log (id INTEGER PRIMARY KEY, created REAL NOT NULL, series TEXT NOT NULL, what TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', trial INTEGER NOT NULL DEFAULT 0);
+"""
+QUARTER, HALF_DAY = 900, 43200
+STALLED = 12 * 3600
+
+
+def aired(e: dict, grace: float = 0) -> bool:
+    try:
+        when = datetime.fromisoformat(e["stamp"]) if e.get("stamp") else datetime.fromisoformat(e["date"]).replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return False
+    return when.timestamp() + grace <= time.time()
+
+
+class BuiltinSeries(Library):
+    label, kind, needs = "Huisbios", "series", ()
+
+    def __init__(self, store: Store, browser, vpn, usenet, sonarr=lambda: None, root: str | None = None):
+        super().__init__({})
+        self.store, self.browser, self.vpn, self.usenet = store, browser, vpn, usenet
+        self.root = Path(root or os.environ.get("SERIES_DIR", "/series"))
+        self.downloads = Path(os.environ.get("DOWNLOADS", "/downloads"))
+        self.guide, self.sonarr = Guide(store), sonarr         # sonarr() is the connector, while that is connected
+        self.copying: dict | None = None
+        with store.lock:
+            store.db.executescript(SCHEMA)
+        self.disk, self.tidying, self.tasks = asyncio.Lock(), asyncio.Lock(), set()
+        self.searching: set[int] = set()
+
+    # ---- settings
+    @property
+    def mode(self) -> str:
+        """off, trial or on"""
+        return self.store.get("series_mode", "off")
+
+    async def switch(self, mode: str) -> None:
+        if mode == "on":
+            await self.check()
+            if self.mode == "trial":        # start with what is really there
+                self.store.run("DELETE FROM grabs WHERE state='trial'")
+        self.store.put("series_mode", mode)
+
+    def note(self, series: str, what: str, detail: str = "") -> None:
+        self.store.run("INSERT INTO series_log (created,series,what,detail,trial) VALUES (?,?,?,?,?)", time.time(), series, what, detail[:600], int(self.mode != "on"))
+        self.store.run("DELETE FROM series_log WHERE id < (SELECT MAX(id) FROM series_log) - 3000")
+
+    def log(self, limit: int = 200) -> list[dict]:
+        return self.store.all("SELECT * FROM series_log ORDER BY id DESC LIMIT ?", limit)
+
+    def later(self, work) -> None:
+        async def run():
+            try:
+                await work
+            except ConnectorError as e:
+                self.note("", "Problem", str(e))
+            except Exception as e:
+                print("Series:", repr(e), flush=True)
+        t = asyncio.create_task(run())
+        self.tasks.add(t)
+        t.add_done_callback(self.tasks.discard)
+
+    # ---- reading
+    @staticmethod
+    def _series(r: dict) -> dict:
+        return r | {"names": json.loads(r["names"])}
+
+    def every(self) -> list[dict]:
+        return [self._series(r) for r in self.store.all("SELECT * FROM series ORDER BY title")]
+
+    def one(self, id: int) -> dict:
+        r = self.store.one("SELECT * FROM series WHERE id=?", id)
+        if not r:
+            raise ConnectorError("This series is no longer in the library.")
+        return self._series(r)
+
+    def parts(self, id: int) -> list[dict]:
+        rows = self.store.all("SELECT * FROM episodes WHERE series_id=? ORDER BY season, number", id)
+        for e in rows:
+            for k in ("scene", "scene2", "file"):
+                e[k] = json.loads(e[k]) if e[k] else None
+            e["aired"] = aired(e)
+            e["monitored"] = bool(e["monitored"])
+        return rows
+
+    def extra_names(self, s: dict) -> list:
+        return [*([n, 0] for n in s["names"]), *self.guide.scene_names(s["tvdb"])]
+
+    def under_way(self) -> dict[int, dict]:
+        out = {}
+        states = "('downloading','importing','attention')" if self.mode == "on" else "('trial')"
+        for g in self.store.all(f"SELECT episodes, quality FROM grabs WHERE state IN {states}"):
+            for e in json.loads(g["episodes"]):
+                out[e] = json.loads(g["quality"])
+        return out
+
+    # ---- the Library contract
+    async def check(self, write: bool = True) -> str:
+        if not self.root.is_dir() or not os.access(self.root, os.X_OK | (os.W_OK if write else os.R_OK)):
+            raise ConnectorError("The series folder is missing or can't be written to. See Series in the README for the line in your compose file.")
+        return "built in"
+
+    async def warnings(self) -> list[str]:
+        out = [f"{r['title']}: {r['warning']}" for r in self.store.all("SELECT title, warning FROM series WHERE warning != ''")]
+        stuck = self.store.all("SELECT release, problem FROM grabs WHERE state='attention'")
+        return out + [f"{g['release']}: {g['problem']}" for g in stuck]
+
+    async def titles(self) -> list[Title]:
+        counts: dict[int, dict[int, list]] = {}
+        for r in self.store.all("SELECT series_id, season, COUNT(*) n, SUM(file IS NOT NULL) have, MAX(monitored) mon, "
+                                "SUM((monitored AND COALESCE(stamp, date) <= ?) OR file IS NOT NULL) due FROM episodes GROUP BY series_id, season", datetime.now(timezone.utc).isoformat()):
+            counts.setdefault(r["series_id"], {})[r["season"]] = [r["n"], r["have"], bool(r["mon"]), r["due"] or 0]
+        sizes: dict[int, dict[str, int]] = {}
+        for r in self.store.all("SELECT series_id, file FROM episodes WHERE file IS NOT NULL"):
+            f = json.loads(r["file"])
+            sizes.setdefault(r["series_id"], {})[f["path"]] = f["size"]
+        out = []
+        for s in self.every():
+            c = counts.get(s["id"], {})
+            seasons = [{"number": n, "monitored": x[2], "have": x[1], "total": x[0]} for n, x in sorted(c.items())]
+            have, due = sum(x[1] for n, x in c.items() if n), sum(x[3] for n, x in c.items() if n)
+            gaps = any(x["number"] and not x["monitored"] and x["have"] < x["total"] for x in seasons)
+            state = ("partial" if gaps or have < due else "available") if have else ("wanted" if s["started"] else "unreleased")
+            out.append(Title("series", f"tvdb:{s['tvdb']}", s["title"], s["year"], s["overview"], s["poster"], s["id"], state, have, due, sum(sizes.get(s["id"], {}).values()), bool(s["monitored"]),
+                             datetime.fromtimestamp(s["added"], timezone.utc).isoformat(), seasons))
+        return out
+
+    async def lookup(self, term: str) -> list[Title]:
+        out = []
+        for s in await self.guide.search(term):
+            seasons = []
+            if term.startswith("tvdb:"):
+                _, eps, _ = await self.guide.details(s["maze"])
+                seasons = [{"number": n, "monitored": False, "have": 0, "total": sum(e["season"] == n for e in eps)} for n in sorted({e["season"] for e in eps})]
+            out.append(Title("series", f"tvdb:{s['tvdb']}", s["title"], s["year"], s["overview"], s["poster"], seasons=seasons))
+        return out
+
+    async def options(self) -> dict:
+        free = None
+        try:
+            free = os.statvfs(self.root).f_bavail * os.statvfs(self.root).f_frsize
+        except OSError:
+            pass
+        return {"profiles": [{"id": k, "name": v[0]} for k, v in choose.PROFILES.items()], "folders": [{"path": str(self.root), "free": free}]}
+
+    async def add(self, ref, scope="all", profile=None, folder=None) -> int:
+        await self.check()
+        tvdb = int(ref.split(":")[1])
+        if self.store.one("SELECT 1 FROM series WHERE tvdb=?", tvdb):
+            raise ConnectorError("This series is already in the library.")
+        found = await self.guide.search(ref)
+        if not found:
+            raise ConnectorError("TVmaze doesn't have this series, so Huisbios can't follow it.")
+        profile = profile or self.store.get("series_profile", 5)
+        id = self.insert(found[0], profile if profile in choose.PROFILES else 5)
+        try:
+            await self.refresh(id)
+        except BaseException:
+            self.store.run("DELETE FROM series WHERE id=?", id)
+            raise
+        seasons = sorted({e["season"] for e in self.parts(id)} - {0})
+        with self.store.transaction():
+            self.store.run("UPDATE episodes SET monitored=0 WHERE series_id=? AND season=0", id)
+            if scope in ("first", "last") and seasons:
+                self.store.run("UPDATE episodes SET monitored=0 WHERE series_id=? AND season!=?", id, seasons[0] if scope == "first" else seasons[-1])
+            if scope == "future":
+                self.store.run("UPDATE episodes SET monitored=0 WHERE series_id=? AND COALESCE(date,'9999') < ?", id, time.strftime("%Y-%m-%d"))
+        await self.look_at_files(id)
+        if scope != "future":
+            self.later(self.search(id))
+        return id
+
+    def insert(self, s: dict, profile: int, path: str | None = None, monitored: bool = True) -> int:
+        path = path or files.folder_name(s)
+        if self.store.one("SELECT 1 FROM series WHERE path=?", path):
+            path = f"{path} [{s['tvdb']}]"
+        return self.store.run("INSERT INTO series (tvdb,maze,title,year,kind,language,runtime,ended,started,overview,poster,path,profile,monitored,added) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                              s["tvdb"], s["maze"], s["title"], s["year"], s["kind"], s["language"], s["runtime"], int(s["ended"]), int(s["started"]), s["overview"], s["poster"], path, profile,
+                              int(monitored), time.time()).lastrowid
+
+    async def want_all(self, id) -> None:
+        self.store.run("UPDATE series SET monitored=1 WHERE id=?", id)
+        self.store.run("UPDATE episodes SET monitored=1 WHERE series_id=? AND season>0", id)
+        await self.search_now(id)
+
+    async def watch_season(self, id, season, on) -> None:
+        self.store.run("UPDATE episodes SET monitored=? WHERE series_id=? AND season=?", int(on), id, season)
+        if on:
+            self.store.run("UPDATE series SET monitored=1 WHERE id=?", id)
+            await self.search_now(id, season)
+
+    async def remove(self, id, delete_files) -> None:
+        s = self.one(id)
+        if delete_files and self.mode == "on":
+            async with self.disk:
+                await asyncio.to_thread(self._recycle_all, s)
+        self.store.run("DELETE FROM series WHERE id=?", id)
+        self.note(s["title"], "Removed from the library", "The files went to the bin folder." if delete_files else "The files are still there.")
+
+    def _recycle_all(self, s: dict) -> None:
+        folder = self.root / s["path"]
+        for p in files.videos(folder) if folder.is_dir() else []:
+            files.recycle(p, self.root)
+        for p in sorted(folder.rglob("*"), reverse=True) if folder.is_dir() else []:
+            if p.is_dir() and not any(p.iterdir()):
+                p.rmdir()
+
+    async def search_now(self, id, season=None) -> None:
+        self.one(id)
+        self.later(self.search(id, season))
+
+    async def episodes(self, id) -> list[dict]:
+        return [{"id": e["id"], "season": e["season"], "number": e["number"], "title": e["title"], "date": e["stamp"] or e["date"], "have": bool(e["file"]), "monitored": e["monitored"]}
+                for e in self.parts(id)]
+
+    async def releases(self, id, season=None, episode_id=None) -> list[dict]:
+        s, eps = self.one(id), self.parts(id)
+        wanted = [e for e in eps if e["id"] == episode_id] if episode_id is not None else [e for e in eps if e["season"] == season]
+        if not wanted:
+            raise ConnectorError("Choose a season or episode first.")
+        choices, _ = await self.look(s, eps, wanted, whole=episode_id is None, by_hand=True)
+        here = {e["id"] for e in wanted}
+        rows = [c for c in choices if c.parsed and (not c.episodes or here & {e["id"] for e in c.episodes})]
+        return [{"guid": self.browser.ticket(c.row), "indexer_id": 0, "indexer": c.row.get("source"), "title": c.row["title"], "size": c.row["size"], "age": self.age(c.row), "quality": c.parsed.quality.label,
+                 "languages": [x for x in c.parsed.languages if x != "Unknown"], "protocol": c.row["protocol"], "seeders": c.row.get("seeds"), "score": 0, "ok": c.ok, "why": c.why} for c in rows]
+
+    @staticmethod
+    def age(row: dict) -> int:
+        try:
+            return max(0, (datetime.now(timezone.utc) - datetime.fromisoformat(row["date"].replace("Z", "+00:00"))).days)
+        except (AttributeError, KeyError, ValueError, TypeError):
+            return 0
+
+    async def grab(self, guid, indexer_id) -> None:
+        hit = self.browser.found.get(guid)
+        if not hit:
+            raise ConnectorError("This result is too old. Search again.")
+        c = self.judge(hit[1])
+        if not c.episodes:
+            raise ConnectorError("It isn't clear which episodes this is, so it can't be filed. Add it on the Torrents or NZB page instead.")
+        if self.mode != "on":
+            raise ConnectorError("The trial doesn't download anything.")
+        await self.take(c)
+
+    async def queue(self) -> list[QueueItem]:
+        out, jobs = [], await self.jobs()
+        for g in self.store.all("SELECT g.*, s.title FROM grabs g JOIN series s ON s.id=g.series_id WHERE state NOT IN ('done','trial') ORDER BY g.id"):
+            j = jobs.get(g["job"], {})
+            eps = [e for e in self.parts(g["series_id"]) if e["id"] in json.loads(g["episodes"])]
+            size, left = j.get("size") or g["size"], max(0, (j.get("size") or g["size"]) - (j.get("done") or 0))
+            state = {"importing": "importing", "attention": "import waiting"}.get(g["state"], j.get("state") or "queued")
+            for e in eps:
+                out.append(QueueItem(g["id"], f"series-{g['id']}", g["series_id"], f"{g['title']} S{e['season']:02}E{e['number']:02}", g["release"], size, 0 if g["state"] == "attention" else left, state,
+                                     "Torrents" if g["protocol"] == "torrent" else "NZB", g["protocol"], [g["problem"]] if g["problem"] else []))
+        return out
+
+    async def drop(self, queue_id, retry) -> None:
+        g = self.store.one("SELECT * FROM grabs WHERE id=?", queue_id)
+        if not g:
+            raise ConnectorError("This download is no longer in the list.")
+        await self.forget_job(g, files_too=True)
+        self.store.run("DELETE FROM grabs WHERE id=?", queue_id)
+        if retry:
+            self.refuse(g, "You chose to try another one.")
+            self.later(self.search(g["series_id"], only=json.loads(g["episodes"])))
+
+    async def calendar(self, start, end) -> list[dict]:
+        rows = self.store.all("SELECT e.*, s.title show FROM episodes e JOIN series s ON s.id=e.series_id WHERE COALESCE(e.stamp, e.date) >= ? AND COALESCE(e.stamp, e.date) <= ? AND e.monitored AND s.monitored",
+                              (start - timedelta(days=1)).isoformat(), (end + timedelta(days=1)).isoformat())
+        out = []
+        for e in rows:
+            when = datetime.fromisoformat(e["stamp"]) if e["stamp"] else datetime.fromisoformat(e["date"]).replace(tzinfo=timezone.utc)
+            if start <= when <= end:
+                out.append(self._row(e, when.isoformat()))
+        return out
+
+    @staticmethod
+    def _row(e: dict, when: str | None) -> dict:
+        return {"kind": "series", "title_id": e["series_id"], "title": e["show"], "detail": f"S{e['season']:02}E{e['number']:02} {e['title']}".strip(), "date": when, "have": bool(e["file"])}
+
+    async def missing(self, limit=50) -> dict:
+        where = "FROM episodes e JOIN series s ON s.id=e.series_id WHERE e.monitored AND s.monitored AND e.file IS NULL AND e.season>0 AND COALESCE(e.stamp, e.date) <= ?"
+        now = datetime.now(timezone.utc).isoformat()
+        rows = self.store.all(f"SELECT e.*, s.title show {where} ORDER BY COALESCE(e.stamp, e.date) DESC LIMIT ?", now, limit)
+        return {"total": self.store.one(f"SELECT COUNT(*) n {where}", now)["n"], "items": [self._row(e, e["stamp"] or e["date"]) | {"episode_id": e["id"]} for e in rows]}
+
+    # ---- episode data
+    async def refresh(self, id: int) -> None:
+        s = self.one(id)
+        show, eps, other = await self.guide.details(s["maze"])
+        warning = ""
+        try:
+            await self.guide.renew_xem()
+            number_scene(eps, rows := await self.guide.scene_map(s["tvdb"]))
+            scene = int(bool(rows))
+        except ConnectorError as e:
+            # keep the numbering we had
+            old = {(e["season"], e["number"]): e for e in self.parts(id)}
+            for x in eps:
+                was = old.get((x["season"], x["number"]), {})
+                x["scene"], x["scene2"] = was.get("scene"), was.get("scene2")
+            scene, warning = s["scene"], str(e) if s["scene"] else ""
+        have = {(e["season"], e["number"]): e for e in self.parts(id)}
+        follow = {n: any(e["monitored"] for e in have.values() if e["season"] == n) for n in {k[0] for k in have}}
+        with self.store.transaction():
+            for e in eps:
+                key = (e["season"], e["number"])
+                values = (e["absolute"], e["title"], e["date"], e["stamp"], e["runtime"], json.dumps(e["scene"]) if e["scene"] else None, json.dumps(e["scene2"]) if e.get("scene2") else None)
+                if key in have:
+                    self.store.run("UPDATE episodes SET absolute=?,title=?,date=?,stamp=?,runtime=?,scene=?,scene2=? WHERE id=?", *values, have[key]["id"])
+                else:       # a new episode follows its season; a new season is followed
+                    self.store.run("INSERT INTO episodes (absolute,title,date,stamp,runtime,scene,scene2,series_id,season,number,monitored) VALUES (?,?,?,?,?,?,?,?,?,?,?)", *values, id, *key,
+                                   int(follow.get(key[0], key[0] > 0)))
+            for key in set(have) - {(e["season"], e["number"]) for e in eps}:
+                if not have[key]["file"]:
+                    self.store.run("DELETE FROM episodes WHERE id=?", have[key]["id"])
+            self.store.run("UPDATE series SET ended=?,started=?,overview=?,poster=?,runtime=?,names=?,refreshed=?,scene=?,warning=CASE WHEN warning LIKE 'Numbering%' OR warning LIKE 'Folder%' THEN warning ELSE ? END WHERE id=?",
+                           int(show["ended"]), int(show["started"]), show["overview"], show["poster"], show["runtime"], json.dumps(other), time.time(), scene, warning, id)
+
+    async def look_at_files(self, id: int) -> tuple[int, list[str]]:
+        """Matches the files on disk with episodes. Changes nothing on disk."""
+        s, eps = self.one(id), self.parts(id)
+        # an empty series folder means that the disk isn't there, not that everything is gone
+        if not self.root.is_dir() or not any(not p.name.startswith(".") for p in self.root.iterdir()):
+            return 0, []
+        async with self.disk:
+            found = await asyncio.to_thread(files.scan, self.root / s["path"])
+        at: dict[int, dict] = {}
+        lost = []
+        for path, p in found:
+            # our own files use the ordinary numbering, whatever the scene does
+            hit = choose.match_episodes(p, s, eps, scene=False) if p and not p.full_season else []
+            if not hit:
+                lost.append(str(path.relative_to(self.root)))
+                continue
+            known = next((e["file"] for e in hit if e["file"] and e["file"]["path"] == str(path.relative_to(self.root))), None)
+            f = known or files.describe(path, self.root, p.quality, p.group, p.languages)
+            for e in hit:
+                if e["id"] not in at or choose.weight(f["quality"]) > choose.weight(at[e["id"]]["quality"]):
+                    at[e["id"]] = f
+        with self.store.transaction():
+            for e in eps:
+                new = at.get(e["id"])
+                if new != e["file"]:
+                    self.store.run("UPDATE episodes SET file=? WHERE id=?", json.dumps(new) if new else None, e["id"])
+        return len(at), lost
+
+    # ---- choosing
+    def judge(self, row: dict, every: list[dict] | None = None, cache: dict | None = None, by_hand: bool = False, target: dict | None = None) -> choose.Choice:
+        p = names.parse(row["title"])
+        every = every if every is not None else self.every()
+        hit = choose.match_series(p, every, self.extra_names) if p else None
+        s, season = hit or (None, None)
+        if target and s and s["id"] != target["id"]:
+            s = None
+        if s and cache is not None:
+            eps = cache.setdefault(s["id"], None) or self.parts(s["id"])
+            cache[s["id"]] = eps
+        else:
+            eps = self.parts(s["id"]) if s else []
+        found = choose.match_episodes(p, s, eps, season) if s else []
+        return choose.judge(row, p, s, found, profile=s["profile"] if s else 5, blocked=self.blocked, under_way=self.under_way(), wanted_only=not by_hand)
+
+    def blocked(self, row: dict) -> bool:
+        return self.store.one("SELECT 1 FROM refused_releases WHERE release=? AND source=?", row["title"], row.get("source") or "") is not None
+
+    def refuse(self, g: dict, why: str) -> None:
+        self.store.run("INSERT OR REPLACE INTO refused_releases VALUES (?,?,?,?)", g["release"], g["source"], why, time.time())
+
+    def questions(self, s: dict, wanted: list[dict], whole: bool) -> list[str]:
+        """What to ask the indexers. Scene numbers when they exist, because uploads carry those."""
+        title = " ".join(names.R["PunctuationRegex"].sub(" ", s["title"].replace("'", "").replace("&", "and")).split())
+        titles = [title]
+        for name, season in self.guide.scene_names(s["tvdb"]):
+            if any(e["season"] == season for e in wanted):
+                titles.append(" ".join(names.R["PunctuationRegex"].sub(" ", name).split()))
+        out = []
+        for t in dict.fromkeys(titles[:3]):
+            for e in wanted[:1] if whole else wanted[:6]:
+                season, number = (e["scene"] or [e["season"], e["number"]])[:2]
+                if whole:
+                    out.append(f"{t} S{season:02}")
+                elif s["kind"] == "daily" and e["date"]:
+                    out.append(f"{t} {e['date'].replace('-', ' ')}")
+                elif s["kind"] == "anime" and (n := (e["scene"] or [0, 0, 0])[2] or e["absolute"]):
+                    out += [f"{t} {n:02}", f"{t} S{season:02}E{number:02}"]
+                else:
+                    out.append(f"{t} S{season:02}E{number:02}")
+        return list(dict.fromkeys(out))
+
+    async def find(self, query: str) -> tuple[list[dict], list[str]]:
+        rows, errors = [], []
+        for protocol in ("usenet", "torrent"):
+            if not any(x["on"] and x["protocol"] == protocol for x in self.browser.indexers()):
+                continue
+            try:
+                r, e = await self.browser.find("all", query, "series", protocol)
+                rows, errors = rows + r, errors + e
+            except ConnectorError as e:
+                errors.append(str(e))
+        return rows, errors
+
+    async def look(self, s: dict, eps: list[dict], wanted: list[dict], whole: bool, by_hand: bool = False) -> tuple[list[choose.Choice], list[str]]:
+        seen, errors = {}, []
+        for q in self.questions(s, wanted, whole):
+            rows, e = await self.find(q)
+            errors += e
+            for r in rows:
+                seen.setdefault((r["title"], r.get("source")), r)
+        every, cache = self.every(), {s["id"]: eps}
+        choices = [self.judge(r, every, cache, by_hand, s) for r in seen.values()]
+        return sorted(choices, key=lambda c: (c.ok, c.score or (-1,)), reverse=True), list(dict.fromkeys(errors))
+
+    async def search(self, id: int, season: int | None = None, only: list[int] | None = None) -> int:
+        """Looks for everything that is missing, whole seasons first. Returns how many were taken."""
+        if id in self.searching:
+            return 0
+        self.searching.add(id)
+        taken = 0
+        try:
+            s = self.one(id)
+            def due():
+                busy = self.under_way()
+                return [e for e in self.parts(id) if e["monitored"] and e["aired"] and not e["file"] and e["season"] and e["id"] not in busy
+                        and (season is None or e["season"] == season) and (only is None or e["id"] in only)]
+            todo = due()
+            for n in sorted({e["season"] for e in todo}):
+                eps = self.parts(id)
+                part, all_ = [e for e in todo if e["season"] == n], [e for e in eps if e["season"] == n]
+                if len(part) > 2 and len(part) >= len(all_) * .6 and all(e["aired"] for e in all_):
+                    choices, _ = await self.look(s, eps, all_, whole=True)
+                    taken += await self.best(choices)
+            for e in due():
+                choices, errors = await self.look(s, self.parts(id), [e], whole=False)
+                got = await self.best(choices)
+                taken += got
+                self.store.run("UPDATE episodes SET searched=? WHERE id=?", time.time(), e["id"])
+                if not got:
+                    why = choices[0].why[0] if choices and choices[0].why else "Nothing was found."
+                    self.note(s["title"], f"Nothing suitable for S{e['season']:02}E{e['number']:02}", " ".join([f"{len(choices)} results. Best: {choices[0].row['title']}. {why}" if choices else why, *errors]))
+                await asyncio.sleep(1)
+        finally:
+            self.searching.discard(id)
+        return taken
+
+    async def best(self, choices: list[choose.Choice]) -> int:
+        """Takes the best one, and the next when that one can't be fetched."""
+        for c in [c for c in choices if c.ok][:4]:
+            try:
+                await self.take(c)
+                return 1
+            except ConnectorError as e:
+                self.note("", "Could not start", f"{c.row['title']}: {e}")
+        return 0
+
+    async def take(self, c: choose.Choice) -> None:
+        s = self.one(c.episodes[0]["series_id"])
+        where = ", ".join(f"S{e['season']:02}E{e['number']:02}" for e in c.episodes[:3]) + (f" and {len(c.episodes) - 3} more" if len(c.episodes) > 3 else "")
+        q, state = c.parsed.quality, "downloading"
+        if self.mode != "on":
+            job, state = "", "trial"
+        elif c.row["protocol"] == "usenet":
+            data = await self.browser.nzb_of(c.row)
+            job = (await self.usenet.ask("POST", "/jobs", json={"file": data, "name": c.row["title"], "place": "series"}))["id"]
+        else:
+            got = await self.browser.torrent_of(c.row)
+            job = (await self.vpn.ask("POST", "/torrents", json={"place": "series", "magnet": got.get("magnet"), "file": got.get("data")}))["hash"]
+        now = time.time()
+        self.store.run("INSERT INTO grabs (series_id,episodes,release,protocol,job,source,size,quality,state,created,moved) VALUES (?,?,?,?,?,?,?,?,?,?,?)", s["id"], json.dumps([e["id"] for e in c.episodes]),
+                       c.row["title"], c.row["protocol"], job, c.row.get("source") or "", c.row["size"], json.dumps({"quality": q.name, "version": q.version, "real": q.real, "group": c.parsed.group or ""}), state, now, now)
+        self.note(s["title"], f"{'Would download' if state == 'trial' else 'Downloading'} {where}", f"{c.row['title']} from {c.row.get('source')}")
+
+    # ---- downloads
+    async def jobs(self) -> dict[str, dict]:
+        out = {}
+        waiting = {g["protocol"] for g in self.store.all("SELECT DISTINCT protocol FROM grabs WHERE state IN ('downloading','attention')")}
+        for protocol, client, path in (("usenet", self.usenet, "/jobs"), ("torrent", self.vpn, "/torrents")):
+            if protocol in waiting:
+                try:
+                    out |= {j.get("id") or j["hash"]: j for j in await client.ask("GET", path)}
+                    out[protocol] = {"seen": True}
+                except ConnectorError:
+                    pass
+        return out
+
+    async def forget_job(self, g: dict, files_too: bool) -> None:
+        try:
+            if g["protocol"] == "usenet":
+                await self.usenet.ask("DELETE", f"/jobs/{g['job']}")
+            else:
+                await self.vpn.ask("DELETE", f"/torrents/{g['job']}", params={"files": files_too})
+        except ConnectorError:
+            pass            # already gone, or the VPN is off; then it stays on the Torrents page
+
+    async def follow_downloads(self) -> None:
+        jobs = await self.jobs()
+        for g in self.store.all("SELECT * FROM grabs WHERE state='downloading'"):
+            if g["protocol"] not in jobs:
+                continue                    # that client doesn't answer now
+            j = jobs.get(g["job"])
+            if not j:
+                self.store.run("DELETE FROM grabs WHERE id=?", g["id"])      # taken out by hand
+                continue
+            if (j.get("done") or 0) > g["done"] or j["state"] in ("queued", "paused", "waiting", "checking"):
+                self.store.run("UPDATE grabs SET done=?, moved=? WHERE id=?", j.get("done") or 0, time.time(), g["id"])
+            elif g["protocol"] == "torrent" and j["state"] in ("downloading", "finding details") and time.time() - g["moved"] > STALLED:
+                await self.failed(g, "Nothing came in for twelve hours.")
+                continue
+            if j["state"] == "failed" or j["state"] == "error":
+                await self.failed(g, j.get("message") or j.get("error") or "The download failed.")
+            elif g["protocol"] == "usenet" and j["state"] == "done":
+                await self.bring_in(g, self.downloads / "NzbDownloads" / j["result"], move=True)
+            elif g["protocol"] == "torrent" and j["state"] in ("seeding", "done") and j["size"]:
+                await self.bring_in(g, self.downloads / "Torrent downloads" / j["folder"] / j["name"], move=False)      # keeps sharing
+
+    async def failed(self, g: dict, why: str) -> None:
+        self.refuse(g, why)
+        self.store.run("DELETE FROM grabs WHERE id=?", g["id"])
+        await self.forget_job(g, files_too=True)
+        self.note(self.one(g["series_id"])["title"], "Download failed, looking for another", f"{g['release']}: {why}")
+        self.later(self.search(g["series_id"], only=json.loads(g["episodes"])))
+
+    async def bring_in(self, g: dict, source: Path, move: bool) -> None:
+        self.store.run("UPDATE grabs SET state='importing' WHERE id=?", g["id"])
+        s = self.one(g["series_id"])
+        try:
+            async with self.disk:
+                count, left = await asyncio.to_thread(self.import_files, g, s, source, move)
+        except files.NoVideo as e:
+            await self.failed(g, str(e))
+            return
+        except (files.ImportProblem, OSError) as e:
+            self.store.run("UPDATE grabs SET state='attention', problem=? WHERE id=?", str(e), g["id"])
+            self.note(s["title"], "Downloaded, but not filed", f"{g['release']}: {e}")
+            return
+        self.store.run("UPDATE grabs SET state='done', problem='' WHERE id=?", g["id"])
+        if g["protocol"] == "usenet":
+            await self.forget_job(g, files_too=False)
+        self.note(s["title"], f"Filed {count} episode{'s' if count != 1 else ''}", g["release"] + (f". Not recognised and left in the downloads folder: {', '.join(left[:5])}" if left else ""))
+
+    def import_files(self, g: dict, s: dict, source: Path, move: bool) -> tuple[int, list[str]]:
+        if not source.exists():
+            raise files.ImportProblem("The downloaded files can't be found.")
+        meant, eps = set(json.loads(g["episodes"])), self.parts(s["id"])
+        whole = names.parse(g["release"])
+        found, plan, left = files.videos(source), [], []
+        if not found:
+            raise files.NoVideo("There is no video in this download.")
+        wanted = [e for e in eps if e["id"] in meant]
+        for path in found:
+            p = names.parse_path(str(path))
+            hit = []
+            if len(found) == 1 and not (whole and whole.full_season):
+                hit = wanted            # one video for what we asked: the file's own name may be nonsense
+                if p and p.title and p.episodes and not p.full_season and (own := choose.match_series(p, [s], self.extra_names)):
+                    said = choose.match_episodes(p, s, eps, own[1])
+                    if said and not {e["id"] for e in said} & meant:
+                        raise files.ImportProblem(f"The file says it is S{said[0]['season']:02}E{said[0]['number']:02}, which is not what was asked for.")
+            elif p and not p.full_season:
+                own = choose.match_series(p, [s], self.extra_names) if p.title else None
+                hit = [e for e in choose.match_episodes(p, s, eps, own[1] if own else None) if e["id"] in meant]
+            if not hit:
+                left.append(path.name)
+                continue
+            # what the release promised counts when the file name says nothing
+            q = p.quality if p and p.quality.source_from == "Name" else whole.quality if whole else names.quality(path.name)
+            old = [e["file"] for e in hit if e["file"]]
+            group = (p.group if p else None) or (whole.group if whole else None)
+            if old and not any(choose.better(q, group, f) for f in old):
+                left.append(path.name)
+                continue
+            plan.append((path, hit, q, group, (p or whole).languages if p or whole else []))
+        if not plan:
+            raise files.ImportProblem("None of the files could be matched with the episodes that were asked for.")
+        for path, hit, q, group, languages in plan:
+            target = files.place(path, s, hit, q, self.root, move)
+            f = files.describe(target, self.root, q, group, languages, g["release"])
+            for e in hit:
+                self.store.run("UPDATE episodes SET file=? WHERE id=?", json.dumps(f), e["id"])
+        return sum(len(x[1]) for x in plan), left
+
+    async def retry_import(self, id: int) -> None:
+        self.store.run("UPDATE grabs SET state='downloading', problem='' WHERE id=? AND state='attention'", id)
+
+    # ---- everything that happens by itself
+    async def news(self) -> None:
+        """The latest uploads of all indexers, held against what is wanted."""
+        rows, _ = await self.find("")
+        every, cache, good = self.every(), {}, {}
+        for r in rows:
+            c = self.judge(r, every, cache)
+            if c.ok:
+                good.setdefault(tuple(e["id"] for e in c.episodes), []).append(c)
+        for group in sorted(good.values(), key=lambda g: -len(g[0].episodes)):
+            c = max(group, key=lambda c: c.score)
+            if not all(e["id"] in self.under_way() for e in c.episodes):
+                await self.best(sorted(group, key=lambda c: c.score, reverse=True))
+
+    async def upkeep(self) -> None:
+        if not self.tidying.locked():
+            async with self.tidying:
+                await self._upkeep()
+
+    async def _upkeep(self) -> None:
+        if self.mode == "trial":
+            await self.compare_choices()
+        for s in self.store.all("SELECT id, ended, refreshed FROM series ORDER BY refreshed"):
+            if time.time() - s["refreshed"] > (7 * 86400 if s["ended"] else HALF_DAY):
+                try:
+                    await self.refresh(s["id"])
+                    await self.look_at_files(s["id"])
+                except ConnectorError as e:
+                    if "TVmaze" in str(e):
+                        break
+        # an episode that aired and didn't come by in the news gets a search of its own
+        old = self.store.all("SELECT DISTINCT e.series_id FROM episodes e JOIN series s ON s.id=e.series_id WHERE e.monitored AND s.monitored AND e.file IS NULL AND e.season>0 "
+                             "AND COALESCE(e.stamp, e.date) BETWEEN ? AND ? AND e.searched < ?", (datetime.now(timezone.utc) - timedelta(days=14)).isoformat(),
+                             (datetime.now(timezone.utc) - timedelta(hours=6)).isoformat(), time.time() - 86400)
+        for r in old[:10]:
+            ids = [e["id"] for e in self.parts(r["series_id"]) if e["aired"] and not e["file"] and e["monitored"] and time.time() - e["searched"] > 86400]
+            await self.search(r["series_id"], only=ids)
+        if self.mode == "on" and self.root.is_dir():
+            async with self.disk:
+                await asyncio.to_thread(files.empty_bin, self.root)
+
+    async def keep(self) -> None:
+        self.store.run("UPDATE grabs SET state='downloading' WHERE state='importing'")
+        news = upkeep = 0.0
+        while True:
+            try:
+                if self.mode != "off":
+                    if self.mode == "on":
+                        await self.follow_downloads()
+                    if time.monotonic() > news:
+                        news = time.monotonic() + QUARTER
+                        await self.news()
+                    if time.monotonic() > upkeep:
+                        upkeep = time.monotonic() + QUARTER * 2
+                        self.later(self.upkeep())
+            except ConnectorError:
+                pass
+            except Exception as e:          # this loop must never end
+                print("Series:", repr(e), flush=True)
+            await asyncio.sleep(10)
+
+    # ---- taking over from Sonarr
+    async def copy_from(self, sonarr) -> None:
+        """Copies the list from Sonarr, and compares. Reads only: nothing in Sonarr or on disk changes."""
+        await self.check(write=False)
+        if self.copying and not self.copying["ended"]:
+            raise ConnectorError("The list is being copied already.")
+        shows, self._profiles = await sonarr.get("series"), {p["id"]: p for p in await sonarr.get("qualityprofile")}
+        if shows and not any((self.root / self.folder_of(x)).is_dir() for x in shows):
+            raise ConnectorError("None of Sonarr's series folders are in the series folder of Huisbios. The line in your compose file points to another folder.")
+        self.copying = {"total": len(shows), "at": 0, "copied": 0, "skipped": [], "ended": False}
+        self.later(self._copy(sonarr, shows, self.copying))
+
+    @staticmethod
+    def folder_of(x: dict) -> str:
+        return str(x.get("path") or "").replace("\\", "/").rstrip("/").rsplit("/", 1)[-1] or "-"
+
+    async def _copy(self, sonarr, shows: list[dict], job: dict) -> None:
+        try:
+            for x in shows:
+                job["at"] += 1
+                tvdb = x.get("tvdbId") or 0
+                if self.store.one("SELECT 1 FROM series WHERE tvdb=?", tvdb):
+                    continue
+                id = None
+                try:
+                    found = await self.guide.search(f"tvdb:{tvdb}")
+                    if not found:
+                        raise ConnectorError("TVmaze doesn't have it.")
+                    theirs = await sonarr.get("episode", seriesId=x["id"])
+                    id = self.insert(found[0] | {"kind": x.get("seriesType") or found[0]["kind"]}, self.profile_like(x, self._profiles), self.folder_of(x), bool(x.get("monitored")))
+                    await self.refresh(id)
+                    self.follow_like(id, theirs)
+                    await self.look_at_files(id)
+                    problem = self.compare_numbers(id, theirs)
+                    if not problem and any(e.get("hasFile") for e in theirs) and not (self.root / self.folder_of(x)).is_dir():
+                        problem = f"Folder not found: Sonarr keeps it in {x.get('path')}, and that isn't in the series folder of Huisbios. So Huisbios doesn't follow it."
+                    self.leave_known(id, theirs, x["title"])
+                    if problem:
+                        self.store.run("UPDATE series SET warning=?, monitored=0 WHERE id=?", problem, id)
+                    job["copied"] += 1
+                except ConnectorError as e:
+                    if id:
+                        self.store.run("DELETE FROM series WHERE id=?", id)
+                    job["skipped"].append(f"{x['title']}: {e}")
+            self.note("", f"Copied {job['copied']} series from Sonarr", "; ".join(job["skipped"]))
+        finally:
+            job["ended"] = True
+
+    async def compare_choices(self) -> None:
+        """In the trial: what did Sonarr take, and what would we have taken?"""
+        sonarr = self.sonarr()
+        if not sonarr:
+            return
+        until = time.time() - 2700              # gives both of them time to see it
+        since = self.store.get("series_compared") or until
+        rows = await sonarr.get("history/since", date=datetime.fromtimestamp(since, timezone.utc).isoformat(), eventType="grabbed", includeSeries="true", includeEpisode="true")
+        took: dict[str, list[dict]] = {}
+        for h in rows:
+            if since < datetime.fromisoformat(h["date"].replace("Z", "+00:00")).timestamp() <= until:
+                took.setdefault(h["sourceTitle"], []).append(h)
+        every = {s["tvdb"]: s for s in self.every()}
+        for release, group in took.items():
+            s = every.get((group[0].get("series") or {}).get("tvdbId"))
+            if not s or s["warning"]:
+                continue
+            codes = {(h["episode"]["seasonNumber"], h["episode"]["episodeNumber"]) for h in group if h.get("episode")}
+            ids = {e["id"] for e in self.parts(s["id"]) if (e["season"], e["number"]) in codes}
+            ours = [g["release"] for g in self.store.all("SELECT * FROM grabs WHERE state='trial' AND series_id=?", s["id"]) if ids & set(json.loads(g["episodes"]))]
+            if release in ours:
+                self.note(s["title"], "Same choice as Sonarr", release)
+            elif ours:
+                self.note(s["title"], "Another choice than Sonarr", f"Sonarr: {release}. Huisbios: {ours[-1]}")
+            else:
+                c = self.judge({"title": release, "size": 0, "protocol": "usenet", "source": ""})
+                right = {e["id"] for e in c.episodes} == ids
+                why = c.why[0] if c.why else "It read the name well, but didn't come across this release." if right else "It takes this for other episodes."
+                self.note(s["title"], "Only Sonarr took this", f"{release}. {why}")
+        self.store.put("series_compared", until)
+
+    @staticmethod
+    def profile_like(x: dict, profiles: dict) -> int:
+        """Our profile that looks most like theirs: by the resolutions it allows."""
+        def allowed(items):
+            for i in items or []:
+                if i.get("allowed"):
+                    yield from ([q["quality"] for q in i["items"]] if i.get("items") else [i["quality"]] if i.get("quality") else [])
+        sizes = {q.get("resolution") or 0 for q in allowed((profiles.get(x.get("qualityProfileId")) or {}).get("items"))} - {0}
+        if not sizes:
+            return 5
+        low, high = min(sizes), max(sizes)
+        return 1 if low < 720 <= high else 2 if high < 720 else 6 if low == 2160 else 1 if high == 2160 else 3 if high == 720 else 4 if low == 1080 else 5
+
+    def follow_like(self, id: int, theirs: list[dict]) -> None:
+        on = {(e["seasonNumber"], e["episodeNumber"]): e.get("monitored") for e in theirs}
+        for e in self.parts(id):
+            self.store.run("UPDATE episodes SET monitored=? WHERE id=?", int(bool(on.get((e["season"], e["number"]), e["season"] > 0 and not e["aired"]))), e["id"])
+
+    def leave_known(self, id: int, theirs: list[dict], title: str) -> None:
+        """What Sonarr has and we can't find or read on disk must not be downloaded again."""
+        there = {(e["seasonNumber"], e["episodeNumber"]) for e in theirs if e.get("hasFile")}
+        lost = [e for e in self.parts(id) if (e["season"], e["number"]) in there and not e["file"]]
+        for e in lost:
+            self.store.run("UPDATE episodes SET monitored=0 WHERE id=?", e["id"])
+        if lost:
+            names_ = ", ".join(f"S{e['season']:02}E{e['number']:02}" for e in lost[:10])
+            self.note(title, f"{len(lost)} episodes that Sonarr has were not recognised", f"{names_}. Huisbios doesn't look for these, so they won't be downloaded again.")
+
+    def compare_numbers(self, id: int, theirs: list[dict]) -> str:
+        """TVmaze and TheTVDB sometimes divide seasons differently. Then ours can't be trusted for this series."""
+        ours = {(e["season"], e["number"]): e["date"] for e in self.parts(id) if e["season"]}
+        wrong = checked = 0
+        for e in theirs:
+            key, day = (e["seasonNumber"], e["episodeNumber"]), e.get("airDate")
+            if key[0] and day and day < time.strftime("%Y-%m-%d"):
+                checked += 1
+                mine = ours.get(key)
+                wrong += not mine or abs((datetime.fromisoformat(mine) - datetime.fromisoformat(day)).days) > 3
+        if checked and wrong > max(2, checked * .05):
+            return f"Numbering differs from Sonarr's for {wrong} of {checked} episodes, so Huisbios doesn't follow it. Leave this one to Sonarr."
+        return ""

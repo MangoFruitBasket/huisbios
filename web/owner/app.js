@@ -6,6 +6,7 @@ const STATE = { available: "Complete", partial: "Partly there", downloading: "Do
   pending: "Waiting for you", approved: "Approved", declined: "Declined", removed: "Removed from library" };
 const SCOPE = { all: "All seasons", first: "First season", last: "Latest season", future: "Only new episodes" };
 const PAGES = { home: "Home", library: "Library", missing: "Missing", downloads: "Downloads", torrents: "Torrents", nzb: "NZB", requests: "Requests", indexers: "Indexers", settings: "Settings" };
+const TITLES = { ...PAGES, series: "Series without Sonarr" };
 const NZB = { torrent: "Torrents", usenet: "NZB" };
 const EXTRA = ["missing", "downloads", "indexers", "settings"];      // behind More on a phone
 let me, turn = 0, poll, libKind = "series";
@@ -72,17 +73,17 @@ async function show() {
     try {
       const out = await (views[page] ?? views.home)(arg && decodeURIComponent(arg));
       if (mine !== turn) return;
-      if (!first && ($("dialog[open]") || $("#main").contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName))) return;
+      if (!first && ($("dialog[open], #main details[open]") || $("#main").contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName))) return;
       $("#main").replaceChildren(...[out].flat(9).filter(Boolean));
     } catch (e) {
       if (mine !== turn) return;
       if (e.status === 401) return start();
-      if (first) $("#main").replaceChildren(h("h1", {}, PAGES[page] ?? "Search"), h("section", {}, h("p.note", {}, e.message), /not connected/.test(e.message) && h("p", {}, h("a", { href: "#settings" }, "Open Settings"))));
+      if (first) $("#main").replaceChildren(h("h1", {}, TITLES[page] ?? "Search"), h("section", {}, h("p.note", {}, e.message), /not connected/.test(e.message) && h("p", {}, h("a", { href: "#settings" }, "Open Settings"))));
     }
   };
   $("#main").replaceChildren(h("p.dim", { role: "status" }, "Loading"));
   await fresh(true);
-  const every = { home: 15000, downloads: 4000, torrents: 3000, nzb: 2000, requests: 30000 }[page];
+  const every = { home: 15000, downloads: 4000, torrents: 3000, nzb: 2000, series: 4000, requests: 30000 }[page];
   if (every && mine === turn) poll = setInterval(() => { if (!document.hidden) { fresh(false); if (page !== "downloads") count(); } }, every);
 }
 
@@ -201,12 +202,41 @@ const views = {
         f.invites.length > 0 && [h("h3", {}, "Open invitations"), h("ul.list", {}, f.invites.map(i => h("li", {}, h(".grow", {}, i.note || "Invitation", h("p.dim.small", {}, `Valid until ${date(i.expires * 1000)}`)),
           h("button", { onclick: () => showLink(link(i.code)) }, "Show link"), h("button.danger", { onclick: act(async () => { await api("DELETE", "friends/invite/" + i.code); show(); }) }, "Cancel"))))])];
   },
+  async series() {
+    const s = await api("GET", "series"), c = s.copying, busy = !!c && !c.ended, all = s.compared.same + s.compared.other + s.compared.only;
+    const mode = (m, text) => act(async () => { await api("PUT", "series", { mode: m }); show(); }, text);
+    const over = () => sure("Let Huisbios do your series?", "Stop the Sonarr container right after this, otherwise both download the same episodes. Bazarr gets its series from Sonarr, so new episodes won't get subtitles from Bazarr any more. You can go back at any time.", "Switch to Huisbios", async () => { await api("PUT", "series", { mode: "on" }); show(); });
+    const copy = act(async () => { await api("POST", "series/copy"); show(); });
+    const quality = h("select", { onchange: async e => { try { await api("PUT", "series", { profile: +e.target.value }); toast("Quality saved."); } catch (x) { lost(x); } } }, s.profiles.map(p => h("option", { value: p.id, selected: p.id === s.profile }, p.name)));
+    const state = { on: ["on", "Huisbios does your series", "It looks for new episodes every 15 minutes and files them in your series folder."],
+      trial: ["waiting", "Trial: Sonarr works, Huisbios watches", "Huisbios chooses what it would download and compares that with Sonarr. It doesn't download or change anything."],
+      off: ["idle", s.sonarr_known ? "Sonarr does your series" : "Not in use", s.sonarr_known ? "Copy your list first, then start a trial." : "Switch to Huisbios to follow series here."] }[s.mode];
+    return [h("h1", {}, TITLES.series),
+      h(".vpn", { class: state[0] }, h(".row.apart", {}, h("div", {}, h("h2", {}, state[1]), h("p", {}, state[2])),
+          h(".row", {}, s.mode === "off" ? s.sonarr_known && h("button", { class: s.series ? "main" : "", disabled: !s.folder || !s.series || busy, onclick: mode("trial", "The trial has started.") }, "Start trial") : h("button", { onclick: mode("off") }, s.mode === "on" ? "Go back to Sonarr" : "Stop trial"),
+            s.mode !== "on" && h("button", { class: s.mode === "trial" || !s.sonarr_known ? "main" : "", disabled: !s.folder || busy, onclick: over }, "Switch to Huisbios"))),
+        s.mode === "on" && s.sonarr && h("p.bad", {}, "Sonarr is still running. Stop its container, otherwise both download the same episodes."),
+        s.mode === "trial" && h("dl.facts", {}, [["Same choice", s.compared.same], ["Another choice", s.compared.other], ["Only Sonarr took it", s.compared.only]].map(([k, v]) => h("div", {}, h("dt", {}, k), h("dd.num", {}, v)))),
+        s.mode === "trial" && !all && h("p.small", {}, "This fills up as Sonarr finds new episodes. That can take a few days.")),
+      !s.folder && h("section", {}, h("h2", {}, "Your series folder is missing"), h("p", {}, "Add this line under volumes in your compose file, with the folder that Sonarr uses now in front."), h("code.link", {}, "- /mnt/user/YOUR-SERIES-FOLDER:/series")),
+      !s.indexers && h("section", {}, h("p.note", {}, "There is no indexer to search yet. Add one under Indexers.")),
+      s.stuck.length > 0 && h("section", {}, h("h2", {}, "Downloaded, but not filed"), h("ul.list", {}, s.stuck.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.title), h("p.small", {}, x.release), h("p.small.bad", {}, x.problem)),
+        h(".row", {}, h("button", { onclick: act(async () => { await api("POST", "series/stuck/" + x.id); show(); }) }, "Try again"), h("button", { onclick: act(async () => { await api("POST", `queue/series/${x.id}/drop`, { retry: true }); show(); }, "Looking for another one.") }, "Find another")))))),
+      h("section", {}, h(".row.apart", {}, h("h2", {}, one(s.series, "series", "series") + " in Huisbios"), s.sonarr_known && h("button", { class: s.mode === "off" && !s.series ? "main" : "", disabled: !s.folder || busy, onclick: copy }, s.series ? "Copy new ones from Sonarr" : "Copy list from Sonarr")),
+        busy ? h("p", { role: "status" }, `Copying ${c.at} of ${c.total}. You can leave this page.`) : s.sonarr_known && h("p.dim", {}, "Copying only reads from Sonarr. Nothing there changes."),
+        c?.skipped.length > 0 && h("details", {}, h("summary", {}, `${c.skipped.length} not copied`), h("ul.list", {}, c.skipped.map(x => h("li", {}, x)))),
+        s.warnings.length > 0 && h("details", {}, h("summary", {}, `${s.warnings.length} with a warning`), h("ul.list", {}, s.warnings.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.title), h("p.small.dim", {}, x.warning)))))),
+        h(".row.filters", {}, h("label", {}, "Quality for new series", quality))),
+      h("section", {}, h("h2", {}, "What happened"), s.log.length ? h("ul.list", {}, s.log.map(x => h("li", {}, h(".grow", {}, h("strong", {}, [x.series, x.what].filter(Boolean).join(": ")), h("p.dim.small", {}, x.detail)), h("span.dim.small.num", {}, date(x.created * 1000, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))))) : h("p.dim", {}, "Nothing yet.")),
+      h("section", {}, h("p.dim.small", {}, "Episode data comes from ", h("a", { href: "https://www.tvmaze.com", target: "_blank", rel: "noreferrer" }, "TVmaze"), " (CC BY-SA 4.0), scene numbering from ", h("a", { href: "https://thexem.info", target: "_blank", rel: "noreferrer" }, "TheXEM"), "."))];
+  },
   async settings() {
     const [list, f, news, idx] = await Promise.all([api("GET", "connections"), api("GET", "friends"), api("GET", "nzb/servers"), api("GET", "indexers")]);
     const geek = idx.rows.find(x => x.host === "api.nzbgeek.info");
     const url = h("input", { value: f.url, placeholder: "https://request.example.com" });
     return [h("h1", {}, "Settings"),
       h("section", {}, h("h2", {}, "Connected apps"), h("p.dim", {}, "In Sonarr, Radarr, Prowlarr and Bazarr the API key is under Settings, General."), await Promise.all(list.map(connection))),
+      h("section", {}, h(".row.apart", {}, h("h2", {}, TITLES.series), h("button", { onclick: () => location.hash = "series" }, "Open")), h("p.dim", {}, "Let Huisbios follow, find and file your series itself. You can try it next to Sonarr first.")),
       h("section", {}, h(".row.apart", {}, h("h2", {}, "Usenet"), h("button", { onclick: () => editServer() }, "Add provider")), h("p.dim", {}, "The first provider does the work. Others fill in what it doesn't have. Always over SSL."),
         h("ul.list", {}, news.map((x, i) => h("li", {}, h(".grow", {}, h("strong", {}, x.host), h("p.dim.small", {}, `SSL port ${x.port}, ${one(x.connections, "connection")}`)), h("button", { onclick: () => editServer(x, i) }, "Edit"),
             h("button.danger", { onclick: () => sure(`Remove ${x.host}?`, "Downloads that still need it will wait or fail.", "Remove", async () => { await api("DELETE", "nzb/servers/" + i); show(); }) }, "Remove"))),
@@ -444,8 +474,9 @@ async function title(kind, id) {
   const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.year, size(t.size)].filter(Boolean).join(", ")), stateOf(t.busy ? "downloading" : t.state))), h("p", {}, t.overview),
     h(".row", {}, h("button.main", { onclick: act(() => api("POST", `library/${kind}/${id}/search`, {}), "Search started.") }, kind === "film" ? "Search now" : "Search all missing"),
       kind === "film" && h("button", { onclick: () => releases(kind, id, {}, t.title) }, "Choose release"), h("button", { onclick: () => d.close() }, "Close")),
+    t.own && h("label", {}, "Quality", h("select", { onchange: async e => { try { await api("PUT", "series/" + id, { profile: +e.target.value }); toast("Quality saved."); } catch (x) { lost(x); } } }, t.own.profiles.map(p => h("option", { value: p.id, selected: p.id === t.own.profile }, p.name)))),
     kind === "series" && h("div", {}, [...t.seasons].sort((a, b) => (b.number || -1) - (a.number || -1)).map(season)),
-    h("details", {}, h("summary.bad", {}, "Remove from library"), h("label.tick", {}, files, "Also delete the files. This can't be undone."),
+    h("details", {}, h("summary.bad", {}, "Remove from library"), h("label.tick", {}, files, t.own ? "Also remove the files. They stay in the bin for 30 days." : "Also delete the files. This can't be undone."),
       h("button.danger", { onclick: act(async () => { await api("DELETE", `library/${kind}/${id}?files=${files.checked}`); d.close(); show(); }, `${t.title} removed.`) }, "Remove"))));
 }
 async function releases(kind, id, where, name) {
