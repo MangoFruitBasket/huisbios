@@ -122,7 +122,7 @@ class Browser:
             out.append({k: r.get(k) for k in ("title", "source", "size", "seeds", "leeches", "date")} | {"ticket": ticket})
         return out
 
-    async def add(self, ticket: str, folder: str) -> str:
+    async def add(self, ticket: str) -> str:
         hit = self.found.get(ticket)
         if not hit:
             raise ConnectorError("This result is too old. Search again.")
@@ -136,8 +136,9 @@ class Browser:
                     raise
         if not got:
             raise ConnectorError("This result has no download link.")
-        return await self.start(folder, magnet=got.get("magnet"), file=got.get("data"))
+        return await self.start(magnet=got.get("magnet"), file=got.get("data"))
 
-    async def start(self, folder: str, magnet: str | None = None, file: str | None = None) -> str:
-        body = {"folder": folder} | ({"magnet": magnet} if magnet else {"file": file})
+    async def start(self, magnet: str | None = None, file: str | None = None) -> str:
+        """Added by hand, so it goes to Manual downloads."""
+        body = {"place": "manual"} | ({"magnet": magnet} if magnet else {"file": file})
         return (await self.vpn.ask("POST", "/torrents", json=body))["hash"]

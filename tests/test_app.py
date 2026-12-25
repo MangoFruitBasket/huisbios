@@ -215,7 +215,7 @@ def test_torrents_without_the_vpn_part(owner):
     assert "secret-key" not in found.text and "prowlarr.local" not in found.text
     r = owner.post("/api/torrents", json={"ticket": found.json()[1]["ticket"]})
     assert r.status_code == 502 and "VPN is not connected" in r.text
-    assert owner.post("/api/torrents", json={"magnet": "magnet:?x", "folder": "../../etc"}).status_code == 422
+    assert owner.post("/api/torrents", json={}).status_code == 422
     assert owner.post("/api/browse/feeds", json={"name": "F", "url": "https://example.com/rss?key=hidden", "kind": "rss"}).status_code == 200
     sources = owner.get("/api/browse/sources")
     assert sources.json()["feeds"][0]["name"] == "F" and "hidden" not in sources.text

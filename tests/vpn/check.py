@@ -79,14 +79,20 @@ def check(side: Side):
     find = lambda name: next(x for x in web.get("/api/browse", params={"source": feed["id"], "q": "test"}).json() if x["title"].endswith(name))
     hit = find("small")
     assert hit["seeds"] == 1 and "tracker.lab" not in str(hit)
-    web.post("/api/torrents", json={"ticket": hit["ticket"], "folder": "Test"}).raise_for_status()
+    web.post("/api/torrents", json={"ticket": hit["ticket"]}).raise_for_status()
     until("small file", lambda: rows().get("small.bin", {}).get("done") == SIZES["small"], 60)
     done("small")
     step("found through a feed, with the VPN's DNS, and downloaded")
+    ask = "import httpx;c=httpx.Client(transport=httpx.HTTPTransport(uds='/tmp/huisbios/agent/agent.sock'),base_url='http://x');"
+    for place, folder in (("film", "Movie Downloads"), ("series", "TV Downloads")):
+        assert side.inside(ask + f"h=c.post('/torrents',json={{'place':{place!r},'magnet':{magnet!r}}}).json()['hash'];"
+                           "print(next(t['folder'] for t in c.get('/torrents').json() if t['hash']==h));c.delete('/torrents/'+h)", 99) == folder
+        assert (side.file("small").parents[1] / folder).is_dir()
+    step("own downloads in Manual downloads, the others in Movie and TV Downloads")
     no_leaks("during a normal download")
 
     web.put("/api/torrents/settings", json={"down_kb": 1000, "up_kb": 0, "ratio": 1, "active": 5}).raise_for_status()
-    web.post("/api/torrents", json={"ticket": find("large")["ticket"], "folder": "Test"}).raise_for_status()
+    web.post("/api/torrents", json={"ticket": find("large")["ticket"]}).raise_for_status()
     until("large started", lambda: rows().get("large.bin", {}).get("done", 0) > 2_000_000, 60)
     side.cut()
     time.sleep(12)

@@ -9,9 +9,9 @@ torrent client that only works through a VPN.
 1. Create the folders once, in the Unraid terminal:
 
    ```
-   mkdir -p /mnt/user/appdata/huisbios/config /mnt/user/downloads/torrents
-   chown 99:100 /mnt/user/appdata/huisbios/config /mnt/user/downloads/torrents
-   chmod 775 /mnt/user/downloads/torrents
+   mkdir -p /mnt/user/appdata/huisbios/config "/mnt/user/Torrent downloads"
+   chown 99:100 /mnt/user/appdata/huisbios/config "/mnt/user/Torrent downloads"
+   chmod 775 "/mnt/user/Torrent downloads"
    ```
 
    Then add the `huisbios` service from `docker-compose.yml` to your own compose file, or make a new
@@ -28,6 +28,11 @@ Open Torrents, choose "Set up VPN" and log in to Private Internet Access, or pas
 another provider. You can search through Prowlarr, add RSS or Torznab feeds, and add magnet links or
 torrent files.
 
+Downloads are saved in the mapped `Torrent downloads` folder, so they stay when you remove the container.
+Huisbios makes three folders in it: `Movie Downloads`, `TV Downloads` and `Manual downloads`. Everything
+you add yourself goes to `Manual downloads`. The other two are for the built-in replacement of Sonarr and
+Radarr, which doesn't exist yet. The hidden `.huisbios` folder remembers your torrents, so leave it there.
+
 **The torrent client can't use your normal connection.** It runs as a user of its own, and:
 
 1. the firewall drops everything that user sends outside the tunnel, including DNS;
@@ -42,7 +47,7 @@ What does not go through the VPN: searches through Prowlarr (Prowlarr makes thos
 your VPN provider, and one request to api.ipify.org to show your own address. Set `IP_CHECK: ""` under
 `environment` to turn that last one off.
 
-Don't want torrents? Remove the `user`, `cap_add` and `sysctls` lines and the downloads folder from the
+Don't want torrents? Remove the `user`, `cap_add` and `sysctls` lines and the `Torrent downloads` line from the
 compose file. Everything else keeps working, without any special rights.
 
 ## Friends app

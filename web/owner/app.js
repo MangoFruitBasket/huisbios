@@ -241,21 +241,20 @@ async function pickFiles(t) {
       h(".row", {}, h("button.main", { onclick: act(async () => { await api("PUT", `torrents/${t.hash}/files`, { wanted: rows.filter((_, i) => ticks[i].checked).map(f => f.index) }); d.close(); }, "Choice saved.") }, "Save choice"), h("button", { onclick: () => d.close() }, "Cancel"))));
   } catch (e) { lost(e); }
 }
-const folderInput = () => h("input", { maxLength: 60, placeholder: "Leave empty for the main folder", autocomplete: "off" });
 function newTorrent(found) {
-  const magnet = h("input", { placeholder: "magnet:?xt=…", autocomplete: "off" }), file = h("input", { type: "file", accept: ".torrent,application/x-bittorrent" }), folder = folderInput();
+  const magnet = h("input", { placeholder: "magnet:?xt=…", autocomplete: "off" }), file = h("input", { type: "file", accept: ".torrent,application/x-bittorrent" });
   const go = h("button.main", {}, "Start download"), error = h("p.bad", { role: "alert" });
   const d = modal(h("form.stack", { onsubmit: async e => {
     e.preventDefault(); go.disabled = true; error.textContent = "";
     try {
-      const body = { folder: folder.value.trim() };
+      const body = {};
       if (found) body.ticket = found.ticket;
       else if (file.files[0]) body.file = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(",")[1] ?? ""); r.onerror = no; r.readAsDataURL(file.files[0]); });
       else body.magnet = magnet.value.trim();
       await api("POST", "torrents", body); d.close(); toast("Torrent added."); show();
-    } catch (x) { error.textContent = x.fields?.includes("folder") ? "Use only letters, numbers, spaces, dots and dashes in the folder name." : x.message ?? "This file can't be read."; go.disabled = false; }
+    } catch (x) { error.textContent = x.message ?? "This file can't be read."; go.disabled = false; }
   } }, h("h2", {}, found ? found.title : "Add torrent"), found ? h("p.dim", {}, [found.source, size(found.size), found.seeds != null && one(found.seeds, "seed")].filter(Boolean).join(", ")) : [h("label", {}, "Magnet link", magnet), h("label", {}, "Or a torrent file", file)],
-    h("label", {}, "Folder", folder), error, h(".row", {}, go, h("button", { type: "button", onclick: () => d.close() }, "Cancel"))));
+    h("p.dim.small", {}, "Saved in Manual downloads."), error, h(".row", {}, go, h("button", { type: "button", onclick: () => d.close() }, "Cancel"))));
 }
 function limits(s) {
   if (!s) return;

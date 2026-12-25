@@ -28,6 +28,12 @@ class BuiltinTorrents(Downloader):
         return [{"name": t["name"], "size": t["size"], "ok": True, "status": t["state"], "date": None}
                 for t in await self.vpn.ask("GET", "/torrents") if t["state"] in ("seeding", "done")][:limit]
 
+    async def add(self, kind: str, magnet: str | None = None, file: str | None = None) -> str:
+        """For the Sonarr and Radarr replacement: films go to Movie Downloads, series to TV Downloads."""
+        if kind not in ("film", "series"):
+            raise ConnectorError("Unknown kind.")
+        return (await self.vpn.ask("POST", "/torrents", json={"place": kind, "magnet": magnet, "file": file}))["hash"]
+
     async def _all(self, action):
         for t in await self.vpn.ask("GET", "/torrents"):
             await self.act(t["hash"], action)

@@ -115,7 +115,6 @@ class Address(BaseModel):
     url: str = Field(max_length=300)
 
 
-Folder = Annotated[str, Field(pattern=r"^([\w][\w .-]{0,60})?$")]
 Hash = Annotated[str, PathParam(pattern=r"^[0-9a-f]{40}$")]
 
 
@@ -136,7 +135,6 @@ class NewTorrent(BaseModel):
     ticket: str | None = None
     magnet: str | None = Field(None, max_length=20_000)
     file: str | None = Field(None, max_length=30_000_000)
-    folder: Folder = ""
 
 
 class TorrentFiles(BaseModel):
@@ -352,10 +350,10 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     @app.post("/api/torrents", dependencies=[me])
     async def add_torrent(body: NewTorrent):
         if body.ticket:
-            return {"hash": await browser.add(body.ticket, body.folder)}
+            return {"hash": await browser.add(body.ticket)}
         if not body.magnet and not body.file:
             raise HTTPException(422, "Paste a magnet link or choose a torrent file.")
-        return {"hash": await browser.start(body.folder, body.magnet and body.magnet.strip(), body.file)}
+        return {"hash": await browser.start(body.magnet and body.magnet.strip(), body.file)}
 
     @app.put("/api/torrents/settings", dependencies=[me])
     async def torrent_settings(body: TorrentSettings):

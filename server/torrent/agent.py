@@ -14,6 +14,7 @@ import ssl
 import sys
 import time
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urljoin
 
 import httpx
@@ -25,6 +26,8 @@ from pydantic import BaseModel, Field
 ROOT = Path(os.environ["DOWNLOADS"])
 STATE = ROOT / ".huisbios"
 ADDRESS = os.environ["VPN_ADDRESS"]
+# Everything lands in one of these, inside the mapped "Torrent downloads" folder
+PLACES = {"film": "Movie Downloads", "series": "TV Downloads", "manual": "Manual downloads"}
 HASH = r"^[0-9a-f]{40}$"
 MAX_FETCH = 20 * 1024 * 1024
 
@@ -32,7 +35,7 @@ MAX_FETCH = 20 * 1024 * 1024
 class Add(BaseModel):
     magnet: str | None = Field(None, max_length=20_000)
     file: str | None = Field(None, max_length=30_000_000)       # base64
-    folder: str = Field("", pattern=r"^([\w][\w .-]{0,60})?$")
+    place: Literal["film", "series", "manual"] = "manual"
 
 
 class Files(BaseModel):
@@ -72,6 +75,8 @@ class Client:
         everyone.add_rule("0.0.0.0", "255.255.255.255", 1 << int(lt.session.global_peer_class_id))
         self.session.set_peer_class_filter(everyone)
         STATE.mkdir(mode=0o770, exist_ok=True)
+        for name in PLACES:
+            self.place(name)
         self.saving = 0
         for f in STATE.glob("*.resume"):
             try:
@@ -96,6 +101,12 @@ class Client:
         temp.write_bytes(data)
         temp.replace(path)
 
+    @staticmethod
+    def place(name: str) -> Path:
+        folder = ROOT / PLACES[name]
+        folder.mkdir(mode=0o775, exist_ok=True)
+        return folder
+
     def port(self, port: int):
         self.session.apply_settings({"listen_interfaces": f"{ADDRESS}:{port}"})
 
@@ -117,9 +128,7 @@ class Client:
                 raise ValueError
         except (RuntimeError, ValueError):
             raise HTTPException(422, "This is not a valid torrent file or magnet link.") from None
-        folder = ROOT / a.folder if a.folder else ROOT
-        folder.mkdir(mode=0o775, exist_ok=True)
-        p.save_path = str(folder)
+        p.save_path = str(self.place(a.place))
         p.flags |= lt.torrent_flags.auto_managed | lt.torrent_flags.duplicate_is_error
         p.flags &= ~lt.torrent_flags.paused
         try:
@@ -179,7 +188,7 @@ class Client:
         return {"hash": str(t.info_hash()), "name": s.name or "Waiting for the name", "state": state, "error": s.errc.message() if s.errc.value() else "",
                 "size": s.total_wanted, "done": s.total_wanted_done, "down": s.download_payload_rate, "up": s.upload_payload_rate,
                 "seeds": s.num_seeds, "peers": s.num_peers, "ratio": round(s.all_time_upload / s.total_wanted, 2) if s.total_wanted else 0,
-                "added": s.added_time, "folder": "" if Path(s.save_path) == ROOT else Path(s.save_path).name, "details": s.has_metadata}
+                "added": s.added_time, "folder": Path(s.save_path).name, "details": s.has_metadata}
 
 
 def build(c: Client) -> FastAPI:
@@ -306,7 +315,7 @@ async def main():
 
         @app.api_route("/{path:path}", methods=["GET", "POST", "PUT", "DELETE"])
         async def closed(path: str):
-            raise HTTPException(503, "The downloads folder is missing or can't be written to. See the README for the folder line and permissions.")
+            raise HTTPException(503, "The Torrent downloads folder is missing or can't be written to. See Install in the README for the folder line and the commands.")
         client = None
     else:
         client = Client()
