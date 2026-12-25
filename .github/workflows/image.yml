@@ -20,6 +20,7 @@ jobs:
           python-version: "3.13"
       - name: Test the app
         run: |
+          sudo apt-get update -q && sudo apt-get install -y -q wireguard-tools nftables
           pip install -r requirements.txt pytest
           python -m pytest -q tests
       - name: Build

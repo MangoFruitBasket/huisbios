@@ -22,6 +22,7 @@ a { color: var(--ticket); }
 .bad { color: var(--stop); }
 .good { color: var(--go); }
 .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+p.num { white-space: normal; }
 .stack { display: grid; gap: .75rem; align-content: start; min-width: 0; }
 .stack > * { min-width: 0; }
 .row { display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: center; }
@@ -72,6 +73,7 @@ input::placeholder, textarea::placeholder { color: var(--dim); }
 .bar i { display: block; height: 100%; background: var(--ticket); }
 .bar i.go { background: var(--go); }
 .note { border-left: 4px solid var(--stop); background: var(--wall); padding: .75rem 1rem; }
+.filters + div { margin-top: 1rem; }
 .empty { background: var(--wall); padding: 1.5rem; border-radius: 6px; display: grid; gap: .75rem; justify-items: start; }
 
 /* A request is a ticket: poster, perforation, stub with what you can do */
