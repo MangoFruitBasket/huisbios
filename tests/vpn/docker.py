@@ -1,0 +1,99 @@
+"""The leak test with the real image, the real compose file and real WireGuard. Runs in GitHub's build."""
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from tests.vpn.check import Side, check
+
+ROOT = Path(__file__).parents[2]
+WORK = Path("/srv/hb")
+IMAGE = "huisbios:test"
+
+
+def sh(*a, stdin=None):
+    r = subprocess.run(a, input=stdin, capture_output=True, text=True)
+    if r.returncode:
+        raise SystemExit(f"{' '.join(a)[:300]}\n{r.stdout}{r.stderr}")
+    return r.stdout.strip()
+
+
+def ip(name):
+    return sh("docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", name)
+
+
+class Docker(Side):
+    owner, dead_after = "http://127.0.0.1:8700", 230
+
+    def lab(self, *a):
+        n = sh("docker", "exec", "lab", "python", "-m", "tests.vpn.lab", *a)
+        if a == ("leaks",):         # also what tried to leave through the normal gateway
+            line = next(x for x in sh("sudo", "nft", "list", "table", "inet", "hbtrap").splitlines() if "packets" in x)
+            n = str(int(n) + int(line.split("packets ")[1].split()[0]))
+        return n
+
+    def inside(self, code, uid=0):
+        return sh("docker", "exec", *(["-u", f"{uid}:100"] if uid else []), "huisbios", "python", "-c", code)
+
+    def cut(self):
+        sh("docker", "exec", "lab", "wg", "set", "wg0", "peer", self.public, "remove")
+
+    def restore(self):
+        sh("docker", "exec", "lab", "wg", "set", "wg0", "peer", self.public, "allowed-ips", "10.77.0.2/32")
+
+    def file(self, name):
+        return WORK / "downloads/Test" / f"{name}.bin"
+
+
+def main(firewall):
+    print(f"With {firewall}:", flush=True)
+    subprocess.run(["docker", "rm", "-f", "huisbios", "lab"], capture_output=True)
+    subprocess.run("docker network rm hb; sudo nft delete table inet hbtrap; sudo rm -rf " + str(WORK), shell=True, capture_output=True)
+    for d in ("config", "downloads"):
+        sh("sudo", "mkdir", "-p", str(WORK / d))
+        sh("sudo", "chown", "99:100", str(WORK / d))
+        sh("sudo", "chmod", "775", str(WORK / d))
+    net = sh("docker", "network", "create", "hb")[:12]
+    wg = lambda *a, **k: sh("docker", "run", "-i", "--rm", IMAGE, "wg", *a, **k)
+    keys = [wg("genkey") for _ in range(2)]
+    pubs = [wg("pubkey", stdin=k) for k in keys]
+
+    service = json.loads(sh("docker", "compose", "-f", str(ROOT / "docker-compose.yml"), "config", "--format", "json"))["services"]["huisbios"]
+    service["image"] = IMAGE
+    service["networks"] = {"hb": None}
+    service["environment"]["IP_CHECK"] = ""
+    service["volumes"] = [f"{WORK}/config:/config", f"{WORK}/downloads:/downloads"] + (["/bin/false:/usr/sbin/nft:ro"] if firewall == "iptables" else [])
+    service["restart"] = "no"
+    file = Path("/tmp/hb-compose.json")
+    file.write_text(json.dumps({"services": {"huisbios": service}, "networks": {"hb": {"external": True}}}))
+    sh("docker", "compose", "-f", str(file), "up", "-d")
+    mine = ip("huisbios")
+    sh("docker", "run", "-d", "--name", "lab", "--network", "hb", "--user", "0", "--cap-add", "NET_ADMIN", "-v", f"{ROOT}/tests:/srv/tests:ro",
+       "-e", f"LAB_PRIVATE={keys[0]}", "-e", f"LAB_CLIENT={pubs[1]}", IMAGE, "python", "-m", "tests.vpn.lab", "serve", mine)
+    sh("sudo", "nft", "-f", "-", stdin=f"""table inet hbtrap {{ chain c {{ type filter hook prerouting priority -400; policy accept;
+        iifname "br-{net}" ip saddr {mine} ip daddr != {ip('lab')} tcp sport != {{ 8700, 8701 }} counter
+        }} chain d {{ type filter hook prerouting priority -401; policy accept; }} }}""")
+    for _ in range(60):
+        if "lab ready" in sh("docker", "logs", "lab"):
+            break
+        time.sleep(1)
+    log = sh("docker", "logs", "huisbios")
+    assert f"VPN lock active ({firewall})" in log, log
+    side = Docker()
+    side.public, side.outside = pubs[1], ip("lab") + ":7000"
+    side.config = (f"[Interface]\nPrivateKey={keys[1]}\nAddress=10.77.0.2/32\nDNS=10.77.0.1\n[Peer]\nPublicKey={pubs[0]}\n"
+                   f"AllowedIPs=0.0.0.0/0\nEndpoint={ip('lab')}:51820\n")
+    try:
+        check(side)
+    except BaseException:
+        for n in ("huisbios", "lab"):
+            r = subprocess.run(["docker", "logs", n], capture_output=True, text=True)
+            print(f"--- {n}\n{r.stdout[-3000:]}{r.stderr[-3000:]}")
+        raise
+
+
+if __name__ == "__main__":
+    for kind in sys.argv[1:] or ["nftables", "iptables"]:
+        main(kind)

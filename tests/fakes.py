@@ -235,6 +235,10 @@ async def p(what: str):
     return {"health": [], "indexer": [{"id": 1, "name": "Example Indexer", "protocol": "usenet", "enable": True},
                                       {"id": 2, "name": "Second Indexer", "protocol": "torrent", "enable": True}],
             "indexerstatus": [{"id": 1, "indexerId": 2, "disabledTill": iso(hours=2)}],
+            "search": [{"title": "Open Island 1.4 amd64", "indexer": "Second Indexer", "protocol": "torrent", "size": 2_600_000_000, "seeders": 210, "leechers": 4, "publishDate": iso(days=-3),
+                        "downloadUrl": "http://prowlarr.local:9696/2/download?apikey=secret-key&link=abc&file=x"},
+                       {"title": "Harbour Sounds field recordings", "indexer": "Second Indexer", "protocol": "torrent", "size": 740_000_000, "seeders": 38, "leechers": 1, "publishDate": iso(days=-40), "infoHash": "a" * 40},
+                       {"title": "A usenet result", "indexer": "Example Indexer", "protocol": "usenet", "size": 5}],
             "indexerstats": {"indexers": [{"indexerId": 1, "indexerName": "Example Indexer", "numberOfQueries": 412, "numberOfGrabs": 37, "numberOfFailedQueries": 2}]}}[what]
 
 

@@ -1,14 +1,22 @@
+FROM python:3.13-slim AS dns
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev
+COPY server/torrent/dns.c /
+RUN gcc -shared -fPIC -O2 -Wall -Wextra -Werror -o /huisbios-dns.so /dns.c -ldl -lresolv
+
 FROM python:3.13-slim
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+RUN apt-get update && apt-get install -y --no-install-recommends iproute2 iptables nftables wireguard-tools && rm -rf /var/lib/apt/lists/*
 WORKDIR /srv
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+COPY --from=dns /huisbios-dns.so /usr/local/lib/
 COPY server server
 COPY web web
-# a named volume copies this ownership, so no chown is needed on the server
-RUN mkdir /config && chown 99:100 /config && chmod 700 /config
+RUN mkdir /config /downloads && chown 99:100 /config /downloads && chmod 700 /config && chmod 775 /downloads
+# Without the torrent lines in the compose file everything runs as this user.
+# With them, only server/torrent/boot.py keeps rights; the rest still runs as 99 and 101.
 USER 99:100
 VOLUME /config
 EXPOSE 8700 8701
-HEALTHCHECK --interval=60s --timeout=5s --start-period=10s CMD ["python", "-c", "import os,urllib.request as u; [u.urlopen(f'http://127.0.0.1:{os.environ.get(k, d)}/healthz', timeout=4) for k, d in (('OWNER_PORT', 8700), ('FRIENDS_PORT', 8701))]"]
-CMD ["python", "-m", "server"]
+HEALTHCHECK --interval=60s --timeout=5s --start-period=20s CMD ["python", "-c", "import os,urllib.request as u; [u.urlopen(f'http://127.0.0.1:{os.environ.get(k, d)}/healthz', timeout=4) for k, d in (('OWNER_PORT', 8700), ('FRIENDS_PORT', 8701))]"]
+CMD ["python", "-m", "server.torrent.boot"]

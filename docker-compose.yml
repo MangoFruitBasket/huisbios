@@ -11,8 +11,15 @@ services:
       - "8701:8701"                # friends: the only port a proxy or tunnel may point to
     volumes:
       - /mnt/user/appdata/huisbios/config:/config   # all your settings live here
+      - /mnt/user/downloads/torrents:/downloads     # where torrents are saved
     read_only: true
     tmpfs:
       - /tmp
-    cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    # The next lines are only for torrents. They let the start-up part build the VPN tunnel and
+    # lock the torrent client into it. The web apps and the torrent client don't get these rights.
+    user: "0:100"
+    cap_add: [NET_ADMIN, NET_RAW, SETUID, SETGID, KILL]
+    sysctls:
+      net.ipv4.conf.all.rp_filter: "2"

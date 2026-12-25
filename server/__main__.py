@@ -9,7 +9,10 @@ import uvicorn
 from . import friends, owner
 from .hub import Hub
 from .requests import Requests
+from .connectors.torrents import BuiltinTorrents
 from .store import Store
+from .torrent.browse import Browser
+from .torrent.vpn import Vpn
 
 
 class Server(uvicorn.Server):
@@ -26,10 +29,13 @@ async def main():
                  "chown -R 99:100 /mnt/user/appdata/huisbios/config")
     hub = Hub(store)
     requests = Requests(store, hub)
-    servers = [Server(uvicorn.Config(module.build(store, hub, requests), host="0.0.0.0", port=port, access_log=False,
-                                     server_header=False, log_level="info"))
-               for module, port in ((owner, int(os.environ.get("OWNER_PORT", 8700))),
-                                    (friends, int(os.environ.get("FRIENDS_PORT", 8701))))]
+    vpn = Vpn(store)
+    browser = Browser(hub, vpn)
+    hub.live["torrents"] = BuiltinTorrents(vpn)      # ready for the Sonarr and Radarr replacement
+    # the friends app is not given the torrent part at all
+    servers = [Server(uvicorn.Config(app, host="0.0.0.0", port=port, access_log=False, server_header=False, log_level="info"))
+               for app, port in ((owner.build(store, hub, requests, vpn, browser), int(os.environ.get("OWNER_PORT", 8700))),
+                                 (friends.build(store, hub, requests), int(os.environ.get("FRIENDS_PORT", 8701))))]
 
     def stop():
         for s in servers:
@@ -37,7 +43,9 @@ async def main():
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop)
+    keeper = asyncio.create_task(vpn.keep())
     await asyncio.gather(*(s._serve() for s in servers))
+    keeper.cancel()
     await hub.close()
 
 

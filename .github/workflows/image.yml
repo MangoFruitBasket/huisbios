@@ -1,7 +1,7 @@
 name: Test and publish image
 on:
   push:
-    branches: [main]
+    branches: [main, 'try/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,7 +10,7 @@ concurrency: image
 jobs:
   image:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
         with:
@@ -46,7 +46,12 @@ jobs:
           docker rm -f check
           start
           curl -fsS localhost:8700/api/state | grep '"setup":false'
+      - name: Torrents never leave the VPN
+        run: |
+          docker rm -f check
+          python -m tests.vpn.docker nftables iptables
       - name: Publish
+        if: github.ref == 'refs/heads/main'
         env:
           TOKEN: ${{ github.token }}
         run: |

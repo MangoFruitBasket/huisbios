@@ -8,12 +8,15 @@ from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from fastapi import Depends, HTTPException, Request, Response
+from fastapi import Path as PathParam
 from pydantic import BaseModel, Field
 
 from .connectors import ENGINES
 from .hub import KINDS, Hub, outcome
 from .requests import Requests
 from .store import Store, hash_password
+from .torrent.browse import CATEGORIES, Browser
+from .torrent.vpn import Pia, Vpn, parse_config
 from .web import NAME, Door, base_app
 
 Kind = Literal["series", "film"]
@@ -112,6 +115,47 @@ class Address(BaseModel):
     url: str = Field(max_length=300)
 
 
+Folder = Annotated[str, Field(pattern=r"^([\w][\w .-]{0,60})?$")]
+Hash = Annotated[str, PathParam(pattern=r"^[0-9a-f]{40}$")]
+
+
+class VpnSetup(BaseModel):
+    provider: Literal["pia", "wireguard"]
+    username: str = Field("", max_length=100)
+    password: str = Field("", max_length=200)
+    region: str = Field("", max_length=60)
+    config: str = Field("", max_length=10_000)
+    keep_port: int | None = Field(None, ge=1024, le=65535)
+
+
+class Switch(BaseModel):
+    on: bool
+
+
+class NewTorrent(BaseModel):
+    ticket: str | None = None
+    magnet: str | None = Field(None, max_length=20_000)
+    file: str | None = Field(None, max_length=30_000_000)
+    folder: Folder = ""
+
+
+class TorrentFiles(BaseModel):
+    wanted: list[int] = Field(max_length=100_000)
+
+
+class TorrentSettings(BaseModel):
+    down_kb: int = Field(ge=0, le=10_000_000)
+    up_kb: int = Field(ge=0, le=10_000_000)
+    ratio: float = Field(ge=0, le=1000)
+    active: int = Field(ge=1, le=100)
+
+
+class Feed(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    url: str = Field(max_length=1000)
+    kind: Literal["rss", "torznab"]
+
+
 def clean_url(url: str) -> str:
     url = url.strip().rstrip("/")
     if url and "://" not in url:
@@ -126,7 +170,7 @@ def clean_url(url: str) -> str:
     return url
 
 
-def build(store: Store, hub: Hub, requests: Requests):
+def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser):
     app = base_app("owner")
     door = Door(store, "owner", days=30)
     me = Depends(door.user)
@@ -265,6 +309,91 @@ def build(store: Store, hub: Hub, requests: Requests):
     async def drop(kind: Kind, id: int, body: Drop):
         await hub.library(kind).drop(id, body.retry)
         hub.forget(kind)
+
+    # torrents
+    @app.get("/api/vpn", dependencies=[me])
+    async def vpn_status():
+        return await vpn.status()
+
+    @app.get("/api/vpn/regions", dependencies=[me])
+    async def regions():
+        async def names():
+            return [{k: r[k] for k in ("id", "name", "ports")} for r in await Pia().regions()]
+        return await hub.cached("regions", 3600, names)
+
+    @app.put("/api/vpn", dependencies=[me])
+    async def vpn_setup(body: VpnSetup):
+        old = vpn.config()
+        if body.provider == "pia":
+            password = body.password or (old.get("password", "") if old.get("username") == body.username.strip() else "")
+            if not (body.username.strip() and password and body.region):
+                raise HTTPException(422, "Fill in your username, password and location.")
+            await Pia(body.username.strip(), password).token()
+            new = {"provider": "pia", "username": body.username.strip(), "password": password, "region": body.region}
+        else:
+            tunnel = parse_config(body.config) if body.config.strip() else old.get("tunnel")
+            if not tunnel:
+                raise HTTPException(422, "Paste the WireGuard file of your VPN provider.")
+            new = {"provider": "wireguard", "tunnel": tunnel, "keep_port": body.keep_port}
+        await vpn.save(new | {"on": True})
+
+    @app.post("/api/vpn", dependencies=[me])
+    async def vpn_switch(body: Switch):
+        await vpn.switch(body.on)
+
+    @app.delete("/api/vpn", dependencies=[me])
+    async def vpn_forget():
+        await vpn.save({})
+
+    @app.get("/api/torrents", dependencies=[me])
+    async def torrents():
+        return {"rows": await vpn.ask("GET", "/torrents"), "status": await vpn.ask("GET", "/status")}
+
+    @app.post("/api/torrents", dependencies=[me])
+    async def add_torrent(body: NewTorrent):
+        if body.ticket:
+            return {"hash": await browser.add(body.ticket, body.folder)}
+        if not body.magnet and not body.file:
+            raise HTTPException(422, "Paste a magnet link or choose a torrent file.")
+        return {"hash": await browser.start(body.folder, body.magnet and body.magnet.strip(), body.file)}
+
+    @app.put("/api/torrents/settings", dependencies=[me])
+    async def torrent_settings(body: TorrentSettings):
+        await vpn.ask("PUT", "/settings", json=body.model_dump())
+
+    @app.post("/api/torrents/{hash}/{action}", dependencies=[me])
+    async def torrent_action(hash: Hash, action: Literal["pause", "resume", "top", "check"]):
+        await vpn.ask("POST", f"/torrents/{hash}/{action}")
+
+    @app.delete("/api/torrents/{hash}", dependencies=[me])
+    async def remove_torrent(hash: Hash, files: bool = False):
+        await vpn.ask("DELETE", f"/torrents/{hash}", params={"files": files})
+
+    @app.get("/api/torrents/{hash}/files", dependencies=[me])
+    async def torrent_files(hash: Hash):
+        return await vpn.ask("GET", f"/torrents/{hash}/files")
+
+    @app.put("/api/torrents/{hash}/files", dependencies=[me])
+    async def choose_files(hash: Hash, body: TorrentFiles):
+        await vpn.ask("PUT", f"/torrents/{hash}/files", json=body.model_dump())
+
+    @app.get("/api/browse/sources", dependencies=[me])
+    async def sources():
+        # feed addresses often contain a key, so only their names go to the browser
+        return {"prowlarr": hub.config("indexers") is not None, "categories": list(CATEGORIES),
+                "feeds": [{k: f[k] for k in ("id", "name", "kind")} for f in browser.feeds()]}
+
+    @app.get("/api/browse", dependencies=[me])
+    async def browse(source: str, q: str = "", category: str = ""):
+        return await browser.browse(source, q.strip()[:200], category)
+
+    @app.post("/api/browse/feeds", dependencies=[me])
+    async def add_feed(body: Feed):
+        store.put("feeds", [*browser.feeds(), {"id": secrets.token_hex(4), "name": body.name.strip(), "url": clean_url(body.url), "kind": body.kind}])
+
+    @app.delete("/api/browse/feeds/{id}", dependencies=[me])
+    async def remove_feed(id: str):
+        store.put("feeds", [f for f in browser.feeds() if f["id"] != id])
 
     # requests and friends
     @app.get("/api/requests", dependencies=[me])

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+from urllib.parse import urlsplit, urlunsplit
 
 from .arr import when
 from .base import ConnectorError, Download, Downloader, Indexers, Subtitles
@@ -45,6 +46,33 @@ class Prowlarr(Indexers):
                  "searches": numbers.get(i["id"], {}).get("numberOfQueries", 0),
                  "grabs": numbers.get(i["id"], {}).get("numberOfGrabs", 0),
                  "failed": numbers.get(i["id"], {}).get("numberOfFailedQueries", 0)} for i in rows]
+
+
+    async def search(self, query: str, category: int | None = None) -> list[dict]:
+        """Torrents only. Without a query, most indexers answer with their latest."""
+        params = {"query": query, "type": "search", "indexerIds": [-2], "limit": 200}
+        if category:
+            params["categories"] = [category]
+        rows = await self.api.call("GET", "/api/v1/search", params=params, timeout=120)
+        out = []
+        for r in rows:
+            if r.get("protocol") != "torrent":
+                continue
+            magnet, url = r.get("magnetUrl"), r.get("downloadUrl")
+            if magnet and not magnet.startswith("magnet:"):     # Prowlarr wraps magnets in a link of its own
+                magnet, url = None, magnet
+            if not magnet and r.get("infoHash"):
+                magnet = "magnet:?xt=urn:btih:" + r["infoHash"]
+            # Prowlarr's own links can carry a different host name than the one that works from here
+            if url and "/download?" in url and "apikey=" in url:
+                url = self.own(url)
+            out.append({"title": r["title"], "source": r.get("indexer"), "size": r.get("size") or 0, "seeds": r.get("seeders"),
+                        "leeches": r.get("leechers"), "date": r.get("publishDate"), "magnet": magnet, "url": url})
+        return sorted(out, key=lambda r: -(r["seeds"] or 0)) if query else out
+
+    def own(self, url: str) -> str:
+        there, here = urlsplit(url), urlsplit(self.config["url"])
+        return urlunsplit(there._replace(scheme=here.scheme, netloc=here.netloc))
 
 
 class Nzbget(Downloader):

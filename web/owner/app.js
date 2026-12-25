@@ -5,7 +5,7 @@ const KIND = { series: "Series", film: "Films" };
 const STATE = { available: "Complete", partial: "Partly there", downloading: "Downloading", wanted: "Missing", unreleased: "Not released yet",
   pending: "Waiting for you", approved: "Approved", declined: "Declined", removed: "Removed from library" };
 const SCOPE = { all: "All seasons", first: "First season", last: "Latest season", future: "Only new episodes" };
-const PAGES = { home: "Home", library: "Library", missing: "Missing", downloads: "Downloads", requests: "Requests", settings: "Settings" };
+const PAGES = { home: "Home", library: "Library", missing: "Missing", downloads: "Downloads", torrents: "Torrents", requests: "Requests", settings: "Settings" };
 let me, turn = 0, poll, libKind = "series";
 
 const size = b => { if (!b) return "0 GB"; const u = ["B", "KB", "MB", "GB", "TB"]; const i = Math.min(4, Math.floor(Math.log(b) / Math.log(1024))); return `${(b / 1024 ** i).toFixed(i > 2 && b / 1024 ** i < 100 ? 1 : 0)} ${u[i]}`; };
@@ -26,7 +26,7 @@ const sure = (title, text, label, work) => {
 };
 
 async function start() {
-  clearInterval(poll);
+  clearInterval(poll); sources = browser = null;
   try { me = await api("GET", "state"); } catch (e) { return root.replaceChildren(h("main.gate", {}, h("p", {}, e.message))); }
   document.title = me.name;
   if (me.user) { frame(); show(); } else gate();
@@ -76,7 +76,7 @@ async function show() {
   };
   $("#main").replaceChildren(h("p.dim", { role: "status" }, "Loading"));
   await fresh(true);
-  const every = { home: 15000, downloads: 4000, requests: 30000 }[page];
+  const every = { home: 15000, downloads: 4000, torrents: 3000, requests: 30000 }[page];
   if (every && mine === turn) poll = setInterval(() => { if (!document.hidden) { fresh(false); if (page !== "downloads") count(); } }, every);
 }
 
@@ -149,6 +149,19 @@ const views = {
         d.rows.length ? h("ul.list", {}, d.rows.map(r => download(r, true))) : h("p.dim", {}, "The queue is empty.")),
       past.length > 0 && h("section", {}, h("h2", {}, "Finished"), h("ul.list", {}, past.map(p => h("li", {}, h(".grow", {}, p.name, h("p.small", { class: p.ok ? "dim" : "bad" }, p.ok ? date(p.date) : `Failed (${(p.status.split("/")[1] ?? p.status).toLowerCase()}), ${date(p.date)}`)), h("span.num.dim", {}, size(p.size))))))];
   },
+  async torrents() {
+    const vpn = await api("GET", "vpn"), on = vpn.state === "on";
+    const [src, list] = await Promise.all([sources ??= api("GET", "browse/sources"), on ? api("GET", "torrents").catch(e => ({ error: e.message })) : null]);
+    const out = [h(".row.apart", {}, h("h1", {}, "Torrents"), on && h(".row", {}, h("button", { onclick: () => limits(list?.status?.settings) }, "Limits"), h("button.main", { onclick: () => newTorrent() }, "Add torrent"))),
+      h("section", {}, vpnBox(vpn))];
+    if (on) out.push(h("section", {}, h("h2", {}, "Your torrents"), list.error ? h("p.note", {}, list.error) : [
+      h("p.dim.num", {}, `${size(list.status.down)}/s down, ${size(list.status.up)}/s up`),
+      list.rows.length ? h("ul.list", {}, list.rows.map(torrent)) : h("p.dim", {}, "Nothing here yet. Find something below, or add a link or file.")]));
+    // the search box and results stay in place while the rest of the page refreshes
+    browser ??= finder(src);
+    if (vpn.setup.provider) out.push(browser);
+    return out;
+  },
   async requests() {
     const [reqs, f] = await Promise.all([api("GET", "requests"), api("GET", "friends")]);
     const open = reqs.filter(r => r.status === "pending"), rest = reqs.filter(r => r.status !== "pending");
@@ -174,6 +187,110 @@ const views = {
   },
 };
 
+let sources, browser;
+const VPN = { on: "Connected", connecting: "Connecting", waiting: "Not connected, trying again", off: "Turned off", unavailable: "Not available" };
+function vpnBox(v) {
+  const s = v.setup, flip = on => act(async () => { await api("POST", "vpn", { on }); show(); });
+  const same = v.address && v.address === v.own;
+  return h(".vpn", { class: v.state }, h(".row.apart", {}, h("div", {}, h("h2", {}, s.provider ? VPN[v.state] : "Set up your VPN first"),
+      h("p", {}, v.state === "on" ? "Torrents only go through the VPN." : v.state === "unavailable" ? v.message : s.provider ? "The torrent client is off and stays off until the VPN works." : "Without a working VPN the torrent client doesn't run.")),
+    v.state !== "unavailable" && h(".row", {}, s.provider && (s.on ? h("button", { onclick: flip(false) }, "Disconnect") : h("button.main", { onclick: flip(true) }, "Connect")),
+      h("button", { class: s.provider ? "" : "main", onclick: () => setupVpn(s) }, s.provider ? "VPN settings" : "Set up VPN"))),
+    v.message && v.state === "waiting" && h("p.bad", {}, v.message),
+    v.state === "on" && h("dl.facts", {}, h("div", {}, h("dt", {}, "Others see"), h("dd.num", { class: same ? "bad" : "" }, v.address ?? "Checking")), h("div", {}, h("dt", {}, "Your own address"), h("dd.num", {}, v.own ?? "Checking")),
+      h("div", {}, h("dt", {}, "Open port"), h("dd.num", {}, v.port ?? (v.port_error ? "None" : "None yet")))),
+    same && h("p.bad", {}, "Both addresses are the same. Check that your VPN provider really changes your address."),
+    v.port_error && h("p.small", {}, `${v.port_error} Downloading works without an open port, but may be slower.`));
+}
+async function setupVpn(s) {
+  const kind = h("select", {}, [["pia", "Private Internet Access"], ["wireguard", "Another provider (WireGuard file)"]].map(([v, l]) => h("option", { value: v, selected: v === s.provider }, l)));
+  const user = h("input", { value: s.username, autocomplete: "off", placeholder: "p1234567" }), pass = h("input", { type: "password", autocomplete: "off", placeholder: s.provider === "pia" && s.saved ? "Saved" : "" });
+  const region = h("select", {}, h("option", { value: s.region }, "Loading locations")), file = h("textarea", { rows: 9, spellcheck: false, placeholder: s.provider === "wireguard" && s.saved ? "Saved. Paste a new file to replace it." : "[Interface]\nPrivateKey = …" });
+  const port = h("input", { type: "number", min: 1024, max: 65535, value: s.keep_port ?? "", placeholder: "None" });
+  const pia = h(".stack", {}, h("label", {}, "PIA username", user), h("label", {}, "PIA password", pass), h("label", {}, "Location", region), h("p.dim.small", {}, "Locations with an open port download and share faster.")),
+    other = h(".stack", {}, h("label", {}, "WireGuard file", file), h("label", {}, "Forwarded port, if your provider gave you one", port));
+  const pick = () => { pia.hidden = kind.value !== "pia"; other.hidden = !pia.hidden; };
+  kind.addEventListener("change", pick); pick();
+  const error = h("p.bad", { role: "alert" }), go = h("button.main", {}, "Save and connect");
+  const d = modal(h("form.stack", { onsubmit: async e => {
+    e.preventDefault(); go.disabled = true; error.textContent = "";
+    try { await api("PUT", "vpn", { provider: kind.value, username: user.value, password: pass.value, region: region.value, config: file.value, keep_port: +port.value || null }); d.close(); toast("VPN saved. Connecting now."); show(); }
+    catch (x) { error.textContent = x.message; go.disabled = false; }
+  } }, h("h2", {}, "VPN settings"), h("label", {}, "Provider", kind), pia, other, h("p.dim.small", {}, "Kept on your server, like your API keys."), error,
+    h(".row", {}, go, h("button", { type: "button", onclick: () => d.close() }, "Cancel"), s.provider && h("button.danger", { type: "button", onclick: () => { d.close(); sure("Remove the VPN?", "The torrent client is switched off. Your torrents and files stay.", "Remove", async () => { await api("DELETE", "vpn"); show(); }); } }, "Remove"))));
+  try {
+    const all = await api("GET", "vpn/regions"), want = s.region || "nl_amsterdam";
+    region.replaceChildren(...all.map(r => h("option", { value: r.id, selected: r.id === want }, r.name + (r.ports ? ", with open port" : ""))));
+  } catch (e) { region.replaceChildren(h("option", { value: s.region }, s.region || "Could not load the locations")); if (kind.value === "pia") error.textContent = e.message; }
+}
+function torrent(t) {
+  const part = t.size ? 100 * t.done / t.size : 0, item = a => act(async () => { await api("POST", `torrents/${t.hash}/${a}`); show(); });
+  const stopped = ["paused", "done", "error"].includes(t.state), files = h("input", { type: "checkbox" });
+  return h("li", {}, h(".grow", {}, h("strong", {}, t.name), h(".bar", { role: "progressbar", "aria-valuenow": Math.round(part), "aria-label": "Progress" }, h("i", { width: part + "%", class: part >= 100 ? "go" : "" })),
+      h("p.dim.small.num", {}, [`${Math.floor(part)}% of ${size(t.size)}`, t.state, t.down > 0 && `${size(t.down)}/s down`, t.up > 0 && `${size(t.up)}/s up`, `${one(t.seeds, "seed")}, ${one(t.peers, "peer")}`, `ratio ${t.ratio}`, t.folder && `in ${t.folder}`].filter(Boolean).join(", ")), t.error && h("p.small.bad", {}, t.error)),
+    h(".row", {}, h("button", { onclick: item(stopped ? "resume" : "pause") }, stopped ? (t.state === "done" ? "Share again" : "Resume") : "Pause"), t.state === "queued" && h("button", { onclick: item("top") }, "Move to top"),
+      t.details && h("button", { onclick: () => pickFiles(t) }, "Files"),
+      h("button.danger", { onclick: () => { const d = modal(h(".stack", {}, h("h2", {}, "Remove this torrent?"), h("p", {}, t.name), h("label.tick", {}, files, "Also delete the files. This can't be undone."),
+        h(".row", {}, h("button.danger", { onclick: act(async () => { await api("DELETE", `torrents/${t.hash}?files=${files.checked}`); d.close(); show(); }, "Torrent removed.") }, "Remove"), h("button", { onclick: () => d.close() }, "Cancel")))); } }, "Remove")));
+}
+async function pickFiles(t) {
+  try {
+    const rows = await api("GET", `torrents/${t.hash}/files`), ticks = rows.map(f => h("input", { type: "checkbox", checked: f.wanted }));
+    const d = modal(h(".stack", {}, h("h2", {}, "Files"), h("p.dim", {}, "Only ticked files are downloaded."), h(".row", {}, h("button", { onclick: () => ticks.forEach(x => x.checked = true) }, "All"), h("button", { onclick: () => ticks.forEach(x => x.checked = false) }, "None")),
+      h("div", {}, rows.map((f, i) => h("label.tick.small", {}, ticks[i], h("span.grow", {}, f.path), h("span.dim.num", {}, size(f.size))))),
+      h(".row", {}, h("button.main", { onclick: act(async () => { await api("PUT", `torrents/${t.hash}/files`, { wanted: rows.filter((_, i) => ticks[i].checked).map(f => f.index) }); d.close(); }, "Choice saved.") }, "Save choice"), h("button", { onclick: () => d.close() }, "Cancel"))));
+  } catch (e) { lost(e); }
+}
+const folderInput = () => h("input", { maxLength: 60, placeholder: "Leave empty for the main folder", autocomplete: "off" });
+function newTorrent(found) {
+  const magnet = h("input", { placeholder: "magnet:?xt=…", autocomplete: "off" }), file = h("input", { type: "file", accept: ".torrent,application/x-bittorrent" }), folder = folderInput();
+  const go = h("button.main", {}, "Start download"), error = h("p.bad", { role: "alert" });
+  const d = modal(h("form.stack", { onsubmit: async e => {
+    e.preventDefault(); go.disabled = true; error.textContent = "";
+    try {
+      const body = { folder: folder.value.trim() };
+      if (found) body.ticket = found.ticket;
+      else if (file.files[0]) body.file = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(",")[1] ?? ""); r.onerror = no; r.readAsDataURL(file.files[0]); });
+      else body.magnet = magnet.value.trim();
+      await api("POST", "torrents", body); d.close(); toast("Torrent added."); show();
+    } catch (x) { error.textContent = x.fields?.includes("folder") ? "Use only letters, numbers, spaces, dots and dashes in the folder name." : x.message ?? "This file can't be read."; go.disabled = false; }
+  } }, h("h2", {}, found ? found.title : "Add torrent"), found ? h("p.dim", {}, [found.source, size(found.size), found.seeds != null && one(found.seeds, "seed")].filter(Boolean).join(", ")) : [h("label", {}, "Magnet link", magnet), h("label", {}, "Or a torrent file", file)],
+    h("label", {}, "Folder", folder), error, h(".row", {}, go, h("button", { type: "button", onclick: () => d.close() }, "Cancel"))));
+}
+function limits(s) {
+  if (!s) return;
+  const n = (v, o) => h("input", { type: "number", min: 0, step: "any", value: v, ...o }), down = n(s.down_kb / 1024), up = n(s.up_kb / 1024), ratio = n(s.ratio), active = n(s.active, { min: 1, max: 100, step: 1 });
+  const d = modal(h("form.stack", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "torrents/settings", { down_kb: Math.round(down.value * 1024), up_kb: Math.round(up.value * 1024), ratio: +ratio.value, active: +active.value }); d.close(); toast("Limits saved."); show(); } catch (x) { lost(x); } } },
+    h("h2", {}, "Limits"), h("label", {}, "Download speed in MB/s (0 means no limit)", down), h("label", {}, "Upload speed in MB/s (0 means no limit)", up), h("label", {}, "Stop sharing at this ratio (0 means keep sharing)", ratio), h("label", {}, "Downloads at the same time", active),
+    h(".row", {}, h("button.main", {}, "Save limits"), h("button", { type: "button", onclick: () => d.close() }, "Cancel"))));
+}
+function finder(src) {
+  const box = h("div"), q = h("input", { type: "search", placeholder: "Leave empty to browse the latest", "aria-label": "Search torrents" });
+  const from = h("select", { "aria-label": "Source" }, src.prowlarr && h("option", { value: "prowlarr" }, "Prowlarr"), src.feeds.map(f => h("option", { value: f.id }, f.name)));
+  const cat = h("select", { "aria-label": "Category" }, h("option", { value: "" }, "Everything"), src.categories.map(c => h("option", { value: c }, c[0].toUpperCase() + c.slice(1))));
+  const sort = h("select", { "aria-label": "Order", onchange: () => draw() }, h("option", { value: "" }, "As found"), h("option", { value: "seeds" }, "Most seeds"), h("option", { value: "size" }, "Largest first"), h("option", { value: "date" }, "Newest first"));
+  let rows = null;
+  const draw = () => {
+    if (!rows) return;
+    const k = sort.value, list = k ? [...rows].sort((a, b) => k === "date" ? (b.date ?? "").localeCompare(a.date ?? "") : (b[k] ?? -1) - (a[k] ?? -1)) : rows;
+    box.replaceChildren(list.length ? h("ul.list", {}, list.map(r => h("li", {}, h(".grow", {}, h("strong", {}, r.title), h("p.dim.small.num", {}, [size(r.size), r.seeds != null && `${one(r.seeds, "seed")}, ${r.leeches ?? 0} downloading`, r.date && date(r.date), r.source].filter(Boolean).join(", "))),
+      h("button", { onclick: () => newTorrent(r) }, "Download")))) : h("p.dim", {}, "Nothing found."));
+  };
+  const go = h("button.main", {}, "Search");
+  const redo = () => { sources = browser = null; show(); };
+  const feed = () => {
+    const name = h("input", { required: true, maxLength: 60 }), url = h("input", { required: true, placeholder: "https://" }), kind = h("select", {}, h("option", { value: "rss" }, "RSS: a list of the latest"), h("option", { value: "torznab" }, "Torznab: can also search"));
+    const d = modal(h(".stack", {}, h("form.stack", { onsubmit: async e => { e.preventDefault(); try { await api("POST", "browse/feeds", { name: name.value, url: url.value, kind: kind.value }); d.close(); redo(); } catch (x) { lost(x); } } }, h("h2", {}, "Feeds"), h("p.dim", {}, "Feeds on the internet are only opened through the VPN."),
+      h("label", {}, "Name", name), h("label", {}, "Address", url), h("label", {}, "Type", kind), h(".row", {}, h("button.main", {}, "Add feed"), h("button", { type: "button", onclick: () => d.close() }, "Close"))),
+      src.feeds.length > 0 && h("ul.list", {}, src.feeds.map(f => h("li", {}, h("span.grow", {}, f.name), h("button.danger", { onclick: act(async () => { await api("DELETE", "browse/feeds/" + f.id); d.close(); redo(); }) }, "Remove"))))));
+  };
+  const none = !src.prowlarr && !src.feeds.length;
+  return h("section", {}, h(".row.apart", {}, h("h2", {}, "Find torrents"), h("button", { onclick: feed }, "Feeds")),
+    none ? h("p.dim", {}, "Connect Prowlarr in Settings or add a feed to search here.") : h("form.row.filters", { onsubmit: async e => {
+      e.preventDefault(); go.disabled = true; box.replaceChildren(h("p.dim", { role: "status" }, "Searching. This can take a minute."));
+      try { rows = await api("GET", "browse?" + new URLSearchParams({ source: from.value, q: q.value, category: cat.value })); draw(); } catch (x) { if (x.status === 401) start(); box.replaceChildren(h("p.note", {}, x.message)); } finally { go.disabled = false; }
+    } }, q, from, cat, sort, go), box);
+}
 function programme(c) {
   const days = new Map(), today = new Date().toDateString();
   for (const i of c.items) { const k = new Date(i.date).toDateString(); days.set(k, [...(days.get(k) ?? []), i]); }
@@ -300,7 +417,7 @@ async function connection(c) {
   return h(".conn", {}, h(".row.apart", {}, h("h3", {}, eng.label), h("span", { class: on ? "good" : "dim" }, on ? "Connected" : "Not connected")),
     h("form", { onsubmit: async e => {
       e.preventDefault(); go.disabled = true;
-      try { const r = await api("PUT", "connections/" + c.role, { engine: eng.id, ...Object.fromEntries(Object.entries(f).map(([k, i]) => [k, i.value.trim()])), ...(place?.value() ?? {}) }); toast(`${eng.label} ${r.version} connected.`); show(); }
+      try { const r = await api("PUT", "connections/" + c.role, { engine: eng.id, ...Object.fromEntries(Object.entries(f).map(([k, i]) => [k, i.value.trim()])), ...(place?.value() ?? {}) }); sources = browser = null; toast(`${eng.label} ${r.version} connected.`); show(); }
       catch (x) { lost(x); go.disabled = false; }
     } }, Object.entries(f).map(([k, i]) => h("label", {}, { url: "Address", api_key: "API key", username: "Username", password: "Password" }[k], i)), place?.fields.map((x, i) => (x.firstChild.data = i ? "Default folder" : "Default quality", x)),
       h(".row", {}, go, on && h("button.plain", { type: "button", onclick: () => sure(`Disconnect ${eng.label}?`, `${eng.label} itself keeps running and nothing in it changes.`, "Disconnect", async () => { await api("DELETE", "connections/" + c.role); show(); }) }, "Disconnect"))));

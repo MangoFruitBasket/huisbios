@@ -1,14 +1,17 @@
 # Huisbios
 
 One interface for Sonarr, Radarr, Prowlarr, NZBGet and Bazarr, plus a request app for friends.
-It talks to the apps you already run. It has no access to your media files or to Docker.
+It talks to the apps you already run. It has no access to your media files or to Docker. It also has a
+torrent client that only works through a VPN.
 
 ## Install on Unraid
 
-1. Create the settings folder once, in the Unraid terminal:
+1. Create the folders once, in the Unraid terminal:
 
    ```
-   mkdir -p /mnt/user/appdata/huisbios/config && chown 99:100 /mnt/user/appdata/huisbios/config
+   mkdir -p /mnt/user/appdata/huisbios/config /mnt/user/downloads/torrents
+   chown 99:100 /mnt/user/appdata/huisbios/config /mnt/user/downloads/torrents
+   chmod 775 /mnt/user/downloads/torrents
    ```
 
    Then add the `huisbios` service from `docker-compose.yml` to your own compose file, or make a new
@@ -18,6 +21,29 @@ It talks to the apps you already run. It has no access to your media files or to
    The first person to open it becomes the owner.
 4. Connect your apps in Settings. Use the server's IP address and the port you use in the browser,
    not `localhost`. The default ports are Sonarr 8989, Radarr 7878, Prowlarr 9696, NZBGet 6789 and Bazarr 6767.
+
+## Torrents
+
+Open Torrents, choose "Set up VPN" and log in to Private Internet Access, or paste a WireGuard file from
+another provider. You can search through Prowlarr, add RSS or Torznab feeds, and add magnet links or
+torrent files.
+
+**The torrent client can't use your normal connection.** It runs as a user of its own, and:
+
+1. the firewall drops everything that user sends outside the tunnel, including DNS;
+2. that user's routing table holds the tunnel or nothing;
+3. the client only runs while the VPN answers, and is tied to the tunnel's address.
+
+The rules are set and tested before the client starts. If they can't be set, it doesn't start. Every
+version is tested on this before it is published: the VPN is cut during a download, and any packet
+outside it fails the build.
+
+What does not go through the VPN: searches through Prowlarr (Prowlarr makes those itself), logging in to
+your VPN provider, and one request to api.ipify.org to show your own address. Set `IP_CHECK: ""` under
+`environment` to turn that last one off.
+
+Don't want torrents? Remove the `user`, `cap_add` and `sysctls` lines and the downloads folder from the
+compose file. Everything else keeps working, without any special rights.
 
 ## Friends app
 
@@ -42,7 +68,7 @@ The app follows the phone's language: Dutch or English.
 To start over with an empty Huisbios (your other apps and files are not touched):
 
 ```
-docker exec huisbios sh -c 'rm -f /config/huisbios.db*' && docker restart huisbios
+docker exec -u 99 huisbios sh -c 'rm -f /config/huisbios.db*' && docker restart huisbios
 ```
 
 ## Replacing an app later (route 2)

@@ -1,0 +1,124 @@
+"""The parts around the torrent client that can be tested without a tunnel."""
+import asyncio
+import base64
+import http.server
+import json
+import ssl
+import subprocess
+import threading
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+import pytest
+
+from server.connectors import ConnectorError
+from server.torrent import boot, browse, vpn
+
+KEY = base64.b64encode(bytes(range(32))).decode()
+GOOD = {"private_key": KEY, "peer_key": KEY, "address": "10.1.2.3", "endpoint": "203.0.113.5", "endpoint_port": 1337, "dns": "10.0.0.243"}
+FILE = f"[Interface]\nPrivateKey = {KEY}\nAddress = 10.1.2.3/32, fd00::2/128\nDNS = 10.0.0.1\n\n[Peer]\nPublicKey = {KEY}\nAllowedIPs = 0.0.0.0/0\nEndpoint = vpn.example.com:51820\n"
+
+
+@pytest.mark.parametrize("change", [{"address": "10.0.0.1; reboot"}, {"endpoint": "vpn.example.com"}, {"endpoint": "::1"}, {"address": "127.0.0.1"}, {"peer_key": "abc"},
+                                    {"endpoint_port": 0}, {"dns": None}, {"private_key": KEY + "\n-x"}])
+def test_root_part_refuses_strange_values(change):
+    assert boot.check(GOOD)["address"] == "10.1.2.3"
+    with pytest.raises(boot.Refused):
+        boot.check(GOOD | change)
+
+
+def test_wireguard_file():
+    c = vpn.parse_config(FILE)
+    assert (c["address"], c["dns"], c["endpoint"], c["endpoint_port"]) == ("10.1.2.3", "10.0.0.1", "vpn.example.com", 51820)
+    for broken in ("hello", FILE.replace("DNS", "X"), FILE.replace(KEY, "abc"), FILE + "PresharedKey = x\n"):
+        with pytest.raises(ConnectorError):
+            vpn.parse_config(broken)
+
+
+def test_feeds():
+    rows = browse.parse_feed(b"""<rss><channel><item><title>Linux image</title><link>https://example.com/a.torrent</link><pubDate>Fri, 25 Dec 2026 10:00:00 +0000</pubDate>
+      <enclosure url="magnet:?xt=urn:btih:abc" length="1000"/></item><item><title>No link</title></item></channel></rss>""")
+    assert len(rows) == 1 and rows[0]["magnet"].startswith("magnet:") and rows[0]["size"] == 1000 and rows[0]["seeds"] is None
+    for bad in (b"<html>", b'<!DOCTYPE x [<!ENTITY a "b">]><rss/>', b'<error code="100" description="Wrong key"/>'):
+        with pytest.raises(ConnectorError):
+            browse.parse_feed(bad)
+
+
+def test_only_your_own_network_is_opened_directly():
+    assert all(browse.at_home(u) for u in ("http://192.168.1.5:9117/x", "http://jackett:9117/x", "http://127.0.0.1/"))
+    assert not any(browse.at_home(u) for u in ("https://example.com/x", "http://1.1.1.1/", "http://192.168.1.5.example.com/", "http://localhost.evil.com/"))
+
+
+class Pia(http.server.BaseHTTPRequestHandler):
+    seen: list = []
+
+    def do_GET(self):
+        q = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
+        path = urlsplit(self.path).path
+        self.seen.append((path, q))
+        payload = base64.b64encode(json.dumps({"port": 45678, "expires_at": "2027-02-01"}).encode()).decode()
+        body = {"/addKey": {"status": "OK", "server_key": KEY, "server_port": 1337, "server_ip": "127.0.0.1", "server_vip": "127.0.0.1", "peer_ip": "10.5.6.7", "dns_servers": ["10.0.0.243"]},
+                "/getSignature": {"status": "OK", "payload": payload, "signature": "sig"}, "/bindPort": {"status": "OK"}}[path]
+        body = json.dumps(body).encode()
+        self.send_response(200)
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+def test_pia(tmp_path, monkeypatch):
+    # like the real ones: own authority, and a certificate with only a common name
+    run = lambda *a: subprocess.run(a, cwd=tmp_path, check=True, capture_output=True)
+    run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.crt", "-subj", "/CN=Test CA", "-days", "2")
+    for name in ("amsterdam401", "other"):
+        run("openssl", "req", "-newkey", "rsa:2048", "-nodes", "-keyout", name + ".key", "-out", name + ".csr", "-subj", "/CN=" + name)
+        run("openssl", "x509", "-req", "-in", name + ".csr", "-CA", "ca.crt", "-CAkey", "ca.key", "-CAcreateserial", "-out", name + ".crt", "-days", "2")
+
+    def server(port, cert):
+        s = http.server.ThreadingHTTPServer(("127.0.0.1", port), Pia)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(tmp_path / (cert + ".crt"), tmp_path / (cert + ".key"))
+        s.socket = ctx.wrap_socket(s.socket, server_side=True)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        return s
+    ca = (tmp_path / "ca.crt").read_text()
+    monkeypatch.setattr(vpn, "PIA_CA", ca)
+    region = {"id": "nl", "name": "Netherlands", "port_forward": True, "servers": {"wg": [{"ip": "127.0.0.1", "cn": "amsterdam401"}]}}
+
+    async def ask(method, url, **kw):
+        if url == vpn.PIA_LIST:
+            return httpx.Response(200, text=json.dumps({"regions": [region]}) + "\n\nsignature")
+        ok = kw["data"] == {"username": "p123", "password": "right"}
+        return httpx.Response(200 if ok else 401, json={"token": "tok"} if ok else {})
+    monkeypatch.setattr(vpn.Pia, "ask", staticmethod(ask))
+
+    s = server(1337, "amsterdam401")
+    tunnel, port = asyncio.run(vpn.Pia("p123", "right").tunnel("nl", 0))
+    assert boot.check(tunnel)["address"] == "10.5.6.7" and port["token"] == "tok"
+    assert Pia.seen[-1][1]["pt"] == "tok" and len(base64.b64decode(Pia.seen[-1][1]["pubkey"])) == 32
+    with pytest.raises(ConnectorError, match="rejected"):
+        asyncio.run(vpn.Pia("p123", "wrong").tunnel("nl", 0))
+    s.shutdown(), s.server_close()
+    s = server(1337, "other")       # a server that isn't who it says it is
+    with pytest.raises(ConnectorError, match="did not accept"):
+        asyncio.run(vpn.Pia("p123", "right").tunnel("nl", 0))
+    s.shutdown(), s.server_close()
+
+    # the port request, as the torrent client makes it
+    monkeypatch.setenv("DOWNLOADS", str(tmp_path))
+    monkeypatch.setenv("VPN_ADDRESS", "127.0.0.1")
+    agent = pytest.importorskip("server.torrent.agent")
+    app = agent.build(None)
+    s = server(19999, "amsterdam401")
+
+    async def ports():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://agent") as c:
+            a = (await c.post("/pia-port", json=port)).json()
+            b = await c.post("/pia-port", json=port | {"payload": a["payload"], "signature": a["signature"]})
+            return a, b.status_code
+    a, code = asyncio.run(ports())
+    assert json.loads(base64.b64decode(a["payload"]))["port"] == 45678 and code == 200 and Pia.seen[-1] == ("/bindPort", {"payload": a["payload"], "signature": "sig"})
+    s.shutdown(), s.server_close()

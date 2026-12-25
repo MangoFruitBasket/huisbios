@@ -8,7 +8,7 @@ export function h(tag, props = {}, ...children) {
     if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
     else if (k === "class") el.className += " " + v;
     else if (k === "width") el.style.width = v;
-    else if (k in el && k !== "list" && k !== "role") el[k] = v;
+    else if (k in el && !["list", "role", "spellcheck"].includes(k)) el[k] = v;
     else el.setAttribute(k, v === true ? "" : v);
   }
   el.append(...children.flat(9).filter(c => c != null && c !== false).map(c => c instanceof Node ? c : String(c)));
