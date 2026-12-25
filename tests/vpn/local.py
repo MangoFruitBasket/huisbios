@@ -47,7 +47,7 @@ class Local(Side):
         UP.write_text("up")
 
     def file(self, name):
-        return Path("/tmp/hb-down/Manual downloads") / f"{name}.bin"
+        return Path("/tmp/hb-down/Torrent downloads/Manual downloads") / f"{name}.bin"
 
 
 def main():

@@ -11,7 +11,7 @@ services:
       - "8701:8701"                # friends: the only port a proxy or tunnel may point to
     volumes:
       - /mnt/user/appdata/huisbios/config:/config   # all your settings live here
-      - "/mnt/user/Torrent downloads:/downloads"    # Movie Downloads, TV Downloads, Manual downloads
+      - /mnt/user/Downloads:/downloads              # torrents and NZB files, each in their own folder
     read_only: true
     tmpfs:
       - /tmp

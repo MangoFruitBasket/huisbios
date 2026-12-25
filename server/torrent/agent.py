@@ -23,10 +23,11 @@ import uvicorn
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-ROOT = Path(os.environ["DOWNLOADS"])
+MAPPED = Path(os.environ["DOWNLOADS"])
+ROOT = MAPPED / "Torrent downloads"
 STATE = ROOT / ".huisbios"
 ADDRESS = os.environ["VPN_ADDRESS"]
-# Everything lands in one of these, inside the mapped "Torrent downloads" folder
+# Everything lands in one of these, inside the mapped Downloads folder
 PLACES = {"film": "Movie Downloads", "series": "TV Downloads", "manual": "Manual downloads"}
 HASH = r"^[0-9a-f]{40}$"
 MAX_FETCH = 20 * 1024 * 1024
@@ -309,13 +310,18 @@ def build(c: Client) -> FastAPI:
 
 
 async def main():
-    if not os.access(ROOT, os.W_OK | os.X_OK):
+    try:
+        ROOT.mkdir(mode=0o775, exist_ok=True)
+        usable = os.access(ROOT, os.W_OK | os.X_OK)
+    except OSError:
+        usable = False
+    if not usable:
         # keep answering, so Huisbios can say what is wrong
         app = FastAPI()
 
         @app.api_route("/{path:path}", methods=["GET", "POST", "PUT", "DELETE"])
         async def closed(path: str):
-            raise HTTPException(503, "The Torrent downloads folder is missing or can't be written to. See Install in the README for the folder line and the commands.")
+            raise HTTPException(503, "The Downloads folder is missing or can't be written to. See Install in the README for the folder line and the commands.")
         client = None
     else:
         client = Client()

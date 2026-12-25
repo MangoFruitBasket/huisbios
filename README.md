@@ -9,9 +9,9 @@ torrent client that only works through a VPN.
 1. Create the folders once, in the Unraid terminal:
 
    ```
-   mkdir -p /mnt/user/appdata/huisbios/config "/mnt/user/Torrent downloads"
-   chown 99:100 /mnt/user/appdata/huisbios/config "/mnt/user/Torrent downloads"
-   chmod 775 "/mnt/user/Torrent downloads"
+   mkdir -p /mnt/user/appdata/huisbios/config /mnt/user/Downloads
+   chown 99:100 /mnt/user/appdata/huisbios/config /mnt/user/Downloads
+   chmod 775 /mnt/user/Downloads
    ```
 
    Then add the `huisbios` service from `docker-compose.yml` to your own compose file, or make a new
@@ -27,8 +27,8 @@ torrent client that only works through a VPN.
 Open Torrents, choose "Set up VPN" and log in to Private Internet Access, or paste a WireGuard file from
 another provider. You can search your indexers, and add magnet links or torrent files.
 
-Downloads are saved in the mapped `Torrent downloads` folder, so they stay when you remove the container.
-Huisbios makes three folders in it: `Movie Downloads`, `TV Downloads` and `Manual downloads`. Everything
+Downloads are saved in the mapped `Downloads` folder, so they stay when you remove the container. Torrents
+go to `Torrent downloads` in it, with three folders: `Movie Downloads`, `TV Downloads` and `Manual downloads`. Everything
 you add yourself goes to `Manual downloads`. The other two are for the built-in replacement of Sonarr and
 Radarr, which doesn't exist yet. The hidden `.huisbios` folder remembers your torrents, so leave it there.
 
@@ -47,7 +47,7 @@ What does not go through the VPN: searches with indexers where you turned the VP
 through Prowlarr (Prowlarr makes those connections itself), logging in to your VPN provider, and one request to api.ipify.org to show your own address. Set `IP_CHECK: ""` under
 `environment` to turn that last one off.
 
-Don't want torrents? Remove the `user`, `cap_add` and `sysctls` lines and the `Torrent downloads` line from the
+Don't want torrents? Remove the `user`, `cap_add` and `sysctls` lines and the `/downloads` line from the
 compose file. Everything else keeps working, without any special rights.
 
 ## Indexers

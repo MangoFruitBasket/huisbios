@@ -44,7 +44,7 @@ class Docker(Side):
         sh("docker", "exec", "lab", "wg", "set", "wg0", "peer", self.public, "allowed-ips", "10.77.0.2/32")
 
     def file(self, name):
-        return WORK / "Torrent downloads/Manual downloads" / f"{name}.bin"
+        return WORK / "Downloads/Torrent downloads/Manual downloads" / f"{name}.bin"
 
 
 def main(firewall):
@@ -53,7 +53,7 @@ def main(firewall):
         sh("sudo", "modprobe", "-a", "iptable_filter", "ip6table_filter")
     subprocess.run(["docker", "rm", "-f", "huisbios", "lab"], capture_output=True)
     subprocess.run("docker network rm hb; sudo nft delete table inet hbtrap; sudo rm -rf " + str(WORK), shell=True, capture_output=True)
-    for d in ("config", "Torrent downloads"):
+    for d in ("config", "Downloads"):
         sh("sudo", "mkdir", "-p", str(WORK / d))
         sh("sudo", "chown", "99:100", str(WORK / d))
         sh("sudo", "chmod", "775", str(WORK / d))
@@ -66,7 +66,7 @@ def main(firewall):
     service["image"] = IMAGE
     service["networks"] = {"hb": None}
     service["environment"]["IP_CHECK"] = ""
-    service["volumes"] = [f"{WORK}/config:/config", f"{WORK}/Torrent downloads:/downloads"] + (["/bin/false:/usr/sbin/nft:ro"] if firewall == "iptables" else [])
+    service["volumes"] = [f"{WORK}/config:/config", f"{WORK}/Downloads:/downloads"] + (["/bin/false:/usr/sbin/nft:ro"] if firewall == "iptables" else [])
     service["restart"] = "no"
     file = Path("/tmp/hb-compose.json")
     file.write_text(json.dumps({"services": {"huisbios": service}, "networks": {"hb": {"external": True}}}))
