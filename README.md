@@ -25,8 +25,7 @@ torrent client that only works through a VPN.
 ## Torrents
 
 Open Torrents, choose "Set up VPN" and log in to Private Internet Access, or paste a WireGuard file from
-another provider. You can search through Prowlarr, add RSS or Torznab feeds, and add magnet links or
-torrent files.
+another provider. You can search your indexers, and add magnet links or torrent files.
 
 Downloads are saved in the mapped `Torrent downloads` folder, so they stay when you remove the container.
 Huisbios makes three folders in it: `Movie Downloads`, `TV Downloads` and `Manual downloads`. Everything
@@ -44,12 +43,22 @@ The rules are set and tested before the client starts. If they can't be set, it 
 version is tested on this before it is published: the VPN is cut during a download, and any packet
 outside it fails the build.
 
-What does not go through the VPN: searches through Prowlarr (Prowlarr makes those itself), logging in to
-your VPN provider, and one request to api.ipify.org to show your own address. Set `IP_CHECK: ""` under
+What does not go through the VPN: searches with indexers where you turned the VPN off or that still run
+through Prowlarr (Prowlarr makes those connections itself), logging in to your VPN provider, and one request to api.ipify.org to show your own address. Set `IP_CHECK: ""` under
 `environment` to turn that last one off.
 
 Don't want torrents? Remove the `user`, `cap_add` and `sysctls` lines and the `Torrent downloads` line from the
 compose file. Everything else keeps working, without any special rights.
+
+## Indexers
+
+Indexers are stored in Huisbios. You can add Torznab, Newznab (NZB) and RSS addresses, and choose for each
+whether it goes through the VPN. An indexer set to VPN never falls back to your normal connection.
+
+If Prowlarr is connected, its indexers are brought in the first time you open the page. They work right
+away, but through Prowlarr. For Torznab and Newznab ones, "Connect without Prowlarr" makes them
+independent; you need the API key from the indexer's website. Sites that only Prowlarr can read keep
+needing it until Huisbios can read them itself.
 
 ## Friends app
 

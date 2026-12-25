@@ -49,6 +49,8 @@ class Docker(Side):
 
 def main(firewall):
     print(f"With {firewall}:", flush=True)
+    if firewall == "iptables":
+        sh("sudo", "modprobe", "-a", "iptable_filter", "ip6table_filter")
     subprocess.run(["docker", "rm", "-f", "huisbios", "lab"], capture_output=True)
     subprocess.run("docker network rm hb; sudo nft delete table inet hbtrap; sudo rm -rf " + str(WORK), shell=True, capture_output=True)
     for d in ("config", "Torrent downloads"):
