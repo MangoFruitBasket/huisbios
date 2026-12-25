@@ -27,6 +27,7 @@ from pathlib import Path
 WEB, AGENT, GROUP = 99, 101, 100
 TUNNEL, TABLE = "wg0", "51"
 RUN = Path("/tmp/huisbios")
+MARK = "0x4842"                  # on packets that WireGuard has encrypted; needs NET_ADMIN to set
 DEAD_AFTER = 190                 # WireGuard renews its handshake every two minutes
 CAPS = {"SETGID": 6, "SETUID": 7, "NET_ADMIN": 12}
 
@@ -36,8 +37,10 @@ delete table inet huisbios
 table inet huisbios {{
   set inside {{ type ipv4_addr; }}
   set ports {{ type inet_service; }}
+  set server {{ type ipv4_addr . inet_service; }}
   chain out {{
     type filter hook output priority 0; policy accept;
+    meta mark {MARK} ip daddr . udp dport @server accept comment "encrypted, to the VPN server"
     meta skuid {AGENT} meta nfproto ipv4 oifname "{TUNNEL}" accept
     meta skuid {AGENT} counter drop
     ip saddr @inside oifname != "{TUNNEL}" counter drop
@@ -79,8 +82,10 @@ class Nft:
     def setup(self):
         run("nft", "-f", "-", stdin=NFT)
 
-    def allow(self, address: str | None, port: int | None):
-        lines = ["flush set inet huisbios inside", "flush set inet huisbios ports"]
+    def allow(self, address: str | None, port: int | None, server: tuple | None):
+        lines = [f"flush set inet huisbios {x}" for x in ("inside", "ports", "server")]
+        if server:
+            lines.append(f"add element inet huisbios server {{ {server[0]} . {server[1]} }}")
         if address:
             lines.append(f"add element inet huisbios inside {{ {address} }}")
         if port:
@@ -93,9 +98,10 @@ class Iptables:
     name = "iptables"
     HEAD = "*filter\n:HB_OUT - [0:0]\n:HB_IN - [0:0]\n"
 
-    def rules(self, address, port):
-        out = [f"-A HB_OUT -m owner --uid-owner {AGENT} -o {TUNNEL} -j RETURN",
-               f"-A HB_OUT -m owner --uid-owner {AGENT} -j DROP"]
+    def rules(self, address, port, server):
+        out = [f"-A HB_OUT -m mark --mark {MARK} -d {server[0]} -p udp --dport {server[1]} -j RETURN"] if server else []
+        out += [f"-A HB_OUT -m owner --uid-owner {AGENT} -o {TUNNEL} -j RETURN",
+                f"-A HB_OUT -m owner --uid-owner {AGENT} -j DROP"]
         if address:
             out.append(f"-A HB_OUT -s {address} ! -o {TUNNEL} -j DROP")
         out.append(f"-A HB_IN -i {TUNNEL} -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN")
@@ -107,7 +113,7 @@ class Iptables:
         return self.HEAD + "\n".join(out) + "\nCOMMIT\n"
 
     def setup(self):
-        self.allow(None, None)
+        self.allow(None, None, None)
         run("ip6tables-legacy-restore", "-n", stdin=f"*filter\n:HB_OUT - [0:0]\n-A HB_OUT -m owner --uid-owner {AGENT} -j DROP\nCOMMIT\n")
         for tool in ("iptables-legacy", "ip6tables-legacy"):
             self.jump(tool, "OUTPUT", "HB_OUT")
@@ -120,8 +126,8 @@ class Iptables:
         except Refused:
             run(tool, "-I", chain, "1", "-j", target)
 
-    def allow(self, address, port):
-        run("iptables-legacy-restore", "-n", stdin=self.rules(address, port))     # replaces both chains in one go
+    def allow(self, address, port, server):
+        run("iptables-legacy-restore", "-n", stdin=self.rules(address, port, server))     # replaces both chains in one go
 
 
 def as_user(uid: int):
@@ -161,6 +167,7 @@ class Boot:
         self.address: str | None = None
         self.dns = ""
         self.port: int | None = None
+        self.server: tuple | None = None
         self.stopping = False
 
     # rules
@@ -196,7 +203,7 @@ class Boot:
     # tunnel
     def make_tunnel(self, c: dict) -> None:
         run("ip", "link", "add", TUNNEL, "type", "wireguard")
-        run("wg", "set", TUNNEL, "private-key", "/dev/stdin", "peer", c["peer_key"], "allowed-ips", "0.0.0.0/0",
+        run("wg", "set", TUNNEL, "fwmark", MARK, "private-key", "/dev/stdin", "peer", c["peer_key"], "allowed-ips", "0.0.0.0/0",
             "endpoint", f"{c['endpoint']}:{c['endpoint_port']}", "persistent-keepalive", "25", stdin=c["private_key"] + "\n")
 
     def handshake(self) -> float | None:
@@ -217,7 +224,8 @@ class Boot:
             self.prove()
             try:
                 self.make_tunnel(c)
-                self.firewall.allow(c["address"], None)
+                self.server = (c["endpoint"], c["endpoint_port"])
+                self.firewall.allow(c["address"], None, self.server)
                 run("ip", "addr", "add", c["address"] + "/32", "dev", TUNNEL)
                 run("ip", "link", "set", TUNNEL, "mtu", "1380", "up")
                 run("ip", "-4", "rule", "add", "from", c["address"], "lookup", TABLE, "priority", "101")
@@ -243,9 +251,9 @@ class Boot:
                     run("ip", *args)
                 except Refused:
                     pass
-            self.address = self.port = None
+            self.address = self.port = self.server = None
             try:
-                self.firewall.allow(None, None)
+                self.firewall.allow(None, None, None)
             except Refused:
                 self.firewall.setup()
 
@@ -255,7 +263,7 @@ class Boot:
         with self.lock:
             if not self.address:
                 raise Refused("The VPN is off.")
-            self.firewall.allow(self.address, port)
+            self.firewall.allow(self.address, port, self.server)
             self.port = port
 
     # torrent client

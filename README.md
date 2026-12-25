@@ -35,7 +35,8 @@ Radarr, which doesn't exist yet. The hidden `.huisbios` folder remembers your to
 
 **The torrent client can't use your normal connection.** It runs as a user of its own, and:
 
-1. the firewall drops everything that user sends outside the tunnel, including DNS;
+1. the firewall drops everything that user sends outside the tunnel, including DNS. Only packets that
+   WireGuard has already encrypted pass, and only to the VPN server;
 2. that user's routing table holds the tunnel or nothing;
 3. the client only runs while the VPN answers, and is tied to the tunnel's address.
 
