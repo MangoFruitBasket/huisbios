@@ -70,6 +70,15 @@ class Door:
         self.enter(request, response, u["id"])
         return u
 
+    def confirm(self, user: dict, password: str) -> None:
+        """Ask for the password again before something important. Not a 401: you stay logged in."""
+        key = "confirm " + user["name"].casefold()
+        if self.by_name.full(key):
+            raise HTTPException(429, "Too many attempts. Try again in 15 minutes.")
+        if not self.store.login(user["name"], password, self.role):
+            self.by_name.hit(key)
+            raise HTTPException(403, "Your current password isn't right.")
+
     def leave(self, request: Request, response: Response) -> None:
         self.store.close_session(request.cookies.get(self.cookie))
         response.delete_cookie(self.cookie)

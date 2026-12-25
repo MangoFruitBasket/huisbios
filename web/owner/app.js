@@ -170,7 +170,7 @@ const views = {
         h("form.row", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "friends/address", { url: url.value }); toast("Address saved."); } catch (x) { lost(x); } } }, h("label.grow", {}, "Address", url), h("button", {}, "Save address"))),
       Array.isArray(idx) && h("section", {}, h("h2", {}, "Indexers"), h("ul.list", {}, idx.map(i => h("li", {}, h(".grow", {}, h("strong", {}, i.name), h("p.dim.small", {}, `${i.protocol}, ${one(i.searches, "search", "searches")}, ${one(i.grabs, "grab")}, ${i.failed} failed`)),
         i.paused_until ? h("span.bad", {}, `Off after errors until ${new Date(i.paused_until).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`) : h("span", { class: i.enabled ? "good" : "dim" }, i.enabled ? "Working" : "Turned off"))))),
-      h("section", {}, h("button", { onclick: async () => { await api("POST", "logout").catch(() => {}); start(); } }, `Log out (${me.user})`))];
+      h("section", {}, h("h2", {}, "Your account"), h(".row", {}, h("button", { onclick: changePassword }, "Change password"), h("button", { onclick: async () => { await api("POST", "logout").catch(() => {}); start(); } }, `Log out (${me.user})`)))];
   },
 };
 
@@ -275,6 +275,19 @@ function invite(f, link) {
 function showLink(url) {
   const d = modal(h(".stack", {}, h("h2", {}, "Invitation link"), h("p.dim", {}, "Works once, for seven days. Send it only to the person it's for."), h("code.link", {}, url),
     h(".row", {}, navigator.clipboard && h("button.main", { onclick: act(() => navigator.clipboard.writeText(url), "Link copied.") }, "Copy link"), h("button", { onclick: () => d.close() }, "Close"))));
+}
+function changePassword() {
+  const field = (auto, min) => h("input", { type: "password", required: true, autocomplete: auto, minLength: min });
+  const current = field("current-password", 1), fresh = field("new-password", 10), again = field("new-password", 10);
+  const error = h("p.bad", { role: "alert" }), go = h("button.main", {}, "Change password");
+  const d = modal(h("form.stack", { onsubmit: async e => {
+    e.preventDefault(); error.textContent = "";
+    if (fresh.value !== again.value) return error.textContent = "The new passwords aren't the same.";
+    go.disabled = true;
+    try { await api("PUT", "password", { current: current.value, new: fresh.value }); d.close(); toast("Password changed. Other devices are logged out."); }
+    catch (x) { if (x.status === 401) { d.close(); start(); } error.textContent = x.message; go.disabled = false; }
+  } }, h("h2", {}, "Change password"), h("input", { hidden: true, autocomplete: "username", value: me.user }), h("label", {}, "Current password", current), h("label", {}, "New password (at least 10 characters)", fresh), h("label", {}, "New password again", again), error,
+    h(".row", {}, go, h("button", { type: "button", onclick: () => d.close() }, "Cancel"))));
 }
 async function connection(c) {
   const eng = c.engines.find(e => e.id === c.config.engine) ?? c.engines[0], on = !!c.config.url;

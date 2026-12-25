@@ -206,6 +206,20 @@ def test_guessing_is_slowed(owner):
     assert client(OWNER).post("/api/login", json={"name": "Boss", "password": PW}).status_code == 200
 
 
+def test_change_password(owner):
+    other = client(OWNER)
+    assert other.post("/api/login", json={"name": "Boss", "password": PW}).status_code == 200
+    change = lambda c, current, new: c.put("/api/password", json={"current": current, "new": new}).status_code
+    assert change(client(OWNER), PW, "something else 1") == 401
+    assert change(owner, "wrong", "something else 1") == 403
+    assert change(owner, PW, "short") == 422
+    assert owner.get("/api/pending").status_code == 200
+    assert change(owner, PW, "something else 1") == 200
+    assert owner.get("/api/pending").status_code == 200 and other.get("/api/pending").status_code == 401
+    assert other.post("/api/login", json={"name": "Boss", "password": PW}).status_code == 401
+    assert change(owner, "something else 1", PW) == 200
+
+
 def test_one_app_down(owner):
     owner.delete("/api/connections/film")
     r = owner.get("/api/search", params={"q": "tide"}).json()

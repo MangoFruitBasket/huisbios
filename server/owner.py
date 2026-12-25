@@ -33,6 +33,11 @@ class Setup(BaseModel):
     password: Password
 
 
+class NewPassword(BaseModel):
+    current: str = Field(max_length=200)
+    new: Password
+
+
 class Connection(BaseModel):
     engine: str
     url: str = Field(max_length=300)
@@ -147,6 +152,13 @@ def build(store: Store, hub: Hub, requests: Requests):
     @app.post("/api/logout")
     async def logout(request: Request, response: Response):
         door.leave(request, response)
+
+    @app.put("/api/password")
+    def change_password(body: NewPassword, request: Request, response: Response, user: dict = me):
+        door.confirm(user, body.current)
+        store.run("UPDATE users SET password=? WHERE id=?", hash_password(body.new), user["id"])
+        store.run("DELETE FROM sessions WHERE user_id=?", user["id"])      # logs out every other device
+        door.enter(request, response, user["id"])
 
     # home
     @app.get("/api/overview", dependencies=[me])

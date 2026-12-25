@@ -37,6 +37,14 @@ The app follows the phone's language: Dutch or English.
 - Back up: stop the container and copy `/mnt/user/appdata/huisbios/config`. It contains your API keys,
   so keep the copy private.
 
+## Lost your password?
+
+To start over with an empty Huisbios (your other apps and files are not touched):
+
+```
+docker exec huisbios sh -c 'rm -f /config/huisbios.db*' && docker restart huisbios
+```
+
 ## Replacing an app later (route 2)
 
 Everything outside `server/connectors` is unaware of Sonarr and the others.
