@@ -1,0 +1,858 @@
+{
+ "ReportTitleRegex": [
+  [
+   "^^(?<title>.+?\\((?<titleyear>\\d{4})\\))[-_. ]+(?<airyear>19[4-9]\\d|20\\d\\d)(?<sep>[-_]?)(?<airmonth>0\\d|1[0-2])(?P=sep)(?<airday>[0-2]\\d|3[01])[-_. ]\\d{2}[-_. ]\\d{2}[-_. ]\\d{2}",
+   "i"
+  ],
+  [
+   "^(?<airyear>19[6-9]\\d|20\\d\\d)(?<sep>[-_]?)(?<airmonth>0\\d|1[0-2])(?P=sep)(?<airday>[0-2]\\d|3[01])(?!\\d)",
+   "i"
+  ],
+  [
+   "^(?:\\W*S(?<season>(?<!\\d+)(?:\\d{1,2}|\\d{4})(?!\\d+))(?:e{1,2}(?<episode>\\d{1,3}(?!\\d+)))+){2,}",
+   "i"
+  ],
+  [
+   "^(?:\\W*(?<season>(?<!\\d+)(?:\\d{1,2}|\\d{4})(?!\\d+))(?:x{1,2}(?<episode>\\d{1,3}(?!\\d+)))+){2,}",
+   "i"
+  ],
+  [
+   "^(?:S?(?<season>(?<!\\d+)(?:\\d{1,2}|\\d{4})(?!\\d+))(?:(?:[-_]|[ex]){1,2}(?<episode>\\d{2,3}(?!\\d+))){2,})",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)(?:S?(?<season>(?<!\\d+)(?:\\d{1,2}|\\d{4})(?!\\d+))(?:(?:[-_ ]?[ex])(?<episode>\\d{2,3}(?!\\d+))(?<splitepisode>[a-d])(?:[ _.])))",
+   "i"
+  ],
+  [
+   "^(?:S?(?<season>(?<!\\d+)(?:\\d{1,2}|\\d{4})(?!\\d+))(?:(?:[-_ ]?[ex])(?<episode>\\d{2,3}(?!\\d+))))",
+   "i"
+  ],
+  [
+   "^(?:\\[(?<subgroup>.+?)\\](?:_|-|\\s|\\.)?)(?<title>.+?)[-_. ]+(?<absoluteepisode>(?<!\\d+)\\d{2,3}(\\.\\d{1,2})?(?!\\d+))(?:[-_. ])+\\((?:S(?<season>(?<!\\d+)\\d{1,2}(?!\\d+))(?:(?:[ex]|\\W[ex]){1,2}(?<episode>\\d{2}(?!\\d+))))(?:v\\d+)?(?:\\)(?!\\d+)).*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])?$",
+   "i"
+  ],
+  [
+   "^(?:\\[(?<subgroup>.+?)\\](?:_|-|\\s|\\.)?)(?<title>.+?)[-_. ]+(?<absoluteepisode>(?<!\\d+)\\d{2,3}(\\.\\d{1,2})?(?!\\d+))(?:[-_. ](?<![()\\[!]))+(?:S(?<season>(?<!\\d+)\\d{1,2}(?!\\d+))(?:(?:[ex]|\\W[ex]){1,2}(?<episode>\\d{2}(?!\\d+))))(?:v\\d+)?(?:[_. ](?!\\d+)).*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])$",
+   "i"
+  ],
+  [
+   "^(?:\\[(?<subgroup>.+?)\\](?:_|-|\\s|\\.)?)(?<title>.+?)(?:[-_\\W](?<![()\\[!]))+(?:S?(?<season>(?<!\\d+)\\d{1,2}(?!\\d+))(?:(?:[ex]|\\W[ex]){1,2}(?<episode>\\d{2}(?!\\d+)))+)(?:v\\d+)?(?:[_. ](?!\\d+)).*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])?$",
+   "i"
+  ],
+  [
+   "^(?:\\[(?<subgroup>.+?)\\][-_. ]?)(?<title>.+?)[-_. ]+?(?:Episode)(?:[-_. ]+(?<absoluteepisode>(?<!\\d+)\\d{2,3}(\\.\\d{1,2})?(?!\\d+)))+.*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])?$",
+   "i"
+  ],
+  [
+   "^(?:\\[(?<subgroup>.+?)\\](?:_|-|\\s|\\.)?)(?<title>.+?)(?:(?:[-_\\W](?<![()\\[!]))+(?<absoluteepisode>\\d{2,3}(\\.\\d{1,2})?))+(?:_|-|\\s|\\.)+(?:S?(?<season>(?<!\\d+)\\d{1,2}(?!\\d+))(?:(?:\\-|[ex]|\\W[ex]){1,2}(?<episode>\\d{2}(?!\\d+)))+).*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])?(?:$|\\.)",
+   "i"
+  ],
+  [
+   "^(?:\\[(?<subgroup>.+?)\\](?:_|-|\\s|\\.)?)(?<title>.+?)(?:[-_\\W](?<![()\\[!]))+(?:S?(?<season>(?<!\\d+)\\d{1,2}(?!\\d+))(?:(?:\\-|[ex]|\\W[ex]){1,2}(?<episode>\\d{2}(?!\\d+))){2,})(?:(?:_|-|\\s|\\.)+(?<absoluteepisode>(?<!\\d+)\\d{2,3}(\\.\\d{1,2})?(?!\\d+|\\-[a-z])))*.*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])?$",
+   "i"
+  ],
+  [
+   "^(?:\\[(?<subgroup>.+?)\\](?:_|-|\\s|\\.)?)(?<title>.+?)(?:[-_\\W](?<![()\\[!]))+(?:S?(?<season>(?<!\\d+)\\d{1,2}(?!\\d+))(?:(?:\\-|[ex]|\\W[ex]){1,2}(?<episode>\\d{2}(?!\\d+))))(?:(?:_|-|\\s|\\.)+(?<absoluteepisode>(?<!\\d+)\\d{2,3}(\\.\\d{1,2})?(?!\\d+|\\-[a-z])))+.*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])?$",
+   "i"
+  ],
+  [
+   "^\\[(?<subgroup>.+?)\\][-_. ]?(?<title>.+?[^-]+?)(?:(?<![-_. ]|\\b[0]\\d+) - )[-_. ]?(?<absoluteepisode>\\d{2,3}(\\.\\d{1,2})?(?!\\d+))\\s?~\\s?(?<absoluteepisode>\\d{2,3}(\\.\\d{1,2})?(?!\\d+))(?:[-_. ]+(?<special>special|ova|ovd))?.*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])?(?:$|\\.mkv)",
+   "i"
+  ],
+  [
+   "^\\[(?<subgroup>.+?)\\][-_. ]?(?<title>[^-]+?)[_. ]+?\\(Season[_. ](?<season>\\d+)\\)[-_. ]+?(?:[-_. ]?(?<absoluteepisode>\\d{2,3}(\\.\\d{1,2})?(?!\\d+)))+(?:[-_. ]+(?<special>special|ova|ovd))?.*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])?(?:$|\\.mkv)",
+   "i"
+  ],
+  [
+   "^\\[(?<subgroup>[^\\]]+?)\\][-_. ]?(?<title>[^]]+?)(?:[-_. ]{3}?(?<absoluteepisode>\\d{2}(\\.\\d{1,2})?(?!-?\\d+|-[a-z]+)))+(?:[-_. ]+(?<special>special|ova|ovd))?.*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])?(?:$|\\.mkv)",
+   "i"
+  ],
+  [
+   "^\\[(?<subgroup>.+?)\\][-_. ]?(?<title>.+?)[-_. ]+S(?<season>(?<!\\d+)(?:\\d{1,2})(?!\\d+))(?:(?:-S?|[-_. ]{1,3}S)(?<season>(?<!\\d+)(?:\\d{1,2})(?!\\d+))){1,}",
+   "i"
+  ],
+  [
+   "^\\[(?<subgroup>.+?)\\][-_. ]?(?<title>.+?)(?:\\W+S(?<season>(?<!\\d+)(?:\\d{1,2})(?!\\d+))\\W+(?:(?:(?:Part|Vol)\\W?|(?<!\\d+\\W+)e|p)(?<seasonpart>\\d{1,2}(?!\\d+)))+)",
+   "i"
+  ],
+  [
+   "^\\[(?<subgroup>.+?)\\][-_. ]?(?<title>[^-]+?)(?:(?<![-_. ]|\\b[0]\\d+) - )(?:[-_. ]?(?<absoluteepisode>\\d{2,3}(\\.\\d{1,2})?(?!\\d+)))+(?:[-_. ]+(?<special>special|ova|ovd))?.*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])?(?:$|\\.mkv)",
+   "i"
+  ],
+  [
+   "^\\[(?<subgroup>.+?)\\][-_. ]?(?<title>.+?)[-_. ]+(?:S(?<season>(?<!\\d+)(?:\\d{1,2}|\\d{4})(?![ex]?\\d+))).+?(?:$|\\.mkv)",
+   "i"
+  ],
+  [
+   "^\\[(?<subgroup>.+?)\\][-_. ]?(?<title>[^-]+?)(?:(?<![-_. ]|\\b[0]\\d+)[_ ]+)(?:[-_. ]?(?<absoluteepisode>\\d{3}(\\.\\d{1,2})?(?!\\d+|-[a-z]+)))+(?:[-_. ]+(?<special>special|ova|ovd))?.*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])?(?:$|\\.mkv)",
+   "i"
+  ],
+  [
+   "^\\[(?<subgroup>.+?)\\][-_. ]?(?<title>.+?)(?:(?<!\\b[0]\\d+))(?:[. ]-[. ](?:EP)?(?<absoluteepisode>\\d{2,3}(\\.\\d{1,2})?(?!\\d+|[-])))+(?:[-_. ]+(?<special>special|ova|ovd))?.*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])?(?:$|\\.mkv)",
+   "i"
+  ],
+  [
+   "^\\[(?<subgroup>.+?)\\][-_. ]?(?<title>.+?)(?:(?<!\\b[0]\\d+))(?<absoluteepisode>\\d{2,3}(\\.\\d{1,2})?(?!\\d+|[-]))[. ]-[. ](?<absoluteepisode>\\d{2,3}(\\.\\d{1,2})?(?!\\d+|[-]))(?:[-_. ]+(?<special>special|ova|ovd))?.*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])?(?:$|\\.mkv)",
+   "i"
+  ],
+  [
+   "^(?:\\[(?<subgroup>.+?)\\][-_. ])?(?<title>.+?)[-_. ]+?[\\[(](?:S|Season|Saison|Series|Stagione|Sezon)[-_. ]?(?<season>\\d{1,2}(?![-_. ]?\\d+))(?:[-_. )\\]]|$)+(?<extras>EXTRAS|SUBPACK)?(?!\\\\)",
+   "i"
+  ],
+  [
+   "^\\[(?<subgroup>.+?)\\][-_. ]?(?<title>.+?)[-_. ]+\\(?(?:[-_. ]?#?(?<absoluteepisode>\\d{2,3}(\\.\\d{1,2})?(?!\\d+|-[a-z]+)))+\\)?(?:[-_. ]+(?<special>special|ova|ovd))?.*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])?(?:$|\\.mkv)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)(?:(?:[-_\\W](?<![()\\[!]))+S(?<season>(?<!\\d+)(?:\\d{1,2}|\\d{4})(?!\\d+))(?:(?:e|[-_. ]e){1,2}(?<episode>\\d{1,3}(?!\\d+)))+){2,}",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)(?:(?:[-_\\W](?<![()\\[!]))+(?<season>(?<!\\d+)(?:\\d{1,2}|\\d{4})(?!\\d+))(?:x{1,2}(?<episode>\\d{1,3}(?!\\d+)))+){2,}",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)(?:(?:[-_\\W](?<![()\\[!]))+S?(?<season>(?<!\\d+)(?:\\d{1,2})(?!\\d+))(?:[ex]|\\W[ex]|_){1,2}(?<episode>\\d{2,3}(?!\\d+|(?:[ex]|\\W[ex]|_|-){1,2}\\d+))(?<special>\\.5[ .]\\[SP\\]))",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)(?:(?:[-_\\W](?<![()\\[!]))+S?(?<season>(?<!\\d+)(?:\\d{1,2})(?!\\d+))(?:[ex]|\\W[ex]|_){1,2}(?<episode>\\d{2,3}(?!\\d+|(?:[ex]|\\W[ex]|_|-){1,2}\\d+))).+?(?:\\[.+?\\])(?!\\\\)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)(?:[-_\\W](?<![()\\[!]))+(?:S?(?<season>(?<!\\d+)\\d{1,2}(?!\\d+))(?:(?:[ex]|\\W[ex]|-){1,2}(?<episode>(?<!\\d+)\\d{2}(?!\\d+)))+)[-_. (]+?(?:[-_. ]?(?<absoluteepisode>(?<!\\d+)\\d{3}(\\.\\d{1,2})?(?!\\d+|[pi])))+.+?\\[(?<subgroup>.+?)\\](?:$|\\.mkv)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)(?:(?:[-_\\W](?<![()\\[!]))+S?(?<season>(?<!\\d+)(?:\\d{1,2})(?!\\d+))(?:[ex]|\\W[ex]|_){1,2}(?<episode>\\d{2,3}(?!\\d+))(?:(?:\\-|[ex]|\\W[ex]|_){1,2}(?<episode>\\d{2,3}(?!\\d+)))+).+?(?:\\[.+?\\])(?!\\\\)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)[-_. ]Episode(?:[-_. ]+(?<absoluteepisode>\\d{2,3}(\\.\\d{1,2})?(?!\\d+)))+(?:.+?)\\[(?<subgroup>.+?)\\].*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])?$",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)(?:(?:_|-|\\s|\\.)+(?<absoluteepisode>\\d{3}(\\.\\d{1,2})(?!\\d+)))+(?:.+?)\\[(?<subgroup>.+?)\\].*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])?$",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)[-_. ]+(?<absoluteepisode>(?<!\\d+)\\d{2}(?!\\d+))[-_. ](\\(\\d{4}\\))[-_. ]\\[(?<subgroup>.+?)\\]",
+   "i"
+  ],
+  [
+   "^(?<title>[^-]+?)(?:(?<![-_. ]|\\b[0]\\d+) - )(?:[-_. ]?(?<absoluteepisode>\\d{2,3}(\\.\\d{1,2})?(?!\\d+)))+(?:[-_. ]+(?<special>special|ova|ovd))?.*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])(?:$|\\.mkv)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)(?:(?:_|-|\\s|\\.)+(?<absoluteepisode>\\d{2,3}(\\.\\d{1,2})?(?!\\d+)))+(?:[-_. ]+(?<special>special|ova|ovd))?[-_. ]+.*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])$",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)?\\W*(?<airdate>\\d{4}\\W+[0-1][0-9]\\W+[0-3][0-9])(?!\\W+[0-3][0-9])[-_. ](?:s?(?<season>(?<!\\d+)(?:\\d{1,2})(?!\\d+)))(?:[ex](?<episode>(?<!\\d+)(?:\\d{1,3})(?!\\d+)))",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)?\\W*(?<airyear>\\d{4})\\W+(?<airmonth>[0-1][0-9])\\W+(?<airday>[0-3][0-9])(?!\\W+[0-3][0-9]).+?(?:s?(?<season>(?<!\\d+)(?:\\d{1,2})(?!\\d+)))(?:[ex](?<episode>(?<!\\d+)(?:\\d{1,3})(?!\\d+)))",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)?[-_. ](?:e\\d{2,3}(?!\\d+))[-_. ](?<airyear>\\d{4})\\W+(?<airmonth>[0-1][0-9])\\W+(?<airday>[0-3][0-9])(?!\\W+[0-3][0-9]).+?(?:\\[[a-z]+\\])",
+   "i"
+  ],
+  [
+   "^((?<title>.*?)[ ._]\\/[ ._])+\\(?S(?<season>(?<!\\d+)\\d{1,2}(?!\\d+))(?:\\W|_)?E?[ ._]?(?<episode>(?<!\\d+)\\d{1,2}(?!\\d+))(?:-(?<episode>(?<!\\d+)\\d{1,2}(?!\\d+)))?(?:[ ._]of[ ._](?<episodecount>\\d{1,2}))?\\)?[ ._][\\(\\[]",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)(?:[-_\\W](?<![()\\[!]))+S(?<season>(?<!\\d+)(?:\\d{1,2})(?!\\d+))E(?<episode>\\d{2,3}(?!\\d+))(?:-(?<episode>\\d{2,3}(?!\\d+)))+(?:[-_. ]|$)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)(?:[-_\\W](?<![()\\[!]))+S(?<season>(?<!\\d+)(?:\\d{1,2})(?!\\d+))E(?<episode>\\d{1,2}(?!\\d+))(?:-(?<episode>\\d{1,2}(?!\\d+)))+(?:[-_. ]|$)",
+   "i"
+  ],
+  [
+   "^(?<title>[\\u4E00-\\u9FCC]+)[_. ](?<title>.+?)(?:(?:[-_\\W](?<![()\\[!]))+S?(?<season>(?<!\\d+)(?:\\d{1,2})(?!\\d+))(?:[ex]|\\W[ex]){1,2}(?<episode>\\d{2,3}(?!\\d+))(?:(?:\\-|[ex]|\\W[ex]|_){1,2}(?<episode>\\d{2,3}(?!\\d+)))*)(?:[-_. ]|$)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)(?:(?:[-_\\W](?<![()\\[!]))+S?(?<season>(?<!\\d+)(?:\\d{1,2})(?!\\d+))(?:[ex]|\\W[ex]){1,2}(?<episode>\\d{2,3}(?!\\d+))(?:(?:\\-|[ex]|\\W[ex]|_){1,2}(?<episode>\\d{2,3}(?!\\d+)))*)(?:[-_. ]|$)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)(?:(?:[-_\\W](?<![()\\[!]))+S(?<season>(?<!\\d+)(?:\\d{4})(?!\\d+))(?:e|\\We|_){1,2}(?<episode>\\d{2,4}(?!\\d+))(?:(?:\\-|e|\\We|_){1,2}(?<episode>\\d{2,3}(?!\\d+)))*)\\W?(?!\\\\)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)(?:(?:[-_\\W](?<![()\\[!]))+(?<season>(?<!\\d+)(?:\\d{4})(?!\\d+))(?:x|\\Wx){1,2}(?<episode>\\d{2,4}(?!\\d+))(?:(?:\\-|x|\\Wx|_){1,2}(?<episode>\\d{2,3}(?!\\d+)))*)\\W?(?!\\\\)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)(?:[-_\\W](?<![()\\[!]))+S(?<season>(?<!\\d+)(?:\\d{2})(?!\\d+))(?:\\.)(?<episode>\\d{2,3}(?!\\d+))(?:[-_. ]|$)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)(Complete Series)?[-_. ]+(?:S|(?:Season|Saison|Series|Stagione)[_. ])(?<season>(?<!\\d+)(?:\\d{1,2})(?!\\d+))(?:(?:[-_. ]{1}|[-_. ]{3})(?:S|(?:Season|Saison|Series|Stagione)[_. ])?(?<season>(?<!\\d+)(?:\\d{1,2})(?!\\d+))){1,}",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)(?:\\W+S(?<season>(?<!\\d+)(?:\\d{1,2})(?!\\d+))\\W+(?:(?:(?:Part|Vol)\\W?|(?<!\\d+\\W+)e|p)(?<seasonpart>\\d{1,2}(?!\\d+)))+)",
+   "i"
+  ],
+  [
+   "^(?:\\[(?<subgroup>.+?)\\][-_. ]?)(?<title>.+?)[-_. ]+?\\(?(?<absoluteepisode>\\d{4}(\\.\\d{1,2})?(?!\\d+))[-](?<absoluteepisode>\\d{4}(\\.\\d{1,2})?(?!\\d+))\\)?",
+   "i"
+  ],
+  [
+   "^(?:\\[(?<subgroup>.+?)\\][-_. ]?)(?<title>.+?)[-_. ]+?(?<absoluteepisode>\\d{4}(\\.\\d{1,2})?(?!\\d+))",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)(?:[-._ ][e])(?<episode>\\d{2,3}(?!\\d+))(?:(?:\\-?[e])(?<episode>\\d{2,3}(?!\\d+)))+",
+   "i"
+  ],
+  [
+   "^(?:(?<title>.+?)(?:_|-|\\s|\\.)+)(?:S?(?<season>(?<!\\d+)\\d{1,2}(?!\\d+)))(?:(?:\\-|[ex]|\\W[ex]|_){1,2}(?<episode>(?<!\\d+)\\d{5}(?!\\d+)))",
+   "i"
+  ],
+  [
+   "^(?:(?<title>.+?)(?:_|-|\\s|\\.)+)(?:S?(?<season>(?<!\\d+)\\d{1,2}(?!\\d+)))(?:(?:[-_. ]{1,3}ep){1,2}(?<episode>(?<!\\d+)\\d{5}(?!\\d+)))+",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)?\\W*(?<airyear>\\d{4})[-_. ]+(?<airmonth>[0-1][0-9])[-_. ]+(?<airday>[0-3][0-9])(?![-_. ]+[0-3][0-9])[-_. ]+Part[-_. ]?(?<part>[1-9])",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)?\\W*(?<airyear>\\d{4})[-_. ]+(?<airmonth>[0-1][0-9])[-_. ]+(?<airday>[0-3][0-9])(?![-_. ]+[0-3][0-9])",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)[-_. ]+(?<absoluteepisode>(?<!\\d+)\\d{4}(?!\\d+))[-_. ]\\[(?<subgroup>.+?)\\]",
+   "i"
+  ],
+  [
+   "^(?<title>.+?\\d{4})(?:\\W+(?:(?:Part\\W?|e)(?<episode>\\d{1,2}(?!\\d+)))+)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)[-_. ]+S(?<season>(?<!\\d+)\\d{3}(?!\\d+))E(?<episode>(?<!\\d+)\\d{2}(?!\\d+))(?:-[ex](?<episode>(?<!\\d+)\\d{2}(?!\\d+)))?([_. ]|$)(?!\\\\)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)(?:\\W+(?:(?<episode>(?<!\\d+)\\d{1,2}(?!\\d+))of\\d+)+)",
+   "i"
+  ],
+  [
+   "(?:.*(?:\\\"|^))(?<title>.*?)(?:[-_\\W](?<![()\\[]))+(?:\\W?Season\\W?)(?<season>(?<!\\d+)\\d{1,2}(?!\\d+))(?:\\W|_)+(?:Episode\\W)(?:[-_. ]?(?<episode>(?<!\\d+)\\d{1,2}(?!\\d+)))+",
+   "i"
+  ],
+  [
+   "(?:.*(?:^))(?<title>.*?)[-._ ]+\\[S(?<season>(?<!\\d+)\\d{2}(?!\\d+))(?:[E-]{1,2}(?<episode>(?<!\\d+)\\d{2}(?!\\d+)))+\\]",
+   "i"
+  ],
+  [
+   "(?:.*(?:^))(?<title>.*?)[-._ ]+\\(S(?<season>(?<!\\d+)\\d{2}(?!\\d+))(?:[E-]{1,2}(?<episode>(?<!\\d+)\\d{1,2}(?!\\d+)))+([._ ]+of[._ ]+[\\dx]+)?\\)",
+   "i"
+  ],
+  [
+   "(?:.*(?:^))(?<title>.*?)S(?<season>(?<!\\d+)\\d{2}(?!\\d+))(?:E(?<episode>(?<!\\d+)\\d{2}(?!\\d+)))+",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)[-_. ]S(?<season>(?<!\\d+)(?:\\d{1,2}|\\d{4})(?!\\d+))(?:[-_. ]?[ex]?(?<episode>(?<!\\d+)\\d{1,2}(?!\\d+)))+",
+   "i"
+  ],
+  [
+   "^(?<title>.*?)[ ._]\\(S(?<season>(?<!\\d+)\\d{1,2}(?!\\d+))(?:\\W|_)?E?[ ._]?(?<episode>(?<!\\d+)\\d{1,2}(?!\\d+))(?:-(?<episode>(?<!\\d+)\\d{1,2}(?!\\d+)))?\\)(?:[ ._]\\/[ ._])(?<title>.*?)[ ._]\\(",
+   "i"
+  ],
+  [
+   "(?:.*(?:^))(?<title>.*?)[-._ ]+\\(S(?<season>(?<!\\d+)\\d{1}(?!\\d+))(?:[E-]{1,2}(?<episode>(?<!\\d+)\\d{1,2}(?!\\d+)))+([._ ]+of[._ ]+[\\dx]+)?\\)",
+   "i"
+  ],
+  [
+   "(?:.*(?:\\\"|^))(?<title>.*?)(?:\\W?|_)S(?<season>(?<!\\d+)\\d{1,2}(?!\\d+))(?:\\W|_)?Ep?[ ._]?(?<episode>(?<!\\d+)\\d{1,2}(?!\\d+))",
+   "i"
+  ],
+  [
+   "(?:.*(?:\\\"|^))(?<title>.*?)(?:\\W?|_)S(?<season>(?<!\\d+)\\d{3}(?!\\d+))(?:\\W|_)?E(?<episode>(?<!\\d+)\\d{1,2}(?!\\d+))",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)(?:_|-|\\s|\\.)+S(?<season>\\d{2}(?!\\d+))(\\W-\\W)E(?<episode>(?<!\\d+)\\d{2}(?!\\d+))(?!\\\\)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)?(?:[-_\\W](?<![()\\[!]))+\\[(?:s)?(?<season>(?<!\\d+)\\d{1,2})(?:(?:[ex])(?<episode>\\d{2}))(?:(?:[-ex]){1,2}(?<episode>\\d{2}))*\\].+?(?:\\.|$)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?S\\d{1,2})[-_. ]{3,}(?:EP)?(?<absoluteepisode>\\d{2,3}(\\.\\d{1,2})?(?!\\d+|[-]))",
+   "i"
+  ],
+  [
+   "^(?:\\[(?<subgroup>.+?)\\][-_. ]?)?(?<title>.+?)[-_. ]+?(?:Episode[-_. ]+?)(?<absoluteepisode>\\d{1}(\\.\\d{1,2})?(?!\\d+))",
+   "i"
+  ],
+  [
+   "^(?:\\[(?<subgroup>.+?)\\][-_. ]?)(?<title>.+?)[-_. ]+?\\[(?<absoluteepisode>\\d{2,3}(\\.\\d{1,2})?(?!\\d+))\\]",
+   "i"
+  ],
+  [
+   "^(?<airyear>\\d{2})(?<airmonth>[0-1][0-9])(?<airday>[0-3][0-9])(?![-_. ]+[0-3][0-9])[-_. ](?<title>.+?)[-_. ](?:Season[-_. ]?(?<season>\\d{1,2})[-_. ])?(?:ep|#)(?<episode>\\d{2,3})",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)[-_. ]+?(?:S|Season|Saison|Series|Stagione)[-_. ]?(?<season>\\d{1,2}(?=[-_. ]\\d{4}[-_. ]+))(?<extras>EXTRAS|SUBPACK)?(?!\\\\)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)[-_. ]+?(?:S|Season|Saison|Series|Stagione)[-_. ]?(?<season>\\d{1,2}(?![-_. ]?\\d+))(?:[-_. ]|$)+(?<extras>EXTRAS|SUBPACK)?(?!\\\\)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)[-_. ]+?(?:S|Season|Saison|Series|Stagione)[-_. ]?(?<season>\\d{4}(?![-_. ]?\\d+))(\\W+|_|$)(?<extras>EXTRAS|SUBPACK)?(?!\\\\)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)(?:(?:[-_. ]+?Temporada.+?|\\[.+?\\])\\[Cap)(?:[-_. ]+(?<season>(?<!\\d+)\\d{1,2})(?<episode>(?<!e|x)(?:[1-9][0-9]|[0][1-9])))+(?:\\])",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)?(?:(?:[_.-](?<![()\\[!]))+(?<season>(?<!\\d+)[1-9])(?<episode>[1-9][0-9]|[0][1-9])(?![a-z]|\\d+))+(?:[_.]|$)",
+   "i"
+  ],
+  [
+   "^(?:S?(?<season>(?<!\\d+)\\d{1,2}(?!\\d+))(?:(?:\\-|[ex]|\\W[ex]|_){1,2}(?<episode>\\d{4}(?!\\d+|i|p)))+)(\\W+|_|$)(?!\\\\)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)(?:(?:[-_\\W](?<![()\\[!]|\\d{1,2}-))+S?(?<season>(?<!\\d+)\\d{1,2}(?!\\d+))(?:(?:\\-|[ex]|\\W[ex]|_){1,2}(?<episode>\\d{4}(?!\\d+|i|p)))+)\\W?(?!\\\\)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)[_. ](?<absoluteepisode>\\d{1,4})(?:[_. ]+)(?:BLM|B[oö]l[uü]m)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)?\\W*(?<ambiguousairmonth>[0-1][0-9])[-_. ]+(?<ambiguousairday>[0-3][0-9])[-_. ]+(?<airyear>\\d{4})(?!\\d+)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)?\\W*(?<ambiguousairday>[0-3][0-9])[-_. ]+(?<ambiguousairmonth>[0-1][0-9])[-_. ]+(?<airyear>\\d{4})(?!\\d+)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)?\\W*(?<!\\d+)(?<airyear>\\d{4})(?<airmonth>[0-1][0-9])(?<airday>[0-3][0-9])(?!\\d+)",
+   "i"
+  ],
+  [
+   "^(?:\\[(?<subgroup>.+?)\\][-_. ]?)?(?<title>.+?)(?:(?:_|-|\\s|\\.)+(?:e|ep)(?<absoluteepisode>(\\d{3}|\\d{4})(\\.\\d{1,2})?))+[-_. ].*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])?$",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)[-_. ]+(?<airday>[1-2]\\d|3[01]|[1-9])(?:th|st|rd)[-_. ](?<shortairmonth>jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[-_. ](?<airyear>19[4-9]\\d|20\\d\\d)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)?(?:(?:[-_. ](?<![()\\[!]))*(?<!\\d{1,2}-)(?<season>(?<!\\d+|\\(|\\[|e|x)\\d{2})(?<episode>(?<!e|x)(?:[1-9][0-9]|[0][1-9])(?!p|i|\\d+|\\)|\\]|\\W\\d+|\\W(?:e|ep|x)\\d+)))+([-_. ]+|$)(?!\\\\)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)[-_. ](?:Se\\.(?<season>(?<!\\d+)(?:\\d{1,2}|\\d{4})(?!\\d+))(?:(?:[-_ ]?afl\\.)(?<episode>\\d{1,3}(?!\\d+))(?:(?:[-]|[-_ ]en[-_ ])(?<episode>\\d{1,3}(?!\\d+)))*))",
+   "i"
+  ],
+  [
+   "^(?<title>.*?)(?:(?:[-_\\W](?<![()\\[!]))+S?(?<season>(?<!\\d+)\\d{1,2}(?!\\d+))(?:(?:\\-|[ex]){1,2}(?<episode>\\d{1}))+)+(\\W+|_|$)(?!\\\\)",
+   "i"
+  ],
+  [
+   "^(?:Season(?:_|-|\\s|\\.)(?<season>(?<!\\d+)\\d{1,2}(?!\\d+)))(?:_|-|\\s|\\.)(?<episode>(?<!\\d+)\\d{1,2}(?!\\d+))",
+   "i"
+  ],
+  [
+   "^(?:(?<season>(?<!\\d+)(?:\\d{1,2})(?!\\d+))(?:-(?<episode>\\d{2,3}(?!\\d+))))",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)(?:\\W+(?:(?:(?<!\\()Part\\W?|(?<!\\d+\\W+)e)(?<episode>\\d{1,2}(?!\\d+|\\))))+)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)(?:\\W+(?:Part[-._ ](?<episode>One|Two|Three|Four|Five|Six|Seven|Eight|Nine)(?>[-._ ])))",
+   "i"
+  ],
+  [
+   "^(?:\\[(?<subgroup>.+?)\\][-_. ]?)?(?<title>.+?)(?:_|\\s|\\.)+(?:e|ep)(?<absoluteepisode>\\d{2,3}(\\.\\d{1,2})?)-(?<absoluteepisode>(?<!\\d+)\\d{1,2}(\\.\\d{1,2})?(?!\\d+|-)).*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])?$",
+   "i"
+  ],
+  [
+   "^(?:\\[(?<subgroup>.+?)\\][-_. ]?)?(?<title>.+?)(?:(?:_|-|\\s|\\.)+(?:e|ep)(?<absoluteepisode>\\d{2,4}(\\.\\d{1,2})?))+[-_. ].*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])?$",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)[-_. ](?:Episode)(?:[-_. ]+(?<absoluteepisode>(?<!\\d+)\\d{2,3}(\\.\\d{1,2})?(?!\\d+)))+.*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])?$",
+   "i"
+  ],
+  [
+   "^(?:\\[(?<subgroup>.+?)\\][-_. ]?)?(?<title>.+?)[_. ]+(?<absoluteepisode>(?<!\\d+)\\d{1,2}(\\.\\d{1,2})?(?!\\d+))-(?<absoluteepisode>(?<!\\d+)\\d{1,2}(\\.\\d{1,2})?(?!\\d+|-)).*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])?$",
+   "i"
+  ],
+  [
+   "^(?:\\[(?<subgroup>.+?)\\][-_. ]?)?(?<title>.+?)[-_. ]+(?:Episode|Episodio)(?:[-_. ]+(?<absoluteepisode>(?<!\\d+)\\d{2,4}(\\.\\d{1,2})?(?!\\d+|[ip])))+.*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])?$",
+   "i"
+  ],
+  [
+   "^(?:\\[(?<subgroup>.+?)\\][-_. ]?)?(?<title>.+?)(?:[-_. ]\\[)(?:(?:-?)(?<absoluteepisode>(?<!\\d+)\\d{2,3}(\\.\\d{1,2})?(?!\\d+|[ip])))+(?:\\][-_. ]).*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])?$",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)[_. ]-[_. ](?:Temporada)[-_. ]?(?<season>\\d{1,2}(?![_. ]?\\d+))(?:[_. ]|$)+(?<extras>EXTRAS|SUBPACK)?(?!\\\\)",
+   "i"
+  ],
+  [
+   "^(?:\\[(?<subgroup>.+?)\\][-_. ]?)?(?<title>.+?)(?:[-_. ]+(?<absoluteepisode>(?<!\\d+)\\d{2,4}(\\.\\d{1,2})?(?!\\d+|[ip])))+.*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])?$",
+   "i"
+  ],
+  [
+   "^(?:\\[(?<subgroup>.+?)\\][-_. ]?)?(?<title>.+?)(?:(?:[-_\\W](?<![()\\[!]))+(?<absoluteepisode>(?<!\\d+)\\d{2,3}(\\.\\d{1,2})?(?!\\d+|[ip])))+.*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])?$",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)[-_. ](?<season>[0]?\\d?)(?:(?<episode>\\d{2}){2}(?!\\d+))[-_. ]",
+   "i"
+  ],
+  [
+   "^(?:S?(?<season>(?<!\\d+)(?:\\d{1,2}|\\d{4})(?!\\d+))(?:(?:[-_ ]?[ex])(?<episode>\\d{1}(?!\\d+))))",
+   "i"
+  ],
+  [
+   "^\\[(?<subgroup>.+?)\\][-_. ]?(?<title>.+?)(?:[-_. ]+(?<special>special|ova|ovd|ncop|nced)).*?(?<hash>[(\\[][0-9A-F]{8}[)\\]])?(?:$|\\.mkv)",
+   "i"
+  ],
+  [
+   "^(?<title>.+?)(?:(?:[-_\\W](?<![()\\[!]))+S?(?<season>(?<!\\d+)(?:\\d{3})(?!\\d+))(?:[ex]|\\W[ex]){1,2}(?<episode>\\d{2,3}(?!\\d+))(?:(?:\\-|[ex]|\\W[ex]|_){1,2}(?<episode>\\d{2,3}(?!\\d+)))*)(?:[-_. ]|$)",
+   "i"
+  ]
+ ],
+ "SpecialEpisodeTitleRegex": [
+  [
+   "\\.S\\d+E00\\.(?<episodetitle>.+?)(?:\\.(?:720p|1080p|2160p|HDTV|WEB|WEBRip|WEB-DL)\\.|$)",
+   "i"
+  ],
+  [
+   "\\.S\\d+\\.Special\\.(?<episodetitle>.+?)(?:\\.(?:720p|1080p|2160p|HDTV|WEB|WEBRip|WEB-DL)\\.|$)",
+   "i"
+  ]
+ ],
+ "RejectHashedReleasesRegexes": [
+  [
+   "^[0-9a-zA-Z]{32}",
+   ""
+  ],
+  [
+   "^[a-z0-9]{24}$",
+   ""
+  ],
+  [
+   "^[A-Z]{11}\\d{3}$",
+   ""
+  ],
+  [
+   "^[a-z]{12}\\d{3}$",
+   ""
+  ],
+  [
+   "^Backup_\\d{5,}S\\d{2}-\\d{2}$",
+   ""
+  ],
+  [
+   "^123$",
+   ""
+  ],
+  [
+   "^abc$",
+   "i"
+  ],
+  [
+   "^abc[-_. ]xyz",
+   "i"
+  ],
+  [
+   "^b00bs$",
+   "i"
+  ],
+  [
+   "^\\d{6}_\\d{2}$",
+   ""
+  ],
+  [
+   "^[0-9a-zA-Z]{30}",
+   ""
+  ],
+  [
+   "^[0-9a-zA-Z]{26}",
+   ""
+  ],
+  [
+   "^[0-9a-zA-Z]{39}",
+   ""
+  ],
+  [
+   "^[0-9a-zA-Z]{24}",
+   ""
+  ]
+ ],
+ "SeasonFolderRegexes": [
+  [
+   "^(Season[ ._-]*\\d+|Specials)$",
+   ""
+  ]
+ ],
+ "ReversedTitleRegex": [
+  "(?:^|[-._ ])(p027|p0801|\\d{2,3}E-?\\d{2}S)[-._ ]",
+  ""
+ ],
+ "AnimeSeasonReleaseMetadataRegex": [
+  "\\[[^\\[\\]]+\\]|\\([^()]+\\)|\\{[^{}]+\\}",
+  ""
+ ],
+ "AnimeSpecialMarkerRegex": [
+  "\\b(special|ova|ovd|ncop|nced)\\b",
+  "i"
+ ],
+ "NormalizeRegex": [
+  "((?:\\b|_)(?<!^)([aà](?!$)|an|the|and|or|of)(?!$)(?:\\b|_))|\\W|_",
+  "i",
+  ""
+ ],
+ "PercentRegex": [
+  "(?<=\\b\\d+)%",
+  ""
+ ],
+ "SimpleTitleRegex": [
+  "(?:(480|540|576|720|1080|1440|2160)[ip]|(?<![a-z0-9])[248]k(?![a-z0-9])|[xh][\\W_]?26[456]|DD\\W?5\\W1|[<>?*]|848x480|1280x720|1920x1080|3840x2160|4096x2160|(?<![a-f0-9])(8|10)[ -]?(b(?![a-z0-9])|bit))\\s*?",
+  "i",
+  ""
+ ],
+ "SixDigitAirDateRegex": [
+  "(?<=[_.-])(?<airdate>(?<!\\d)(?<airyear>[1-9]\\d{1})(?<airmonth>[0-1][0-9])(?<airday>[0-3][0-9]))(?=[_.-])",
+  "i"
+ ],
+ "CleanQualityBracketsRegex": [
+  "\\[[a-z0-9 ._-]+\\]$",
+  "i"
+ ],
+ "YearInTitleRegex": [
+  "^(?<title>.+?)[-_. ]+[\\(\\[]?(?<year>\\d{4})(?!\\d)[\\]\\)]?(?!.*[-_. ][\\(\\[]?\\d{4}(?!\\d))",
+  "i"
+ ],
+ "TitleComponentsRegex": [
+  "^(?:(?<title>.+?) \\((?<title>.+?)\\)|(?<title>.+?)(?: \\| (?<title>.+?))+|(?<title>.+?) AKA (?<title>.+?)|(?<title>.+?)(?: / (?<title>.+?))+)$",
+  "i"
+ ],
+ "PartRegex": [
+  "\\(\\d+\\)$",
+  ""
+ ],
+ "PunctuationRegex": [
+  "[^\\w\\s]",
+  ""
+ ],
+ "ArticleWordRegex": [
+  "^(a|an|the)\\s",
+  "i"
+ ],
+ "SpecialEpisodeWordRegex": [
+  "\\b(part|special|edition|christmas)\\b\\s?",
+  "i"
+ ],
+ "DuplicateSpacesRegex": [
+  "\\s{2,}",
+  ""
+ ],
+ "SeasonFolderRegex": [
+  "^(?:S|Season|Saison|Series|Stagione|Sezon)[-_. ]*(?<season>(?<!\\d+)\\d{1,4}(?!\\d+))(?:[_. ]+(?!\\d+)|$)",
+  "i"
+ ],
+ "SimpleEpisodeNumberRegex": [
+  "^[ex]?(?<episode>(?<!\\d+)\\d{1,3}(?!\\d+))(?:[ex-](?<episode>(?<!\\d+)\\d{1,3}(?!\\d+)))?(?:[_. ](?!\\d+)(?<remaining>.+)|$)",
+  "i"
+ ],
+ "RequestInfoRegex": [
+  "^(?:\\[.+?\\])+",
+  ""
+ ],
+ "MultiRegex": [
+  "[-_. \\[](?<multi>multi|multilang|multilanguage)[-_. \\]]",
+  "i"
+ ],
+ "PreSubstitutionRegex": [
+  [
+   "\\.E(\\d{2,4})\\.\\d{6}\\.(.*-(F1RST|NEXT))$",
+   "",
+   ".S01E\\g<1>.\\g<2>"
+  ],
+  [
+   "^\\[(?:(?<subgroup>[^\\]]+?)(?:[\\u4E00-\\u9FCC]+)?)\\]\\[(?<title>[^\\]]+?)(?:\\s(?<chinesetitle>[\\u4E00-\\u9FCC][^\\]]*?))\\]\\[(?:(?:[\\u4E00-\\u9FCC]+?)?(?<episode>\\d{1,4})(?:[\\u4E00-\\u9FCC]+?)?)\\]",
+   "",
+   "[\\g<subgroup>] \\g<title> - \\g<episode> - "
+  ],
+  [
+   "^\\[(?<subgroup>[^\\]]*?(?:LoliHouse|ZERO|Lilith-Raws|Skymoon-Raws|orion origin)[^\\]]*?)\\](?<title>[^\\[\\]]+?)(?: - (?<episode>[0-9-]+)\\s*|\\[第?(?<episode>[0-9]+(?:-[0-9]+)?)话?(?:END|完)?\\])\\[",
+   "",
+   "[\\g<subgroup>][\\g<title>][\\g<episode>]["
+  ],
+  [
+   "^\\[(?<subgroup>[^\\]]+)\\](?:\\s?★[^\\[ -]+\\s?)?\\[?(?:(?<chinesetitle>(?=[^\\]]*?[\\u4E00-\\u9FCC])[^\\]]*?)(?:\\]\\[|\\s*[_/·]\\s*)){0,2}(?<title>[^\\[\\]]+?)(?:\\s(?:S?(?<!\\d+)((0)(?<season>\\d)|(?<season>[1-9]\\d))(?!\\d+)))\\]?(?:\\[\\d{4}\\])?\\[第?(?<episode>[0-9]+(?:-[0-9]+)?)(?:话|集)?(?: ?END|完| ?Fin)?\\]",
+   "",
+   "[\\g<subgroup>] \\g<title> S\\g<season> - \\g<episode> "
+  ],
+  [
+   "^\\[(?<subgroup>[^\\]]+)\\]\\[(?<chinesetitle>(?<![^a-zA-Z0-9])[^a-zA-Z0-9]+)(?<title>[^\\]]+?)\\](?:\\[\\d{4}\\])?\\[第?(?<episode>[0-9]+(?:-[0-9]+)?)(?:话|集)?(?: ?END|完| ?Fin)?\\]",
+   "",
+   "[\\g<subgroup>] \\g<title> - \\g<episode> "
+  ],
+  [
+   "^\\[(?<subgroup>[^\\]]+)\\](?:\\s?★[^\\[ -]+\\s?)?\\[?(?:(?<chinesetitle>(?=[^\\]]*?[\\u4E00-\\u9FCC])[^\\]]*?)(?:\\]\\[|\\s*[_/·]\\s*)){0,2}(?<title>[^\\]]+?)\\]?(?:\\[\\d{4}\\])?\\[(?:第|全)?(?<episode>[0-9]{1,4}-[0-9]{1,4})(?:话|集)?\\](?:\\[(?<language>.+?)\\+.+?\\])[_. ](?<title>.+?)S(?<season>[0-9]{1,2})(?<rest>.+?)$",
+   "",
+   "\\g<title>S\\g<season>E\\g<episode>.\\g<language>\\g<rest>"
+  ],
+  [
+   "^\\[(?<subgroup>[^\\]]+)\\](?:\\s?★[^\\[ -]+\\s?)?\\[?(?:(?<chinesetitle>(?=[^\\]]*?[\\u4E00-\\u9FCC])[^\\]]*?)(?:\\]\\[|\\s*[_/·]\\s*)){0,2}(?<title>[^\\]]+?)\\]?(?:\\[\\d{4}\\])?\\[(?:全)?(?<episode>[0-9]{1,4})(?:话|集)?\\](?:\\[(?<language>.+?)\\+.+?\\])[_. ](?<title>.+?)S(?<season>[0-9]{1,2})(?<rest>.+?)$",
+   "",
+   "\\g<title>S\\g<season>.\\g<language>\\g<rest>"
+  ],
+  [
+   "^\\[(?<subgroup>[^\\]]+)\\](?:\\s?★[^\\[ -]+\\s?)?\\[?(?:(?<chinesetitle>(?=[^\\]]*?[\\u4E00-\\u9FCC])[^\\]]*?)(?:\\]\\[|\\s*[_/·]\\s*)){0,2}(?<title>[^\\]]+?)\\]?(?:\\[\\d{4}\\])?\\[第?(?<episode>[0-9]{1,4}(?:-[0-9]{1,4})?)(?:话|集)?(?: ?END|完| ?Fin)?\\]",
+   "",
+   "[\\g<subgroup>] \\g<title> - \\g<episode> "
+  ],
+  [
+   "^\\[(?<subgroup>[^\\]]+)\\](?:\\s)(?:(?<chinesetitle>(?=[^\\]]*?[\\u4E00-\\u9FCC])[^\\]]*?)(?:\\s/\\s))(?<title>[^\\[\\]]+?)(?:\\s(?:S?(?<!\\d+)((0)(?<season>\\d)|(?<season>[1-9]\\d))(?!\\d+)))(?:[- ]+)(?<episode>[0-9]+(?:-[0-9]+)?)话?(?:END|完)?",
+   "",
+   "[\\g<subgroup>] \\g<title> S\\g<season> - \\g<episode> "
+  ],
+  [
+   "^\\[(?<subgroup>[^\\]]+)\\](?:\\s)(?:(?<title>[^\\]]+?)(?:\\s/\\s))(?<chinesetitle>(?=[^\\]]*?[\\u4E00-\\u9FCC])[^\\]]*?)(?:[- ]+)(?<episode>[0-9]+(?:-[0-9]+)?(?![a-z]))话?(?:END|完)?",
+   "",
+   "[\\g<subgroup>] \\g<title> - \\g<episode> "
+  ],
+  [
+   "^\\[(?<subgroup>[^\\]]+)\\](?:\\s)(?:(?<chinesetitle>(?=[^\\]]*?[\\u4E00-\\u9FCC])[^\\]]*?)(?:\\s/\\s))(?<title>[^\\]]+?)(?:[- ]+)(?<episode>[0-9]+(?:-[0-9]+)?(?![a-z]))话?(?:END|完)?",
+   "",
+   "[\\g<subgroup>] \\g<title> - \\g<episode> "
+  ],
+  [
+   "^\\[(?<subgroup>[^\\]]+)\\](?:(?<chinesubgroup>\\[(?=[^\\]]*?[\\u4E00-\\u9FCC])[^\\]]*\\])+)\\[(?<title>[^\\]]+?)\\](?<junk>\\[[^\\]]+\\])*\\[(?<episode>[0-9]+(?:-[0-9]+)?)( END| Fin)?\\]",
+   "",
+   "[\\g<subgroup>] \\g<title> - \\g<episode> "
+  ],
+  [
+   "^\\[(?<subgroup>[^\\]]+)\\](?:\\s)(?:(?<chinesetitle>(?=[^\\]]*?[\\u4E00-\\u9FCC])[^\\]]*?)(?:\\s\\|\\s))(?<title>[^\\]]+?)(?:[- ]+)(?<episode>[0-9]+(?:-[0-9]+)?(?![a-z]))话?(?:END|完)?",
+   "",
+   "[\\g<subgroup>] \\g<title> - \\g<episode> "
+  ],
+  [
+   "^(?<title>.+?(?=[ ._-]\\()).+?\\((?<year>\\d{4})\\/(?<info>S[^\\/]+)",
+   "",
+   "\\g<title> (\\g<year>) - \\g<info> "
+  ]
+ ],
+ "PathPreSubstitutionRegex": [
+  [
+   "(?<separator>^|[-_. ])S(?<season>(?<!\\d+)\\d{1,2}(?!\\d+)) (?<episode>(?<!\\d+)\\d{1,2}(?!\\d+))(?!\\d+)",
+   "i",
+   "\\g<separator>S\\g<season>E\\g<episode>"
+  ]
+ ],
+ "WebsitePrefixRegex": [
+  "^(?:(?:\\[|\\()\\s*)?(?:www\\.)?[-a-z0-9-]{1,256}\\.(?<!Naruto-Kun\\.)(?:[a-z]{2,6}\\.[a-z]{2,6}|xn--[a-z0-9-]{4,}|[a-z]{2,})\\b(?:\\s*(?:\\]|\\))|[ -]{2,})[ -]*",
+  "i",
+  ""
+ ],
+ "WebsitePostfixRegex": [
+  "(?:\\[\\s*)?(?:www\\.)?[-a-z0-9-]{1,256}\\.(?:xn--[a-z0-9-]{4,}|[a-z]{2,6})\\b(?:\\s*\\])$",
+  "i",
+  ""
+ ],
+ "CleanTorrentSuffixRegex": [
+  "\\[(?:ettv|rartv|rarbg|cttv|publichd)\\]$",
+  "i",
+  ""
+ ],
+ "ReleaseGroupRegex": [
+  "-(?<releasegroup>[A-Za-zÀ-ÖØ-öø-ÿ0-9]+(?<part2>-[A-Za-zÀ-ÖØ-öø-ÿ0-9]+)?(?!.+?(?:HDTV|SDTV|480p|576p|720p|1080p|2160p)))(?<!(?:HDTV|SDTV|WEB-DL|Blu-Ray|480p|576p|720p|1080p|2160p|DTS-HD|DTS-X|DTS-MA|DTS-ES|-ES|-EN|-CAT|-GER|-FRA|-FRE|-ITA|\\d{1,2}-bit|[ ._]\\d{4}-\\d{2}|-\\d{2})(?:(?P=part2))?)(?:\\b|[-._ ]|$)|[-._ ]\\[(?<releasegroup>[A-Za-zÀ-ÖØ-öø-ÿ0-9]+)\\]$",
+  "i"
+ ],
+ "InvalidReleaseGroupRegex": [
+  "^([se]\\d+|[0-9a-f]{8})$",
+  "i"
+ ],
+ "AnimeReleaseGroupRegex": [
+  "^(?:\\[(?<subgroup>(?!\\s).+?(?<!\\s))\\](?:_|-|\\s|\\.)?)",
+  "i"
+ ],
+ "ExceptionReleaseGroupRegexExact": [
+  "(?:(?<releasegroup>Fight-BB|VARYG|E\\.N\\.D|KRaLiMaRKo|BluDragon|DarQ|KCRT|BEN[_. ]THE[_. ]MEN|TAoE|QxR|Vialle)\\b)",
+  "i"
+ ],
+ "ExceptionReleaseGroupRegex": [
+  "(?<=[._ \\[])(?<releasegroup>(Joy|ImE|UTR|t3nzin|Anime Time|Project Angel|Hakata Ramen|HONE|Vyndros|SEV|Garshasp|Kappa|Natty|RCVR|SAMPA|YOGI|r00t|EDGE2020|Celdra)(?=\\]|\\)))",
+  "i"
+ ],
+ "CleanReleaseGroupRegex": [
+  "^(.*?[-._ ](S\\d+E\\d+)[-._ ])|(-(RP|1|NZBGeek|\\[N-Z-B\\]|Obfuscated|Scrambled|sample|Pre|postbot|xpost|Rakuv[a-z0-9]*|WhiteRev|BUYMORE|AsRequested|AlternativeToRequested|GEROV|Z0iDS3N|Chamele0n|4P|4Planet|AlteZachen|RePACKPOST))+$",
+  "i",
+  ""
+ ],
+ "SourceRegex": [
+  "\\b(?:\n                                                                (?<bluray>BluRay|Blu-Ray|HD-?DVD|BDMux|BD(?!$))|\n                                                                (?<webdl>WEB[-_. ]DL(?:mux)?|WEBDL|AmazonHD|AmazonSD|iTunesHD|MaxdomeHD|NetflixU?HD|WebHD|HBOMaxHD|DisneyHD|[. ]WEB[. ](?:[xh][ .]?26[456]|AVC|HEVC|EAC3|DDP?[ .]?5[. ]1)|[. ](?-i:WEB)$|(?:720|1080|2160)p[-. ]WEB[-. ]|[-. ]WEB[-. ](?:720|1080|2160)p|\\b\\s\\/\\sWEB\\s\\/\\s\\b|(?:AMZN|ATVP|DP|NF)[. -]WEB[. -](?!Rip))|\n                                                                (?<webrip>WebRip|Web-Rip|WEBMux)|\n                                                                (?<hdtv>HDTV)|\n                                                                (?<bdrip>BDRip|BDLight)|\n                                                                (?<brrip>BRRip)|\n                                                                (?<dvd>DVD|DVDRip|NTSC|PAL|xvidvd)|\n                                                                (?<dsr>WS[-_. ]DSR|DSR)|\n                                                                (?<pdtv>PDTV)|\n                                                                (?<sdtv>SDTV)|\n                                                                (?<tvrip>TVRip)\n                                                                )(?:\\b|$|[ .])",
+  "ix"
+ ],
+ "RawHDRegex": [
+  "\\b(?<rawhd>RawHD|Raw[-_. ]HD)\\b",
+  "i"
+ ],
+ "MPEG2Regex": [
+  "\\b(?<mpeg2>MPEG[-_. ]?2)\\b",
+  ""
+ ],
+ "ProperRegex": [
+  "\\b(?<proper>proper)\\b",
+  "i"
+ ],
+ "RepackRegex": [
+  "\\b(?<repack>repack\\d?|rerip\\d?)\\b",
+  "i"
+ ],
+ "VersionRegex": [
+  "\\d[-._ ]?v(?<version>\\d)[-._ ]|\\[v(?<version>\\d)\\]|repack(?<version>\\d)|rerip(?<version>\\d)|(?:480|576|720|1080|2160)p[._ ]v(?<version>\\d)",
+  "i"
+ ],
+ "RealRegex": [
+  "\\b(?<real>REAL)\\b",
+  ""
+ ],
+ "ResolutionRegex": [
+  "\\b(?:(?<R360p>360p)|(?<R480p>480p|480i|640x480|848x480)|(?<R540p>540p)|(?<R576p>576p)|(?<R720p>720p|1280x720|960p)|(?<R1080p>1080p|1920x1080|1440p|FHD|1080i|4kto1080p)|(?<R2160p>2160p|3840x2160|4k[-_. ](?:UHD|HEVC|BD|H26[56])|(?:UHD|HEVC|BD|H26[56])[-_. ]4k))\\b",
+  "i"
+ ],
+ "AlternativeResolutionRegex": [
+  "\\b(?<R2160p>UHD)\\b|(?<R2160p>\\[4K\\])",
+  "i"
+ ],
+ "CodecRegex": [
+  "\\b(?:(?<x264>x264)|(?<h264>h264)|(?<xvidhd>XvidHD)|(?<xvid>Xvid)|(?<divx>divx))\\b",
+  "i"
+ ],
+ "OtherSourceRegex": [
+  "(?<hdtv>HD[-_. ]TV)|(?<sdtv>SD[-_. ]TV)",
+  "i"
+ ],
+ "AnimeBlurayRegex": [
+  "bd(?:720|1080|2160)|(?<=[-_. (\\[])bd(?=[-_. )\\]])",
+  "i"
+ ],
+ "AnimeWebDlRegex": [
+  "\\[WEB\\]|[\\[\\(]WEB[ .]",
+  "i"
+ ],
+ "HighDefPdtvRegex": [
+  "hr[-_. ]ws",
+  "i"
+ ],
+ "RemuxRegex": [
+  "(?:[_. ]|\\d{4}p-|\\bHybrid-)(?<remux>(?:(BD|UHD)[-_. ]?)?Remux)\\b|(?<remux>(?:(BD|UHD)[-_. ]?)?Remux[_. ]\\d{4}p)",
+  "i"
+ ],
+ "CleanSeriesTitleRegex": [
+  [
+   ".*?[_. ](S\\d{2}(?:E\\d{2,4})*[_. ].*)",
+   "i",
+   "\\g<1>"
+  ]
+ ],
+ "LanguagesOnlyRegex": [
+  "(?<english>\\b(?:ing|eng)\\b)|(?<italian>\\b(?:ita|italian)\\b)|(?<german>(?:swiss)?german\\b|videomann|ger[. ]dub|\\bger\\b)|(?<flemish>flemish)|(?<greek>greek)|(?<french>(?:_|\\b)(?:FR|VF|VF2|VFF|VFI|VFQ|TRUEFRENCH|FRENCH|FRE|FRA)(?:_|\\b))|(?<russian>\\b(?:rus|ru)\\b)|(?<hungarian>\\b(?:HUNDUB|HUN)\\b)|(?<hebrew>\\bHebDub\\b)|(?<polish>\\b(?:PL\\W?DUB|DUB\\W?PL|LEK\\W?PL|PL\\W?LEK)\\b)|(?<chinese>\\[(?:CH[ST]|BIG5|GB)\\]|简|繁|字幕|国语音轨[.+])|(?<bulgarian>\\bbgaudio\\b)|(?<spanish>\\b(?:español|castellano|esp|spa(?!\\(Latino\\)))\\b)|(?<ukrainian>\\b(?:\\dx?)?(?:ukr))|(?<thai>\\b(?:THAI)\\b)|(?<romanian>\\b(?:RoDubbed|ROMANIAN)\\b)|(?<catalan>[-,. ]cat[. ](?:DD|subs)|\\b(?:catalan|catalán)\\b)|(?<latvian>\\b(?:lat|lav|lv)\\b)|(?<turkish>\\b(?:tur)\\b)|(?<urdu>\\burdu\\b)|(?<romansh>\\b(?:romansh|rumantsch|romansch)\\b)|(?<georgian>\\b(?:geo|ka|kat|georgian)\\b)|(?<irish>\\b(?:irish|gaeilge)\\b)|(?<japanese>\\(JA\\)|JAP|JPN)|(?<portuguese>[_. ]por[_. ])|(?<original>\\b(?:orig|original)\\b)",
+  "i"
+ ],
+ "LanguageRegex": [
+  "(?:(?<english>\\b(?:ing|eng)\\b)|(?<italian>\\b(?:ita|italian)\\b)|(?<german>(?:swiss)?german\\b|videomann|ger[. ]dub|\\bger\\b)|(?<flemish>flemish)|(?<greek>greek)|(?<french>(?:_|\\b)(?:FR|VF|VF2|VFF|VFI|VFQ|TRUEFRENCH|FRENCH|FRE|FRA)(?:_|\\b))|(?<russian>\\b(?:rus|ru)\\b)|(?<hungarian>\\b(?:HUNDUB|HUN)\\b)|(?<hebrew>\\bHebDub\\b)|(?<polish>\\b(?:PL\\W?DUB|DUB\\W?PL|LEK\\W?PL|PL\\W?LEK)\\b)|(?<chinese>\\[(?:CH[ST]|BIG5|GB)\\]|简|繁|字幕|国语音轨[.+])|(?<bulgarian>\\bbgaudio\\b)|(?<spanish>\\b(?:español|castellano|esp|spa(?!\\(Latino\\)))\\b)|(?<ukrainian>\\b(?:\\dx?)?(?:ukr))|(?<thai>\\b(?:THAI)\\b)|(?<romanian>\\b(?:RoDubbed|ROMANIAN)\\b)|(?<catalan>[-,. ]cat[. ](?:DD|subs)|\\b(?:catalan|catalán)\\b)|(?<latvian>\\b(?:lat|lav|lv)\\b)|(?<turkish>\\b(?:tur)\\b)|(?<urdu>\\burdu\\b)|(?<romansh>\\b(?:romansh|rumantsch|romansch)\\b)|(?<georgian>\\b(?:geo|ka|kat|georgian)\\b)|(?<irish>\\b(?:irish|gaeilge)\\b)|(?<japanese>\\(JA\\)|JAP|JPN)|(?<portuguese>[_. ]por[_. ])|(?<original>\\b(?:orig|original)\\b))(?!(?:[-_. ](?:(?<english>\\b(?:ing|eng)\\b)|(?<italian>\\b(?:ita|italian)\\b)|(?<german>(?:swiss)?german\\b|videomann|ger[. ]dub|\\bger\\b)|(?<flemish>flemish)|(?<greek>greek)|(?<french>(?:_|\\b)(?:FR|VF|VF2|VFF|VFI|VFQ|TRUEFRENCH|FRENCH|FRE|FRA)(?:_|\\b))|(?<russian>\\b(?:rus|ru)\\b)|(?<hungarian>\\b(?:HUNDUB|HUN)\\b)|(?<hebrew>\\bHebDub\\b)|(?<polish>\\b(?:PL\\W?DUB|DUB\\W?PL|LEK\\W?PL|PL\\W?LEK)\\b)|(?<chinese>\\[(?:CH[ST]|BIG5|GB)\\]|简|繁|字幕|国语音轨[.+])|(?<bulgarian>\\bbgaudio\\b)|(?<spanish>\\b(?:español|castellano|esp|spa(?!\\(Latino\\)))\\b)|(?<ukrainian>\\b(?:\\dx?)?(?:ukr))|(?<thai>\\b(?:THAI)\\b)|(?<romanian>\\b(?:RoDubbed|ROMANIAN)\\b)|(?<catalan>[-,. ]cat[. ](?:DD|subs)|\\b(?:catalan|catalán)\\b)|(?<latvian>\\b(?:lat|lav|lv)\\b)|(?<turkish>\\b(?:tur)\\b)|(?<urdu>\\burdu\\b)|(?<romansh>\\b(?:romansh|rumantsch|romansch)\\b)|(?<georgian>\\b(?:geo|ka|kat|georgian)\\b)|(?<irish>\\b(?:irish|gaeilge)\\b)|(?<japanese>\\(JA\\)|JAP|JPN)|(?<portuguese>[_. ]por[_. ])|(?<original>\\b(?:orig|original)\\b)))*[-_. ]subs?)",
+  "i"
+ ],
+ "CaseSensitiveLanguageRegex": [
+  "(?i:(?<!SUB[\\W|_|^]))(?:(?<lithuanian>\\bLT\\b)|(?<czech>\\bCZ\\b)|(?<polish>\\bPL\\b)|(?<bulgarian>\\bBG\\b)|(?<slovak>\\bSK\\b)|(?<german>\\bDE\\b))(?i:(?![\\W|_|^]SUB))",
+  ""
+ ],
+ "GermanDualLanguageRegex": [
+  "(?<!WEB[-_. ]?)\\bDL\\b",
+  "i"
+ ],
+ "GermanMultiLanguageRegex": [
+  "\\bML\\b",
+  "i"
+ ],
+ "SubtitleLanguageRegex": [
+  ".+?([-_. ](?<tags>forced|foreign|default|cc|psdh|sdh))*[-_. ](?<iso_code>[a-z]{2,3})([-_. ](?<tags>forced|foreign|default|cc|psdh|sdh))*$",
+  "i"
+ ],
+ "SubtitleLanguageTitleRegex": [
+  ".+?(\\.((?<tags1>forced|foreign|default|cc|psdh|sdh)|(?<iso_code>[a-z]{2,3})))*[-_. ](?<title>[^.]*)(\\.((?<tags2>forced|foreign|default|cc|psdh|sdh)|(?<iso_code>[a-z]{2,3})))*$",
+  "i"
+ ],
+ "SubtitleTitleRegex": [
+  "^((?<title>.+) - )?(?<copy>(?<!\\d+)\\d{1,3}(?!\\d+))$",
+  ""
+ ],
+ "Extensions": {
+  ".webm": "Unknown",
+  ".m4v": "SDTV",
+  ".3gp": "SDTV",
+  ".nsv": "SDTV",
+  ".ty": "SDTV",
+  ".strm": "SDTV",
+  ".rm": "SDTV",
+  ".rmvb": "SDTV",
+  ".m3u": "SDTV",
+  ".ifo": "SDTV",
+  ".mov": "SDTV",
+  ".qt": "SDTV",
+  ".divx": "SDTV",
+  ".xvid": "SDTV",
+  ".bivx": "SDTV",
+  ".nrg": "SDTV",
+  ".pva": "SDTV",
+  ".wmv": "SDTV",
+  ".asf": "SDTV",
+  ".asx": "SDTV",
+  ".ogm": "SDTV",
+  ".ogv": "SDTV",
+  ".m2v": "SDTV",
+  ".avi": "SDTV",
+  ".bin": "SDTV",
+  ".dat": "SDTV",
+  ".dvr-ms": "SDTV",
+  ".mpg": "SDTV",
+  ".mpeg": "SDTV",
+  ".mp4": "SDTV",
+  ".avc": "SDTV",
+  ".vp3": "SDTV",
+  ".svq3": "SDTV",
+  ".nuv": "SDTV",
+  ".viv": "SDTV",
+  ".dv": "SDTV",
+  ".fli": "SDTV",
+  ".flv": "SDTV",
+  ".wpl": "SDTV",
+  ".img": "DVD",
+  ".iso": "DVD",
+  ".vob": "DVD",
+  ".mkv": "HDTV720p",
+  ".ts": "HDTV720p",
+  ".wtv": "HDTV720p",
+  ".m2ts": "Bluray720p"
+ }
+}
