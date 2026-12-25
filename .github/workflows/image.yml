@@ -2,10 +2,13 @@ name: Test and publish image
 on:
   push:
     branches: [main, 'try/**']
+  schedule:
+    - cron: '23 3 * * 1'       # every Monday: all tests, with the newest base image
   workflow_dispatch:
 permissions:
   contents: read
   packages: write
+  actions: read
 concurrency: image
 jobs:
   image:
@@ -15,6 +18,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
@@ -53,12 +57,22 @@ jobs:
           docker rm -f check
           start
           curl -fsS localhost:8700/api/state | grep '"setup":false'
+      - name: Can this touch the connection?
+        id: vpn
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          good=$(gh run list -R "$GITHUB_REPOSITORY" -w image.yml -b main -s success -L 1 --json headSha -q '.[0].headSha' || true)
+          answer=$(sh tools/needs_vpn_test.sh "$GITHUB_EVENT_NAME" "$good" || echo "yes: the check itself failed")
+          echo "$answer" | tee -a "$GITHUB_STEP_SUMMARY"
+          case "$answer" in no:*) echo "test=no" ;; *) echo "test=yes" ;; esac >> "$GITHUB_OUTPUT"
       - name: Torrents never leave the VPN
+        if: steps.vpn.outputs.test != 'no'
         run: |
           docker rm -f check
           python -m tests.vpn.docker nftables iptables
       - name: Publish
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
         env:
           TOKEN: ${{ github.token }}
         run: |
