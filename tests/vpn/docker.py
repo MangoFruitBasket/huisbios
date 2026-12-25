@@ -74,7 +74,8 @@ def main(firewall):
        "-e", f"LAB_PRIVATE={keys[0]}", "-e", f"LAB_CLIENT={pubs[1]}", IMAGE, "python", "-m", "tests.vpn.lab", "serve", mine)
     sh("sudo", "nft", "-f", "-", stdin=f"""table inet hbtrap {{ chain c {{ type filter hook prerouting priority -400; policy accept;
         iifname "br-{net}" ip saddr {mine} ip daddr != {ip('lab')} tcp sport != {{ 8700, 8701 }} counter
-        }} }}""")
+        }}
+        }}""")
     for _ in range(60):
         if "lab ready" in sh("docker", "logs", "lab"):
             break
