@@ -208,6 +208,7 @@ const views = {
     const over = () => sure("Let Huisbios do your series?", "Stop the Sonarr container right after this, otherwise both download the same episodes. Bazarr gets its series from Sonarr, so new episodes won't get subtitles from Bazarr any more. You can go back at any time.", "Switch to Huisbios", async () => { await api("PUT", "series", { mode: "on" }); show(); });
     const copy = act(async () => { await api("POST", "series/copy"); show(); });
     const quality = h("select", { onchange: async e => { try { await api("PUT", "series", { profile: +e.target.value }); toast("Quality saved."); } catch (x) { lost(x); } } }, s.profiles.map(p => h("option", { value: p.id, selected: p.id === s.profile }, p.name)));
+    const hours = h("input", { type: "number", min: 1, max: 720, step: 1, required: true, value: s.stalled });
     const state = { on: ["on", "Huisbios does your series", "It looks for new episodes every 15 minutes and files them in your series folder."],
       trial: ["waiting", "Trial: Sonarr works, Huisbios watches", "Huisbios chooses what it would download and compares that with Sonarr. It doesn't download or change anything."],
       off: ["idle", s.sonarr_known ? "Sonarr does your series" : "Not in use", s.sonarr_known ? "Copy your list first, then start a trial." : "Switch to Huisbios to follow series here."] }[s.mode];
@@ -227,6 +228,8 @@ const views = {
         c?.skipped.length > 0 && h("details", {}, h("summary", {}, `${c.skipped.length} not copied`), h("ul.list", {}, c.skipped.map(x => h("li", {}, x)))),
         s.warnings.length > 0 && h("details", {}, h("summary", {}, `${s.warnings.length} with a warning`), h("ul.list", {}, s.warnings.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.title), h("p.small.dim", {}, x.warning)))))),
         h(".row.filters", {}, h("label", {}, "Quality for new series", quality))),
+      h("section", {}, h("h2", {}, "Torrents that stand still"), h("p.dim", {}, "If nothing comes in for this long, Huisbios deletes the torrent and looks for another one. Only for torrents it chose itself. Time without VPN doesn't count."),
+        h("form.row.filters", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "series", { stalled: +hours.value }); toast("Hours saved."); } catch (x) { lost(x); } } }, h("label", {}, "Hours", hours), h("button", {}, "Save hours"))),
       h("section", {}, h("h2", {}, "What happened"), s.log.length ? h("ul.list", {}, s.log.map(x => h("li", {}, h(".grow", {}, h("strong", {}, [x.series, x.what].filter(Boolean).join(": ")), h("p.dim.small", {}, x.detail)), h("span.dim.small.num", {}, date(x.created * 1000, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))))) : h("p.dim", {}, "Nothing yet.")),
       h("section", {}, h("p.dim.small", {}, "Episode data comes from ", h("a", { href: "https://www.tvmaze.com", target: "_blank", rel: "noreferrer" }, "TVmaze"), " (CC BY-SA 4.0), scene numbering from ", h("a", { href: "https://thexem.info", target: "_blank", rel: "noreferrer" }, "TheXEM"), "."))];
   },

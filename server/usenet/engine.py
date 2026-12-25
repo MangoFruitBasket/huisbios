@@ -320,8 +320,8 @@ class Engine:
             job.changed = True
             self.work.notify_all()
 
-    def remove(self, id: str) -> None:
-        """Takes a job out of the list. Finished files stay where they are."""
+    def remove(self, id: str, files: bool = False) -> None:
+        """Takes a job out of the list. Finished files stay where they are, unless files is set."""
         with self.work:
             job = self.find(id)
             self.jobs.remove(job)
@@ -340,6 +340,11 @@ class Engine:
             if w.writer:
                 w.writer.close()
         shutil.rmtree(job.folder, ignore_errors=True)
+        if files and job.result:
+            home, made = (self.root / PLACES[job.place]).resolve(), self.root / job.result
+            # only its own folder, directly inside the folder for its kind
+            if made.name not in ("", ".", "..") and not made.is_symlink() and made.parent.resolve() == home:
+                shutil.rmtree(made, ignore_errors=True)
 
     def check(self, data: bytes, wait: float = 170) -> dict:
         c = Check(nzbfile.parse(data).files)

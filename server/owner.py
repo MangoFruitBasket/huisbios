@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from .connectors import ENGINES
 from .hub import KINDS, Hub, outcome
 from .requests import Requests
+from .series.engine import STALLED
 from .store import Store, hash_password
 from .torrent.browse import CATEGORIES, Browser
 from .torrent.vpn import Pia, Vpn, parse_config
@@ -191,6 +192,7 @@ class SeriesProfile(BaseModel):
 class SeriesSetup(BaseModel):
     mode: Literal["off", "trial", "on"] | None = None
     profile: int | None = Field(None, ge=1, le=6)
+    stalled: int | None = Field(None, ge=1, le=720)         # hours
 
 
 def clean_url(url: str) -> str:
@@ -572,7 +574,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
             app_ = {"ok": False}
         count = {r["what"]: r["n"] for r in store.all("SELECT what, COUNT(*) n FROM series_log WHERE trial=1 GROUP BY what")}
         return {"mode": s.mode, "folder": folder["ok"], "sonarr": app_["ok"], "sonarr_known": bool(hub.config("series")), "indexers": any(x["on"] for x in browser.indexers()),
-                "series": len(s.every()), "copying": s.copying, "profile": store.get("series_profile", 5), "profiles": (await s.options())["profiles"],
+                "series": len(s.every()), "copying": s.copying, "profile": store.get("series_profile", 5), "stalled": store.get("series_stalled", STALLED), "profiles": (await s.options())["profiles"],
                 "compared": {"same": count.get("Same choice as Sonarr", 0), "other": count.get("Another choice than Sonarr", 0), "only": count.get("Only Sonarr took this", 0)},
                 "warnings": store.all("SELECT title, warning FROM series WHERE warning != '' ORDER BY title"),
                 "stuck": store.all("SELECT g.id, g.release, g.problem, s.title FROM grabs g JOIN series s ON s.id=g.series_id WHERE g.state='attention'"), "log": s.log()}
@@ -581,6 +583,8 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     async def change_series(body: SeriesSetup):
         if body.profile is not None:
             store.put("series_profile", body.profile)
+        if body.stalled is not None:
+            store.put("series_stalled", body.stalled)
         if body.mode is not None:
             await hub.own_series.switch(body.mode)
             hub.cache.clear()

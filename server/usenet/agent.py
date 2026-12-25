@@ -118,8 +118,8 @@ def build(engine: Engine | None, key: str) -> FastAPI:
         engine.act(id, action)
 
     @app.delete("/jobs/{id}")
-    def remove(id: str):
-        engine.remove(id)
+    def remove(id: str, files: bool = False):
+        engine.remove(id, files)
 
     return app
 

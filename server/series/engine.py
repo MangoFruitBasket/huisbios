@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS refused_releases (release TEXT NOT NULL, source TEXT 
 CREATE TABLE IF NOT EXISTS series_log (id INTEGER PRIMARY KEY, created REAL NOT NULL, series TEXT NOT NULL, what TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', trial INTEGER NOT NULL DEFAULT 0);
 """
 QUARTER, HALF_DAY = 900, 43200
-STALLED = 12 * 3600
+STALLED = 12          # hours, until the owner chooses another number
 
 
 def aired(e: dict, grace: float = 0) -> bool:
@@ -60,6 +60,7 @@ class BuiltinSeries(Library):
             store.db.executescript(SCHEMA)
         self.disk, self.tidying, self.tasks = asyncio.Lock(), asyncio.Lock(), set()
         self.searching: set[int] = set()
+        self.watched: dict[int, float] = {}         # when each download was last seen
 
     # ---- settings
     @property
@@ -519,7 +520,7 @@ class BuiltinSeries(Library):
     async def forget_job(self, g: dict, files_too: bool) -> None:
         try:
             if g["protocol"] == "usenet":
-                await self.usenet.ask("DELETE", f"/jobs/{g['job']}")
+                await self.usenet.ask("DELETE", f"/jobs/{g['job']}", params={"files": files_too})
             else:
                 await self.vpn.ask("DELETE", f"/torrents/{g['job']}", params={"files": files_too})
         except ConnectorError:
@@ -534,10 +535,13 @@ class BuiltinSeries(Library):
             if not j:
                 self.store.run("DELETE FROM grabs WHERE id=?", g["id"])      # taken out by hand
                 continue
-            if (j.get("done") or 0) > g["done"] or j["state"] in ("queued", "paused", "waiting", "checking"):
+            # time in which nobody looked (VPN down, container off) doesn't count as standing still
+            unseen = time.monotonic() - self.watched.get(g["id"], -1e9) > 300
+            self.watched[g["id"]] = time.monotonic()
+            if unseen or (j.get("done") or 0) > g["done"] or j["state"] in ("queued", "paused", "waiting", "checking"):
                 self.store.run("UPDATE grabs SET done=?, moved=? WHERE id=?", j.get("done") or 0, time.time(), g["id"])
-            elif g["protocol"] == "torrent" and j["state"] in ("downloading", "finding details") and time.time() - g["moved"] > STALLED:
-                await self.failed(g, "Nothing came in for twelve hours.")
+            elif g["protocol"] == "torrent" and j["state"] in ("downloading", "finding details") and time.time() - g["moved"] > (hours := self.store.get("series_stalled", STALLED)) * 3600:
+                await self.failed(g, f"Nothing came in for {hours} hour{'s' if hours != 1 else ''}.")
                 continue
             if j["state"] == "failed" or j["state"] == "error":
                 await self.failed(g, j.get("message") or j.get("error") or "The download failed.")
@@ -568,7 +572,7 @@ class BuiltinSeries(Library):
             return
         self.store.run("UPDATE grabs SET state='done', problem='' WHERE id=?", g["id"])
         if g["protocol"] == "usenet":
-            await self.forget_job(g, files_too=False)
+            await self.forget_job(g, files_too=not left)       # samples and the like go; a video we don't know stays
         self.note(s["title"], f"Filed {count} episode{'s' if count != 1 else ''}", g["release"] + (f". Not recognised and left in the downloads folder: {', '.join(left[:5])}" if left else ""))
 
     def import_files(self, g: dict, s: dict, source: Path, move: bool) -> tuple[int, list[str]]:
@@ -582,6 +586,11 @@ class BuiltinSeries(Library):
         wanted = [e for e in eps if e["id"] in meant]
         for path in found:
             p = names.parse_path(str(path))
+            if len(found) > 1 and not names.parse(path.name):
+                # the folder says which episode this is, but that can't be true for every video in it
+                around = names.parse(path.parent.name)
+                if around and not around.full_season and sum(x.parent == path.parent for x in found) > 1:
+                    p = None
             hit = []
             if len(found) == 1 and not (whole and whole.full_season):
                 hit = wanted            # one video for what we asked: the file's own name may be nonsense
@@ -600,11 +609,19 @@ class BuiltinSeries(Library):
             old = [e["file"] for e in hit if e["file"]]
             group = (p.group if p else None) or (whole.group if whole else None)
             if old and not any(choose.better(q, group, f) for f in old):
-                left.append(path.name)
                 continue
             plan.append((path, hit, q, group, (p or whole).languages if p or whole else []))
         if not plan:
             raise files.ImportProblem("None of the files could be matched with the episodes that were asked for.")
+        # two videos for one episode: the largest is the episode
+        plan.sort(key=lambda x: -x[0].stat().st_size)
+        taken: set[int] = set()
+        for item in list(plan):
+            ids = {e["id"] for e in item[1]}
+            if ids & taken:
+                plan.remove(item)
+                left.append(item[0].name)
+            taken |= ids
         for path, hit, q, group, languages in plan:
             target = files.place(path, s, hit, q, self.root, move)
             f = files.describe(target, self.root, q, group, languages, g["release"])

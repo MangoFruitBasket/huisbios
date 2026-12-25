@@ -343,6 +343,9 @@ def test_series_without_sonarr(owner, world):
     t = owner.get(f"/api/library/series/{mine['Polder']['id']}").json()
     assert t["own"]["profile"] == 5 and [e["have"] for e in t["episodes"] if e["season"] == 1][:3] == [False, True, False]
     assert owner.put(f"/api/series/{t['id']}", json={"profile": 3}).status_code == 200
+    assert owner.get("/api/series").json()["stalled"] == 12
+    assert owner.put("/api/series", json={"stalled": 0}).status_code == 422
+    assert owner.put("/api/series", json={"stalled": 36}).status_code == 200 and owner.get("/api/series").json()["stalled"] == 36
     # a friend's request goes to the new engine, with no change for the friend
     bea = friend(owner, "Bea", auto_approve=True)
     assert bea.post("/api/requests", json={"kind": "series", "ref": "tvdb:2003", "scope": "all"}).status_code == 200

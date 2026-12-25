@@ -75,6 +75,19 @@ def test_places(world, tmp_path):
     assert finish(world.engine, world.engine.add(data, "P", "manual"))["result"] == "Manual downloads/P (2)"
 
 
+def test_removing_with_files(world, tmp_path):
+    e = world.engine
+    data = post([world.main], upload(world, tmp_path, rar=None, par2=None, content=b"x" * 5000))
+    a, b, c = (finish(e, e.add(data, "Gone", "series")) for _ in range(3))
+    assert [x["result"] for x in (a, b, c)] == ["TV Downloads/Gone", "TV Downloads/Gone (2)", "TV Downloads/Gone (3)"]
+    e.remove(a["id"], files=True)
+    e.remove(b["id"])
+    assert sorted(p.name for p in (e.root / "TV Downloads").glob("Gone*")) == ["Gone (2)", "Gone (3)"]
+    e.find(c["id"]).result = "TV Downloads/.."          # never anything but its own folder
+    e.remove(c["id"], files=True)
+    assert (e.root / "TV Downloads/Gone (3)").exists() and (e.root / "Manual downloads").exists()
+
+
 def test_repair(world, tmp_path):
     files = upload(world, tmp_path)
     data = post([world.main], files, missing=[("set.part2.rar", 3), ("set.part1.rar", 1)], damaged=[("set.part3.rar", 2)])

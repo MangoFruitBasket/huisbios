@@ -102,9 +102,11 @@ class Browser:
 
 class Client:
     def __init__(self, id):
-        self.id, self.jobs, self.gone = id, {}, []
+        self.id, self.jobs, self.gone, self.cleaned, self.off = id, {}, [], [], False
 
     async def ask(self, method, path, **kw):
+        if self.off:
+            raise ConnectorError("off")
         if method == "POST":
             b = kw["json"]
             assert b["place"] == "series"
@@ -113,6 +115,8 @@ class Client:
             return {self.id: f"job{len(self.jobs) - 1}"}
         if method == "DELETE":
             self.gone.append(self.jobs.pop(path.rsplit("/", 1)[1])["name"])
+            if kw["params"]["files"]:
+                self.cleaned.append(self.gone[-1])
             return None
         return list(self.jobs.values())
 
@@ -197,7 +201,7 @@ async def test_whole_series_goes_by_seasons(w):
     assert sorted(p.name for p in season.iterdir()) == [
         "Lighthouse North - S01E01 - Part 1 of 1 WEBDL-1080p.en.srt", "Lighthouse North - S01E01 - Part 1 of 1 WEBDL-1080p.mkv", "Lighthouse North - S01E02 - Part 2 of 1 WEBDL-1080p.mkv",
         "Lighthouse North - S01E03 - Part 3 of 1 WEBDL-1080p.mkv"]
-    assert set(have(w, id)) == {(1, 1), (1, 2), (1, 3)} and w.nzb.gone == ["Lighthouse.North.S01.1080p.WEB-DL.H264-GRP"]
+    assert set(have(w, id)) == {(1, 1), (1, 2), (1, 3)} and w.nzb.gone == w.nzb.cleaned == ["Lighthouse.North.S01.1080p.WEB-DL.H264-GRP"]
     t = (await w.e.titles())[0]
     assert (t.state, t.have, t.total, t.seasons[0]["have"]) == ("partial", 3, 16, 3)
     # reading our own names back gives the same
@@ -350,6 +354,59 @@ async def test_failure_takes_the_next(w):
     await w.e.follow_downloads()
     await settle(w.e)
     assert grabbed(w) == ["Signal.Box.S01E01.720p.HDTV-FOUR"] and not have(w, id)
+    assert "Signal.Box.S01E01.720p.WEB-DL-THREE" in w.nzb.cleaned
+
+
+@run
+async def test_unknown_videos_are_kept(w):
+    w.browser.rows = [row("Signal.Box.S01E01-E02.1080p.WEB-DL-GRP", 4000)]
+    id = await add(w, 1006)
+    folder = w.down / "NzbDownloads/TV Downloads/Signal.Box.S01E01-E02.1080p.WEB-DL-GRP"
+    for name in ("Signal.Box.S01E01.1080p.WEB-DL-GRP.mkv", "Signal.Box.S01E02.1080p.WEB-DL-GRP.mkv", "Making of.mkv"):
+        video(folder, name)
+    w.nzb.jobs["job0"].update(state="done")
+    await w.e.follow_downloads()
+    assert set(have(w, id)) == {(1, 1), (1, 2)} and w.nzb.gone and not w.nzb.cleaned
+    assert (folder / "Making of.mkv").exists() and len([p for p in w.root.rglob("*") if p.is_file()]) == 2
+
+
+@run
+async def test_two_videos_for_one_episode(w):
+    w.browser.rows = [row("Signal.Box.S01.1080p.WEB-DL-GRP", 6000)]
+    id = await add(w, 1006)
+    folder = w.down / "NzbDownloads/TV Downloads/Signal.Box.S01.1080p.WEB-DL-GRP"
+    video(folder, "Signal.Box.S01E01.1080p.WEB-DL-GRP.mkv")
+    small = video(folder, "Signal.Box.S01E01.1080p.WEB-DL-GRP.Trailer.mkv", 90_000)
+    w.nzb.jobs["job0"].update(state="done")
+    await w.e.follow_downloads()
+    assert have(w, id)[(1, 1)]["size"] == 300_000 and small.exists()
+
+
+@run
+async def test_torrents_that_stand_still(w):
+    w.browser.rows = [row("Signal.Box.S01E01.1080p.WEB-DL-ONE", protocol="torrent")]
+    await add(w, 1006)
+    await w.e.follow_downloads()
+    old = lambda: w.store.run("UPDATE grabs SET moved=?", time.time() - 13 * 3600)
+    old()
+    w.vpn.off = True
+    await w.e.follow_downloads()
+    w.vpn.off = False
+    w.e.watched = {k: v - 13 * 3600 for k, v in w.e.watched.items()}      # the VPN was down all night
+    await w.e.follow_downloads()
+    assert grabbed(w)
+    old()
+    w.store.put("series_stalled", 24)
+    await w.e.follow_downloads()
+    assert grabbed(w)
+    w.store.put("series_stalled", 12)
+    w.vpn.jobs["job0"]["done"] = 2                                          # something came in
+    await w.e.follow_downloads()
+    assert grabbed(w)
+    old()
+    await w.e.follow_downloads()
+    await settle(w.e)
+    assert w.vpn.cleaned == ["Signal.Box.S01E01.1080p.WEB-DL-ONE"] and not grabbed(w)
 
 
 @run
