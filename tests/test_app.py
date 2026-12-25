@@ -35,7 +35,8 @@ def world(tmp_path_factory):
     guide = f"http://127.0.0.1:{PORTS['guide']}"
     env = os.environ | {"CONFIG_DIR": str(tmp_path_factory.mktemp("config")), "OWNER_PORT": "28700", "FRIENDS_PORT": "28701", "DOWNLOADS": str(downloads),
                         "SSL_CERT_FILE": str(certificate(news)), "NEWS": str(news),
-                        "SERIES_DIR": str(series), "TVMAZE_URL": guide, "XEM_URL": guide + "/map", "SITE_LISTS": f"http://127.0.0.1:1/x http://127.0.0.1:{PORTS['prowlarr']}/_sites.zip"}
+                        "SERIES_DIR": str(series), "TVMAZE_URL": guide, "XEM_URL": guide + "/map", "IP_CHECK": f"http://127.0.0.1:{PORTS['prowlarr']}/_ip", "DUCKDNS_URL": f"http://127.0.0.1:{PORTS['prowlarr']}/_duck",
+                        "SITE_LISTS": f"http://127.0.0.1:1/x http://127.0.0.1:{PORTS['prowlarr']}/_sites.zip"}
     root = Path(__file__).parent.parent
     procs = [subprocess.Popen([sys.executable, "-m", m], cwd=root, env=env) for m in ("tests.fakes", "server")]
     for url in (OWNER + "/healthz", FRIENDS + "/healthz", *(f"http://127.0.0.1:{p}/_calls" for p in PORTS.values())):
@@ -257,6 +258,22 @@ def test_torrents_without_the_vpn_part(owner):
     assert len(owner.get("/api/browse").json()["items"]) == 1
     owner.put("/api/connections/indexers", json={"engine": "prowlarr", "url": old["url"], "api_key": KEY})
     assert client(FRIENDS).get("/api/torrents").status_code == 404 and client(FRIENDS).get("/api/indexers").status_code == 404
+
+
+def test_home_address(owner, world):
+    get = lambda: owner.get("/api/home").json()
+    assert get()["setup"] is None and get()["providers"][0]["id"] == "duckdns"
+    put = lambda **v: owner.put("/api/home", json={"provider": "duckdns", "values": v})
+    assert "part before" in put(name="sieb.nl", token="1234abcd-token").json()["detail"]
+    r = put(name="sieb-test", token="wrong-token-0")
+    assert r.status_code == 502 and "both" in r.json()["detail"] and get()["setup"] is None          # what doesn't work isn't kept
+    assert put(name="https://Sieb-Test.duckdns.org/", token=" 1234abcd-token ").status_code == 200
+    s = get()
+    assert (s["host"], s["ip"], s["problem"]) == ("sieb-test.duckdns.org", "203.0.113.7", "") and "1234abcd" not in str(s)
+    assert put(name="sieb-test", token="").status_code == 200                                         # an empty token keeps the saved one
+    assert owner.put("/api/home", json={"provider": "other", "values": {}}).status_code == 502
+    assert client(OWNER).get("/api/home").status_code == 401 and client(FRIENDS).get("/api/home").status_code == 404
+    assert owner.delete("/api/home").status_code == 200 and get()["setup"] is None
 
 
 def test_site_without_a_feed(owner):

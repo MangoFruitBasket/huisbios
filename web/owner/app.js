@@ -235,7 +235,7 @@ const views = {
       h("section", {}, h("p.dim.small", {}, "Episode data comes from ", h("a", { href: "https://www.tvmaze.com", target: "_blank", rel: "noreferrer" }, "TVmaze"), " (CC BY-SA 4.0), scene numbering from ", h("a", { href: "https://thexem.info", target: "_blank", rel: "noreferrer" }, "TheXEM"), "."))];
   },
   async settings() {
-    const [list, f, news, idx] = await Promise.all([api("GET", "connections"), api("GET", "friends"), api("GET", "nzb/servers"), api("GET", "indexers")]);
+    const [list, f, news, idx, home] = await Promise.all([api("GET", "connections"), api("GET", "friends"), api("GET", "nzb/servers"), api("GET", "indexers"), api("GET", "home")]);
     const geek = idx.rows.find(x => x.host === "api.nzbgeek.info");
     const url = h("input", { value: f.url, placeholder: "https://request.example.com" });
     return [h("h1", {}, "Settings"),
@@ -247,6 +247,7 @@ const views = {
           h("li", {}, h(".grow", {}, h("strong", {}, "NZBGeek"), h("p.dim.small", {}, "Searches for NZB files. Needs your API key.")), h("span", { class: geek ? "good" : "dim" }, geek ? "Connected" : "Not connected"), h("button", { onclick: () => editIndexer("usenet", { geek: true, id: geek?.id }) }, geek ? "Change key" : "Add key")))),
       h("section", {}, h("h2", {}, "Friends app"), h("p.dim", {}, "The address your friends use. It goes into invitation links."),
         h("form.row", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "friends/address", { url: url.value }); toast("Address saved."); } catch (x) { lost(x); } } }, h("label.grow", {}, "Address", url), h("button", {}, "Save address"))),
+      homeName(home),
       h("section", {}, h("h2", {}, "Your account"), h(".row", {}, h("button", { onclick: changePassword }, "Change password"), h("button", { onclick: async () => { await api("POST", "logout").catch(() => {}); start(); } }, `Log out (${me.user})`)))];
   },
 };
@@ -276,6 +277,28 @@ function indexer(x) {
       !x.direct && x.suggest && h("button", { onclick: () => editIndexer(x.protocol, x) }, "Connect without Prowlarr"),
       h("button", { onclick: change({ on: !x.on }) }, x.on ? "Turn off" : "Turn on"),
       h("button.danger", { onclick: () => sure(`Remove ${x.name}?`, x.kind === "site" ? "You can add it again from the list." : x.direct ? "You need its address and key to add it again." : "It stays in Prowlarr itself.", "Remove", async () => { await api("DELETE", "indexers/" + x.id); sources = null; browser = {}; show(); }) }, "Remove")));
+}
+function homeName(s) {
+  const now = s.setup, label = now && s.providers.find(p => p.id === now.provider).label;
+  return h("section", {}, h(".row.apart", {}, h("h2", {}, "Internet address of your home"), h(".row", {}, h("button", { onclick: () => editHome(s) }, now ? "Edit" : "Set up"),
+      now && h("button.danger", { onclick: () => sure("Stop updating this address?", `${s.host} stays at ${label}, but no longer follows your home when your address changes.`, "Stop", async () => { await api("DELETE", "home"); show(); }) }, "Remove"))),
+    h("p.dim", {}, "Your provider can change the address of your home. With a fixed name, everything that comes in from outside keeps working."),
+    now && h("ul.list", {}, h("li", {}, h(".grow", {}, h("strong", {}, s.host), h("p.dim.small", {}, s.ip ? `Points to ${s.ip}. Checked ${date(s.checked * 1000, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}, and again every 5 minutes.` : "Not checked yet since the last start."), s.problem && h("p.small.bad", {}, s.problem)), h("span", { class: s.problem || !s.ip ? "dim" : "good" }, s.problem ? "Trying again" : s.ip ? "Up to date" : "Waiting")),
+      s.friends && h("li", {}, h(".grow", {}, h("strong", {}, s.friends.host), h("p.dim.small", {}, s.friends.same ? "The address of your friends app points here as well." : `The address of your friends app doesn't point here yet. Give it a CNAME record to ${s.host}. A change can take a few hours.`)), h("span", { class: s.friends.same ? "good" : "dim" }, s.friends.same ? "Correct" : "Not yet"))));
+}
+function editHome(s) {
+  const now = s.setup, error = h("p.bad", { role: "alert" }), go = h("button.main", {}, "Test and save"), rest = h(".stack"), which = h("select", {}, s.providers.map(p => h("option", { value: p.id, selected: p.id === now?.provider }, p.label))); let inputs;
+  const draw = () => {
+    const p = s.providers.find(x => x.id === which.value), mine = now?.provider === p.id;
+    inputs = Object.fromEntries(p.fields.map(f => [f.id, h("input", { type: f.secret ? "password" : "text", autocomplete: "off", required: !(f.secret && mine), value: mine && !f.secret ? now.values[f.id] : "", placeholder: f.secret && mine ? "Saved" : "" })]));
+    rest.replaceChildren(h("p.dim.small", {}, p.help), ...p.fields.map(f => h("label", {}, f.label + (f.after ? ` (the part before ${f.after})` : ""), inputs[f.id])));
+  };
+  which.addEventListener("change", draw); draw();
+  const d = modal(h("form.stack", { onsubmit: async e => {
+    e.preventDefault(); go.disabled = true; error.textContent = "";
+    try { await api("PUT", "home", { provider: which.value, values: Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value])) }); d.close(); toast("Address works and is saved."); show(); }
+    catch (x) { error.textContent = x.message; go.disabled = false; }
+  } }, h("h2", {}, "Internet address of your home"), h("label", {}, "Provider", which), rest, error, h(".row", {}, go, h("button", { type: "button", onclick: () => d.close() }, "Cancel"))));
 }
 function siteList(have) {
   const box = h("div", {}, h("p.dim", { role: "status" }, "Getting the list")), find = h("input", { type: "search", placeholder: "Filter by name", "aria-label": "Filter by name" });

@@ -337,6 +337,26 @@ async def newznab(t: str, apikey: str = "", q: str = ""):
                     '</link><torznab:attr name="seeders" value="900"/></item></channel></rss>', media_type="text/xml")
 
 
+# DuckDNS, and a page that tells your own address
+HOME = {"ip": "203.0.113.7", "told": []}
+
+
+@prowlarr.get("/_ip")
+async def my_ip(become: str = ""):
+    from fastapi.responses import PlainTextResponse
+    HOME["ip"] = become or HOME["ip"]
+    return PlainTextResponse(HOME["ip"])
+
+
+@prowlarr.get("/_duck")
+async def duck(domains: str, token: str, ip: str):
+    from fastapi.responses import PlainTextResponse
+    good = (domains, token) == ("sieb-test", "1234abcd-token")
+    if good:
+        HOME["told"].append(ip)
+    return PlainTextResponse("OK" if good else "KO")
+
+
 # a torrent site without a feed, and the list that describes it
 @prowlarr.get("/_sites.zip")
 async def site_list():

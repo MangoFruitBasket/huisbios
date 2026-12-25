@@ -11,6 +11,7 @@ from fastapi import Depends, HTTPException, Request, Response
 from fastapi import Path as PathParam
 from pydantic import BaseModel, Field
 
+from .address import HomeAddress
 from .connectors import ENGINES
 from .hub import KINDS, Hub, outcome
 from .requests import Requests
@@ -192,6 +193,11 @@ class IndexerSwitch(BaseModel):
     vpn: bool | None = None
 
 
+class HomeName(BaseModel):
+    provider: str = Field(max_length=30)
+    values: dict[str, Annotated[str, Field(max_length=300)]] = Field(max_length=10)
+
+
 class SeriesProfile(BaseModel):
     profile: int | None = Field(None, ge=1, le=6)
     language: Literal["", "any", *CHOICES] | None = None        # empty is the original version
@@ -218,7 +224,7 @@ def clean_url(url: str) -> str:
     return url
 
 
-def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser, usenet: Usenet):
+def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser, usenet: Usenet, home: HomeAddress):
     app = base_app("owner")
     door = Door(store, "owner", days=30)
     me = Depends(door.user)
@@ -628,6 +634,19 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     @app.post("/api/series/stuck/{id}", dependencies=[me])
     async def try_filing_again(id: int):
         await hub.own_series.retry_import(id)
+
+    # the name on the internet for your home
+    @app.get("/api/home", dependencies=[me])
+    async def home_name():
+        return await home.status()
+
+    @app.put("/api/home", dependencies=[me])
+    async def save_home_name(body: HomeName):
+        await home.save(body.provider, body.values)
+
+    @app.delete("/api/home", dependencies=[me])
+    async def forget_home_name():
+        home.forget()
 
     # settings
     @app.get("/api/connections", dependencies=[me])

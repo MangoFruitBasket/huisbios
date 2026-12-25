@@ -111,6 +111,10 @@ To reach it from outside, use a reverse proxy or tunnel with HTTPS that points t
 Never forward port 8700. With HTTPS, friends can add it to their home screen as an app.
 Your proxy should pass the `X-Forwarded-Proto` header, so the login cookie is marked HTTPS-only.
 
+If the address of your home can change, use a fixed name for it: under Settings, `Internet address of your home`.
+Huisbios keeps that name up to date, over your normal connection. It works with DuckDNS; `server/address.py`
+is made so other providers can be added. Give your own subdomain a CNAME record to that name.
+
 The app follows the phone's language: Dutch or English.
 
 ## Update and back up
