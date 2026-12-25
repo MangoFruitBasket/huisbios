@@ -5,8 +5,14 @@ It talks to the apps you already run. It has no access to your media files or to
 
 ## Install on Unraid
 
-1. Add the `huisbios` service and volume from `docker-compose.yml` to your own compose file,
-   or make a new stack with that file.
+1. Create the settings folder once, in the Unraid terminal:
+
+   ```
+   mkdir -p /mnt/user/appdata/huisbios/config && chown 99:100 /mnt/user/appdata/huisbios/config
+   ```
+
+   Then add the `huisbios` service from `docker-compose.yml` to your own compose file, or make a new
+   stack with that file. Your settings stay in that folder when you delete or update the container.
 2. Run `docker compose up -d`.
 3. Open `http://YOUR-SERVER-IP:8700` straight away and create your owner account.
    The first person to open it becomes the owner.
@@ -28,9 +34,8 @@ The app follows the phone's language: Dutch or English.
 
 - Update: `docker compose pull && docker compose up -d`. Every change on the `main` branch is tested,
   built and published by GitHub. To go back, use an older tag instead of `latest`.
-- Back up: stop the container, then
-  `docker run --rm -v huisbios:/c -v /mnt/user/backups:/b alpine tar czf /b/huisbios.tgz -C /c .`
-  The backup contains your API keys, so keep it private.
+- Back up: stop the container and copy `/mnt/user/appdata/huisbios/config`. It contains your API keys,
+  so keep the copy private.
 
 ## Replacing an app later (route 2)
 

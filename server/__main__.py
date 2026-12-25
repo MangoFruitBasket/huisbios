@@ -1,6 +1,8 @@
 import asyncio
 import os
 import signal
+import sqlite3
+import sys
 
 import uvicorn
 
@@ -16,7 +18,12 @@ class Server(uvicorn.Server):
 
 
 async def main():
-    store = Store(os.environ.get("CONFIG_DIR", "/config"))
+    folder = os.environ.get("CONFIG_DIR", "/config")
+    try:
+        store = Store(folder)
+    except (OSError, sqlite3.OperationalError) as e:
+        sys.exit(f"Can't write to the settings folder {folder} ({e}). On Unraid, run: "
+                 "chown -R 99:100 /mnt/user/appdata/huisbios/config")
     hub = Hub(store)
     requests = Requests(store, hub)
     servers = [Server(uvicorn.Config(module.build(store, hub, requests), host="0.0.0.0", port=port, access_log=False,

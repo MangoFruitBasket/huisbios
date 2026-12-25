@@ -10,13 +10,9 @@ services:
       - "8700:8700"                # yours: keep it inside your home network
       - "8701:8701"                # friends: the only port a proxy or tunnel may point to
     volumes:
-      - huisbios:/config
+      - /mnt/user/appdata/huisbios/config:/config   # all your settings live here
     read_only: true
     tmpfs:
       - /tmp
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-
-volumes:
-  huisbios:
-    name: huisbios
