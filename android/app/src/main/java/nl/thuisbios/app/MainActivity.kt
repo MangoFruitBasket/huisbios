@@ -289,7 +289,6 @@ class MainActivity : Activity() {
             for (v in listOf(friends, problem)) addView(v, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }
         val header = FrameLayout(this).apply {
-            setBackgroundResource(R.drawable.tear)
             addView(ImageView(context).apply { setImageResource(R.drawable.logo); contentDescription = getString(R.string.app_name) },
                 FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER_VERTICAL or Gravity.START).apply { marginStart = dp(16) })
         }
