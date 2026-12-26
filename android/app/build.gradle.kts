@@ -13,8 +13,8 @@ android {
         applicationId = "nl.thuisbios.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "1.4"
+        versionCode = 6
+        versionName = "1.5"
         (findProperty("thuisbios.pretend") as String?)?.let { versionCode = it.toInt(); versionName = "$it.0" }      // for test/phone.py
         buildConfigField("String", "SERVER", "\"$server\"")
         manifestPlaceholders["host"] = server.substringAfter("://").substringBefore("/").substringBefore(":")
