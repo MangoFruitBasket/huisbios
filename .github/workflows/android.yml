@@ -3,6 +3,9 @@ on:
   push:
     paths: ['android/**', '.github/workflows/android.yml']
   workflow_dispatch:
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -29,15 +32,19 @@ jobs:
           S="$ANDROID_HOME/cmdline-tools/latest/bin"
           yes | "$S/sdkmanager" emulator platform-tools "platforms;android-36" "$IMAGE" > /dev/null
           echo no | "$S/avdmanager" create avd -n phone -k "$IMAGE" -d pixel_7
+          sed -i '/disk.dataPartition.size/d' ~/.android/avd/phone.avd/config.ini
+          echo 'disk.dataPartition.size=2G' >> ~/.android/avd/phone.avd/config.ini
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          df -h /home
           nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          sleep 15 && cat emulator.log && pgrep -a qemu
       - name: Build
         run: |
           pip install -r requirements.txt websocket-client
           cd android && ./gradlew -q -Pthuisbios.server=http://10.0.2.2:28701 testDebugUnitTest lintRelease assembleTryout
       - name: On a phone
         run: |
-          timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          timeout 240 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
           python android/test/phone.py android/app/build/outputs/apk/tryout/app-tryout.apk
       - uses: actions/upload-artifact@v7
         if: always()
