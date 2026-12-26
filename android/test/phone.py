@@ -56,7 +56,7 @@ def until(what, check, seconds=40):
 
 def js(port, code):
     """Runs code in the page on this port of the server."""
-    name = re.findall(r"webview_devtools_remote_\d+", shell("cat /proc/net/unix"))[-1]
+    name = f"webview_devtools_remote_{shell('pidof ' + APP).split()[0]}"       # other apps can have pages too
     adb("forward", "tcp:9333", "localabstract:" + name)
     pages = json.load(urllib.request.urlopen("http://127.0.0.1:9333/json", timeout=10))
     page = [p for p in pages if f":{port}" in p["url"]][0]
