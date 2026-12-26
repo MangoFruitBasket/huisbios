@@ -89,6 +89,13 @@ def login(port, name):
                  document.querySelector('.gate form').requestSubmit(); }})()""")
 
 
+def calm():
+    """Closes such a window when it is there anyway."""
+    if "Not Responding" in shell("dumpsys window | grep mCurrentFocus"):
+        tap("Wait")
+        time.sleep(2)
+
+
 def notified(text):
     return lambda: text in shell("dumpsys notification --noredact | grep -E 'android.(title|text)='")
 
@@ -127,6 +134,8 @@ def run(folder):
     sieb = next(p["id"] for p in ok(owner.get("/api/friends"))["people"] if p["name"] == "Sieb")
     ok(owner.put(f"/api/friends/{sieb}", json={"admin": True}))
 
+    # a computer that is busy starting up gives "isn't responding" windows of Android itself, which catch the taps
+    shell("settings put global hide_error_dialogs 1; settings put global show_first_crash_dialog 0; am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS")
     print(adb("install", "-r", sys.argv[1]).decode())
     shell(f"pm grant {APP} android.permission.POST_NOTIFICATIONS")
     start = f"am start -W -n {APP}/.MainActivity"
@@ -140,6 +149,7 @@ def run(folder):
     shot("1-friend")
     js(28701, "document.querySelector('.posters button').click()")
     until("a window is open", lambda: js(28701, "!!document.querySelector('dialog')"))
+    calm()
     shell("input keyevent BACK")
     until("back closes the window", lambda: not js(28701, "!!document.querySelector('dialog')"))
     js(28701, "document.querySelector('header button').click()")
@@ -148,6 +158,7 @@ def run(folder):
     login(28701, "Sieb")
     until("the owner sees the switch", tabs)
     shot("2-owner")
+    calm()
     tap("Admin")
     login(28700, "Boss")
     until("the admin part works", lambda: js(28700, "!!document.querySelector('nav')"))
