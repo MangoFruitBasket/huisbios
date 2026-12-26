@@ -427,6 +427,11 @@ def test_series_without_sonarr(owner, world):
     own = owner.get(f"/api/library/series/{t['id']}").json()["own"]
     assert (own["profile"], own["wanted_language"]) == (3, "Dutch")
     assert owner.get("/api/series").json()["stalled"] == 12
+    have = next(p for p in root.rglob("*.mkv") if p.is_relative_to(root / "Polder") or "Polder" in str(p))
+    extra = have.with_name("Polder.S01E02.480p.DVDRip-OLD.avi")
+    extra.write_bytes(b"x" * 1000)
+    assert owner.post("/api/series/doubles", json={"paths": [str(have.relative_to(root))]}).json() == {"moved": 0} and have.exists() and owner.get("/api/series").json()["doubles"] == []
+    extra.unlink()
     assert owner.put("/api/series", json={"stalled": 0}).status_code == 422
     assert owner.put("/api/series", json={"stalled": 36}).status_code == 200 and owner.get("/api/series").json()["stalled"] == 36
     assert owner.put("/api/series", json={"share_days": 7}).status_code == 200 and owner.get("/api/series").json()["share_days"] == 7

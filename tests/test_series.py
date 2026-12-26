@@ -103,10 +103,14 @@ class Browser:
 class Client:
     def __init__(self, id):
         self.id, self.jobs, self.gone, self.cleaned, self.off = id, {}, [], [], False
+        self.sweeps, self.behind = 0, []
 
     async def ask(self, method, path, **kw):
         if self.off:
             raise ConnectorError("off")
+        if path == "/sweep":
+            self.sweeps += 1
+            return self.behind
         if method == "POST":
             b = kw["json"]
             assert b["place"] == "series"
@@ -672,6 +676,92 @@ async def test_torrents_go_after_sharing(w):
     await round_(w)
     assert w.vpn.cleaned == [first["name"], second["name"]] and set(have(w, id)) == {(1, 1), (1, 2)}
     assert not w.store.all("SELECT * FROM leftovers")
+
+
+@run
+async def test_removed_while_sharing(w):
+    w.browser.rows = [row("Signal.Box.S01E01.1080p.WEB-DL-GRP", protocol="torrent")]
+    id = await add(w, 1006)
+    video(w.down / "Torrent downloads/TV Downloads", "Signal.Box.S01E01.1080p.WEB-DL-GRP.mkv")
+    w.vpn.jobs["job0"].update(state="seeding", name="Signal.Box.S01E01.1080p.WEB-DL-GRP.mkv")
+    await round_(w)
+    assert w.e.torrents() == {"job0"} and not w.e.removed("torrent", "someone else's")
+    assert w.e.removed("torrent", "job0")               # so its files go, whatever was ticked
+    w.vpn.off = True
+    await round_(w)
+    w.vpn.off = False
+    await round_(w)
+    assert w.vpn.cleaned == ["Signal.Box.S01E01.1080p.WEB-DL-GRP.mkv"] and set(have(w, id)) == {(1, 1)} and not w.e.torrents()
+    assert not w.store.all("SELECT * FROM refused_releases")
+
+
+@run
+async def test_file_with_two_episodes(w):
+    """It stays until the last of its episodes has a file of its own."""
+    s = w.root / "Signal Box (2021)/Season 1"
+    both = video(s, "Signal.Box.S01E01E02.720p.HDTV-OLD.mkv")
+    sub = both.with_suffix(".srt")
+    sub.write_text("x")
+    id = await add(w, 1006, "future")
+    assert {f["path"] for f in have(w, id).values()} == {str(both.relative_to(w.root))} and len(have(w, id)) == 2
+    for n in (1, 2):
+        name = f"Signal.Box.S01E0{n}.1080p.WEB-DL-GRP"
+        w.browser.rows = [row(name)]
+        await w.e.search(id, only=[e["id"] for e in w.e.parts(id) if e["number"] == n and e["season"] == 1])
+        await w.e.want_all(id)
+        await settle(w.e)
+        job = next(j for j in w.nzb if j["name"] == name)
+        video(w.down / "NzbDownloads/TV Downloads" / name, name + ".mkv")
+        job["state"] = "done"
+        await round_(w)
+        assert both.exists() == sub.exists() == (n == 1)
+        await w.e.look_at_files(id)
+        assert len(have(w, id)) == 2 and all((w.root / f["path"]).exists() for f in have(w, id).values()) and not w.e.doubles()
+    assert len(list((w.root / ".huisbios-recycle").rglob("*OLD*"))) == 2
+
+
+@run
+async def test_double_files(w):
+    s = w.root / "Signal Box (2021)/Season 1"
+    best, extra = video(s, "Signal.Box.S01E01.1080p.WEB-DL-A.mkv"), video(s, "Signal.Box.S01E01.720p.HDTV-B.avi")
+    same = [video(s, "Signal.Box.S01E02.720p.HDTV-C" + x) for x in (".avi", ".mkv")]
+    for p in (best, extra, same[0]):
+        p.with_suffix(".srt").write_text("x")
+    video(s, "Signal.Box.S01E03.part1.720p.HDTV-D.mkv")
+    id = await add(w, 1006, "future")
+    path = lambda p: str(p.relative_to(w.root))
+    assert {x["path"]: x["keep"] for x in w.e.doubles()}[path(extra)] == path(best)
+    used = next(f for k, f in have(w, id).items() if k == (1, 2))["path"]
+    other = next(path(p) for p in same if path(p) != used)
+    assert {x["path"] for x in w.e.doubles()} == {path(extra), other}
+    assert await w.e.bin_doubles([path(best), used, "../../etc/passwd"]) == 0 and best.exists()
+    assert await w.e.bin_doubles([path(extra), other]) == 2 and not w.e.doubles()
+    assert best.exists() and best.with_suffix(".srt").exists() and not extra.exists() and not extra.with_suffix(".srt").exists()
+    assert (w.root / used).exists() and same[0].with_suffix(".srt").exists()       # the subtitles go with the one that stays
+    # a file you chose yourself stays in use next to a better one
+    e = next(e for e in w.e.parts(id) if e["file"] and e["file"]["path"] == path(best))
+    w.store.run("UPDATE episodes SET file=? WHERE id=?", json.dumps(e["file"] | {"manual": True}), e["id"])
+    video(s, "Signal.Box.S01E01.2160p.WEB-DL-Z.mkv")
+    await w.e.look_at_files(id)
+    assert have(w, id)[1, 1]["path"] == path(best) and [x["keep"] for x in w.e.doubles()] == [path(best)]
+
+
+@run
+async def test_daily_cleaning(w):
+    s = w.root / "Signal Box (2021)/Season 1"
+    id = await add(w, 1006, "future")
+    half, late = video(s, ".Signal Box - S01E01 - One.partial"), video(s, "Signal Box - S01E02 - Two WEBDL-1080p.new.mkv")
+    video(s, "Signal Box - S01E03 - Three WEBDL-1080p.mkv")
+    twice, own = video(s, "Signal Box - S01E03 - Three WEBDL-1080p.new.mkv"), video(s, "the.brand.new.mkv")
+    w.vpn.off, w.nzb.behind = True, [{"name": "Old.Show", "size": 2_000_000_000}]
+    await w.e.sweep()
+    assert not half.exists() and not late.exists() and not twice.exists() and own.exists()
+    assert have(w, id)[1, 2]["path"].endswith("Two WEBDL-1080p.mkv") and len([p for p in (w.root / ".huisbios-recycle").rglob("*") if p.is_file()]) == 2
+    assert "Cleaned up 2.0 GB of leftovers" in {x["what"] for x in w.e.log()}
+    w.vpn.off = False
+    await w.e.sweep()
+    await w.e.sweep()
+    assert (w.nzb.sweeps, w.vpn.sweeps) == (1, 1)       # once a day, and what couldn't be done comes later
 
 
 @run

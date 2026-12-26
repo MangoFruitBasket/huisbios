@@ -72,6 +72,23 @@ class Pia(BaseModel):
     signature: str = ""
 
 
+def untouched(path: Path, seconds: float = 86400) -> bool:
+    try:
+        return all(time.time() - max(s.st_mtime, s.st_ctime) > seconds for s in (p.lstat() for p in (path, *path.rglob("*"))))
+    except OSError:
+        return False
+
+
+def clear(paths: list[Path]) -> list[dict]:
+    gone = []
+    for p in paths:
+        size = sum(x.lstat().st_size for x in (p, *p.rglob("*")) if x.is_file())
+        shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
+        if not p.exists():
+            gone.append({"name": p.name, "size": size})
+    return gone
+
+
 class Client:
     def __init__(self):
         self.settings = Settings()
@@ -90,6 +107,7 @@ class Client:
         self.saving = 0
         self.moving = ""            # one at a time, because they all go to the same disk
         self.not_before: dict[str, float] = {}
+        self.unread = False         # a torrent that can't be reopened: then it isn't known whose files are whose
         for f in STATE.glob("*.resume"):
             try:
                 p = lt.read_resume_data(f.read_bytes())
@@ -97,9 +115,12 @@ class Client:
                 self.session.add_torrent(p)
             except (RuntimeError, OSError) as e:
                 print(f"Can't reopen {f.name}: {e}", flush=True)
+                self.unread = True
+                if isinstance(e, RuntimeError):         # damaged; after the next start its files count as left behind
+                    f.replace(f.with_suffix(".broken"))
         if ARRIVING.is_dir() and not ARRIVING.is_symlink():     # left by a torrent that was removed on the way
             for p in ARRIVING.iterdir():
-                if not (STATE / f"{p.name}.resume").exists():
+                if not any((STATE / f"{p.name}{x}").exists() for x in (".resume", ".broken")):
                     shutil.rmtree(p, ignore_errors=True)
         try:
             self.apply(Settings(**json.loads((STATE / "settings.json").read_text())))
@@ -272,6 +293,19 @@ class Client:
             elif everything and t.need_save_resume_data():
                 self.save(t)
 
+    def left_behind(self) -> list[Path]:
+        """Downloads for series that no torrent here knows, and that nobody touched for a day. Never what you added yourself."""
+        if self.unread:
+            return []
+        hashes, known = set(), set()
+        for t in self.session.get_torrents():
+            hashes.add(str(t.info_hash()))
+            if ti := t.torrent_file():
+                fs, folder = ti.files(), Path(t.status().save_path)
+                known |= {folder / Path(fs.file_path(i)).parts[0] for i in range(fs.num_files())}
+        homes = [h for h in (ROOT / PLACES["series"], SERIES / SHARED) if h.is_dir() and not h.is_symlink()]
+        return [p for h in homes for p in h.iterdir() if p not in known and not p.is_symlink() and not (p.suffix == ".parts" and p.stem.lstrip(".") in hashes) and untouched(p)]
+
     async def close(self):
         self.session.pause()
         for t in self.session.get_torrents():
@@ -310,6 +344,10 @@ def build(c: Client) -> FastAPI:
         rows = [t.status() for t in c.session.get_torrents()]
         return {"settings": c.settings, "port": c.session.listen_port(), "down": sum(s.download_payload_rate for s in rows),
                 "up": sum(s.upload_payload_rate for s in rows)}
+
+    @app.post("/sweep")
+    async def sweep():
+        return await asyncio.to_thread(clear, c.left_behind())
 
     @app.post("/torrents")
     async def add(body: Add):

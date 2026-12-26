@@ -485,6 +485,30 @@ class Engine:
             if made.name not in ("", ".", "..") and not made.is_symlink() and made.parent.resolve() in homes:
                 shutil.rmtree(made, ignore_errors=True)
 
+    def sweep(self) -> list[dict]:
+        """Clears what belongs to no job here and wasn't touched for a day. Never what you added yourself and is finished."""
+        with self.lock:
+            ids, results = {j.id for j in self.jobs}, {(self.root / j.result) for j in self.jobs if j.result}
+            found = [p for p in self.store.iterdir() if re.fullmatch(r"[0-9a-f]{8,32}", p.name) and p.name not in ids and self.damaged(p)]
+            home = self.homes.get("series")
+            for folder in (self.root / PLACES["series"], home and home / INCOMING):
+                if folder and folder.is_dir() and not folder.is_symlink():
+                    found += [p for p in folder.iterdir() if p.name not in ids and p not in results]
+            found = [p for p in found if not p.is_symlink() and disk.untouched(p)]
+        return disk.clear(found)
+
+    def damaged(self, folder: Path) -> bool:
+        """Its job really can't be opened. A disk that doesn't answer for a moment is something else."""
+        if not folder.is_dir():
+            return False
+        try:
+            Job.load(self.store, folder.name)
+        except (FileNotFoundError, ValueError, KeyError, nzbfile.BadNzb):
+            return True
+        except OSError:
+            pass
+        return False
+
     def check(self, data: bytes, wait: float = 170) -> dict:
         c = Check(nzbfile.parse(data).files)
         with self.work:

@@ -19,6 +19,7 @@ from . import names
 VIDEO = {".mkv", ".mp4", ".m4v", ".avi", ".ts", ".m2ts", ".wmv", ".mpg", ".mpeg", ".mov", ".webm", ".divx", ".ogm", ".flv", ".wtv"}
 SUBS = {".srt", ".ass", ".ssa", ".sub", ".idx", ".vtt", ".sup"}
 RECYCLE, KEEP_DAYS = ".huisbios-recycle", 30
+FRESH = re.compile(r" - (S\d{2,}E\d{2}|\d{4}-\d\d-\d\d).*\.new$")        # see place()
 SAMPLE = re.compile(r"(^|[-_. /])(sample|proof)([-_. /]|$)", re.I)
 
 
@@ -106,7 +107,9 @@ def make_dirs(path: Path, root: Path) -> None:
 def recycle(path: Path, root: Path) -> None:
     """Moves a file, with its subtitles, out of the way."""
     bin_ = root / RECYCLE / time.strftime("%Y-%m-%d")
-    for p in [path, *beside(path)]:
+    # another video here may have the same subtitles, or a longer name that fits them better
+    others = [p.stem for p in path.parent.iterdir() if p != path and p.suffix.lower() in VIDEO and len(p.stem) >= len(path.stem)]
+    for p in [path, *(x for x in beside(path) if not any(x.stem == o or x.stem.startswith(o + ".") for o in others))]:
         target = bin_ / p.relative_to(root)
         make_dirs(target.parent, root)
         while target.exists():
@@ -120,6 +123,26 @@ def beside(video: Path) -> list[Path]:
     if not video.parent.exists():
         return []
     return [p for p in video.parent.iterdir() if p.suffix.lower() in SUBS and p.is_file() and (p.stem == video.stem or p.stem.startswith(video.stem + "."))]
+
+
+def left_halfway(folder: Path, root: Path) -> list[str]:
+    """What a crash during filing left in the folder of a series. Only call this while nothing is being filed."""
+    found = []
+    for p in sorted(folder.rglob("*")) if folder.is_dir() else []:
+        if p.is_symlink() or not p.is_file():
+            continue
+        if p.name.startswith(".") and p.name.endswith(".partial"):
+            recycle(p, root)
+        elif p.suffix.lower() in VIDEO and FRESH.search(p.stem):
+            final = p.with_name(p.stem.removesuffix(".new") + p.suffix)
+            if final.exists():
+                recycle(p, root)
+            else:
+                p.rename(final)         # complete, only its last step was missing
+        else:
+            continue
+        found.append(p.name)
+    return found
 
 
 def empty_bin(root: Path) -> None:
@@ -173,8 +196,9 @@ def bring_in(source: Path, target: Path, root: Path, move: bool, going=lambda n=
         raise
 
 
-def place(source: Path, series: dict, episodes: list[dict], q: names.Quality, root: Path, move: bool, going=lambda n=0: None) -> Path:
-    """Gives a video, and its subtitles, their final place. Whatever is there goes to the bin first."""
+def place(source: Path, series: dict, episodes: list[dict], q: names.Quality, root: Path, move: bool, going=lambda n=0: None, keep: frozenset[str] = frozenset()) -> Path:
+    """Gives a video, and its subtitles, their final place. Whatever is there goes to the bin first,
+    except the files in keep: those hold another episode as well."""
     folder = root / series["path"]
     target = season_dir(folder, episodes[0]["season"]) / (file_name(series, episodes, q) + source.suffix.lower())
     subs = beside(source)
@@ -182,7 +206,7 @@ def place(source: Path, series: dict, episodes: list[dict], q: names.Quality, ro
     bring_in(source, fresh, root, move, going)
     # only now that the new file is safely there, the old one makes room
     for e in episodes:
-        if e["file"] and (old := root / e["file"]["path"]).exists() and old != fresh:
+        if e["file"] and e["file"]["path"] not in keep and (old := root / e["file"]["path"]).exists() and old != fresh:
             recycle(old, root)
     if target.exists():
         recycle(target, root)

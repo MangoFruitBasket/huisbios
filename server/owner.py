@@ -213,6 +213,10 @@ class SeriesProfile(BaseModel):
     language: Literal["", "any", *CHOICES] | None = None        # empty is the original version
 
 
+class Doubles(BaseModel):
+    paths: list[str] = Field(min_length=1, max_length=20_000)
+
+
 class SeriesSetup(BaseModel):
     mode: Literal["off", "trial", "on"] | None = None
     profile: int | None = Field(None, ge=1, le=6)
@@ -421,7 +425,8 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
 
     @app.get("/api/torrents", dependencies=[me])
     async def torrents():
-        return {"rows": await vpn.ask("GET", "/torrents"), "status": await vpn.ask("GET", "/status")}
+        rows, own = await vpn.ask("GET", "/torrents"), hub.own_series.torrents() if hub.own_series else set()
+        return {"rows": [r | {"own": r["hash"] in own} for r in rows], "status": await vpn.ask("GET", "/status")}
 
     @app.post("/api/torrents", dependencies=[me])
     async def add_torrent(body: NewTorrent):
@@ -681,7 +686,8 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
                 "series": len(s.every()), "copying": s.copying, "profile": store.get("series_profile", 5), "stalled": store.get("series_stalled", STALLED), "share_days": store.get("series_share_days", SHARE_DAYS), "profiles": (await s.options())["profiles"],
                 "compared": {"same": count.get("Same choice as Sonarr", 0), "other": count.get("Another choice than Sonarr", 0), "only": count.get("Only Sonarr took this", 0)},
                 "warnings": store.all("SELECT title, warning FROM series WHERE warning != '' ORDER BY title"),
-                "stuck": store.all("SELECT g.id, g.release, g.problem, s.title FROM grabs g JOIN series s ON s.id=g.series_id WHERE g.state='attention'"), "log": s.log()}
+                "stuck": store.all("SELECT g.id, g.release, g.problem, s.title FROM grabs g JOIN series s ON s.id=g.series_id WHERE g.state='attention'"), "log": s.log(),
+                "doubles": s.doubles() if s.mode == "on" else []}
 
     @app.put("/api/series", dependencies=[me])
     async def change_series(body: SeriesSetup):
@@ -705,6 +711,10 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
             store.run("UPDATE series SET profile=? WHERE id=?", body.profile, id)
         if body.language is not None:
             store.run("UPDATE series SET wanted_language=? WHERE id=?", body.language, id)
+
+    @app.post("/api/series/doubles", dependencies=[me])
+    async def bin_doubles(body: Doubles):
+        return {"moved": await hub.own_series.bin_doubles(body.paths)}
 
     @app.post("/api/series/stuck/{id}", dependencies=[me])
     async def try_filing_again(id: int):

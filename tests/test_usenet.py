@@ -785,3 +785,28 @@ def test_names():
     assert nzbfile.safe_name("..") == "download" and len(nzbfile.safe_name("é" * 300).encode()) <= 200
     with pytest.raises(nzbfile.BadNzb):
         nzbfile.parse(b'<!DOCTYPE nzb [<!ENTITY a "b">]><nzb/>')
+
+
+def test_left_behind(world, tmp_path, monkeypatch):
+    """What belongs to no job goes after a day. Finished manual downloads never do."""
+    (tmp_path / "up").mkdir()
+    down, far = tmp_path / "down", tmp_path / "far"
+    down.mkdir()
+    far.mkdir()
+    e = Engine(down, far)
+    try:
+        e.set_servers([LOGIN])
+        data = post([world.main], upload(world, tmp_path / "up"))
+        kept = [finish(e, e.add(data, name, place)) for name, place in (("Show.S01E01", "series"), ("Mine", "manual"))]
+        for folder in (down / ".huisbios/0123456789ab", down / "TV Downloads/Lost", far / ".huisbios-incoming/ba9876543210", down / "Manual downloads/Other"):
+            folder.mkdir(parents=True)
+            (folder / "x").write_bytes(b"x" * 1000)
+        (down / ".huisbios/0123456789ab/job.json").write_text("{")
+        assert e.sweep() == []
+        real = time.time
+        monkeypatch.setattr(time, "time", lambda: real() + 2 * 86400)
+        assert {x["name"] for x in e.sweep()} == {"0123456789ab", "Lost", "ba9876543210"}
+        assert (far / kept[0]["result"]).is_dir() and (down / kept[1]["result"]).is_dir() and (down / "Manual downloads/Other/x").exists()
+        assert all((down / ".huisbios" / j["id"]).is_dir() for j in kept)
+    finally:
+        e.close()

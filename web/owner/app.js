@@ -225,6 +225,9 @@ const views = {
       !s.indexers && h("section", {}, h("p.note", {}, "There is no indexer to search yet. Add one under Indexers.")),
       s.stuck.length > 0 && h("section", {}, h("h2", {}, "Downloaded, but not filed yet"), h("p.dim", {}, "Thuisbios tries again every half hour."), h("ul.list", {}, s.stuck.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.title), h("p.small", {}, x.release), h("p.small.bad", {}, x.problem)),
         h(".row", {}, h("button", { onclick: act(async () => { await api("POST", "series/stuck/" + x.id); show(); }) }, "Try again"), h("button", { onclick: act(async () => { await api("POST", `queue/series/${x.id}/drop`, { retry: true }); show(); }, "Looking for another one.") }, "Find another")))))),
+      s.doubles.length > 0 && h("section", {}, h(".row.apart", {}, h("h2", {}, "Double episodes"), h("button", { onclick: () => toBin(s.doubles) }, "Move all to the bin")),
+        h("p.dim", {}, `Thuisbios uses another file for ${s.doubles.length === 1 ? "this episode" : "these episodes"}. The extra files take up ${size(s.doubles.reduce((n, x) => n + x.size, 0))}. Check the names first: a special version you want to keep can be in here too.`),
+        h("details", {}, h("summary", {}, one(s.doubles.length, "extra file")), h("ul.list", {}, s.doubles.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.title), h("p.small", {}, `Extra: ${x.path.split("/").pop()} (${size(x.size)})`), h("p.small.dim", {}, `In use: ${x.keep.split("/").pop()}`)), h("button", { onclick: () => toBin([x]) }, "Move to the bin")))))),
       h("section", {}, h(".row.apart", {}, h("h2", {}, one(s.series, "series", "series") + " in Thuisbios"), s.sonarr_known && h("button", { class: s.mode === "off" && !s.series ? "main" : "", disabled: !s.folder || busy, onclick: copy }, s.series ? "Copy new ones from Sonarr" : "Copy list from Sonarr")),
         busy ? h("p", { role: "status" }, `Copying ${c.at} of ${c.total}. You can leave this page.`) : s.sonarr_known && h("p.dim", {}, "Copying only reads from Sonarr. Nothing there changes."),
         c?.skipped.length > 0 && h("details", {}, h("summary", {}, `${c.skipped.length} not copied`), h("ul.list", {}, c.skipped.map(x => h("li", {}, x)))),
@@ -357,6 +360,10 @@ async function setupVpn(s) {
     region.replaceChildren(...all.map(r => h("option", { value: r.id, selected: r.id === want }, r.name + (r.ports ? ", with open port" : ""))));
   } catch (e) { region.replaceChildren(h("option", { value: s.region }, s.region || "Could not load the locations")); if (kind.value === "pia") error.textContent = e.message; }
 }
+const toBin = list => sure(`Move ${one(list.length, "extra file")} to the bin?`, "They stay in the bin for 30 days, and are deleted after that. The files in use stay where they are.", "Move to the bin", async () => {
+  const { moved } = await api("POST", "series/doubles", { paths: list.map(x => x.path) });
+  toast(`${one(moved, "file")} moved to the bin.`); show();
+});
 function torrent(t) {
   const part = t.size ? 100 * t.done / t.size : 0, item = a => act(async () => { await api("POST", `torrents/${t.hash}/${a}`); show(); });
   const stopped = ["paused", "done", "error"].includes(t.state), files = h("input", { type: "checkbox" });
@@ -364,7 +371,7 @@ function torrent(t) {
       h("p.dim.small.num", {}, [`${Math.floor(part)}% of ${size(t.size)}`, t.state, t.down > 0 && `${size(t.down)}/s down`, t.up > 0 && `${size(t.up)}/s up`, `${one(t.seeds, "seed")}, ${one(t.peers, "peer")}`, `ratio ${t.ratio}`, t.moving ? "moving to your folder for manual downloads" : t.kept ? "in your folder for manual downloads" : t.folder && `in ${t.folder}`].filter(Boolean).join(", ")), t.error && h("p.small.bad", {}, t.error)),
     h(".row", {}, h("button", { onclick: item(stopped ? "resume" : "pause") }, stopped ? (t.state === "done" ? "Share again" : "Resume") : "Pause"), t.state === "queued" && h("button", { onclick: item("top") }, "Move to top"),
       t.details && h("button", { onclick: () => pickFiles(t) }, "Files"),
-      h("button.danger", { onclick: () => { const d = modal(h(".stack", {}, h("h2", {}, "Remove this torrent?"), h("p", {}, t.name), h("label.tick", {}, files, "Also delete the files. This can't be undone."),
+      h("button.danger", { onclick: () => { const d = modal(h(".stack", {}, h("h2", {}, "Remove this torrent?"), h("p", {}, t.name), t.own ? h("p.dim", {}, "Its files are deleted too. Episodes that are already in your library stay.") : h("label.tick", {}, files, "Also delete the files. This can't be undone."),
         h(".row", {}, h("button.danger", { onclick: act(async () => { await api("DELETE", `torrents/${t.hash}?files=${files.checked}`); d.close(); show(); }, "Torrent removed.") }, "Remove"), h("button", { onclick: () => d.close() }, "Cancel")))); } }, "Remove")));
 }
 async function pickFiles(t) {

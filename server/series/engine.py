@@ -68,7 +68,7 @@ class BuiltinSeries(Library):
                 store.db.execute("ALTER TABLE grabs ADD COLUMN manual INTEGER NOT NULL DEFAULT 0")
             if "wanted_language" not in {r[1] for r in store.db.execute("PRAGMA table_info(series)")}:
                 store.db.execute("ALTER TABLE series ADD COLUMN wanted_language TEXT NOT NULL DEFAULT ''")      # empty: the original version
-        self.disk, self.tidying, self.tasks = asyncio.Lock(), asyncio.Lock(), set()
+        self.disk, self.tidying, self.sweeping, self.tasks = asyncio.Lock(), asyncio.Lock(), asyncio.Lock(), set()
         self.searching: set[int] = set()
         self.again: dict[int, set] = {}
         self.stopped: set[int] = set()
@@ -338,11 +338,19 @@ class BuiltinSeries(Library):
     def filing(self) -> set[str]:
         return {g["job"] for g in self.store.all("SELECT job FROM grabs WHERE state IN ('importing','attention')")}
 
+    def torrents(self) -> set[str]:
+        """The torrents that were chosen for a series here. Their files go with them."""
+        return {g["job"] for g in self.store.all("SELECT job FROM grabs WHERE protocol='torrent' AND state IN ('downloading','importing','attention','done')")}
+
     def removed(self, protocol: str, job: str) -> bool:
         """Taken out by hand in the list of downloads: filing it stops as well. Says whether it belonged to a series."""
-        g = self.store.one("SELECT * FROM grabs WHERE protocol=? AND job=? AND state IN ('downloading','importing','attention')", protocol, job)
+        g = self.store.one("SELECT * FROM grabs WHERE protocol=? AND job=? AND state IN ('downloading','importing','attention','done')", protocol, job)
         if not g:
             return False
+        if g["state"] == "done":            # filed already, and only sharing: the library has its own copy
+            self.discard(g)
+            self.store.run("UPDATE grabs SET state='cleared' WHERE id=?", g["id"])
+            return True
         self.stopped.add(g["id"])
         self.refuse(g, "You removed it.")
         self.discard(g)
@@ -423,8 +431,8 @@ class BuiltinSeries(Library):
             return 0, []
         async with self.disk:
             found = await asyncio.to_thread(files.scan, self.root / s["path"])
-        at: dict[int, dict] = {}
-        lost = []
+        at: dict[int, tuple] = {}
+        lost, every = [], []
         for path, p in found:
             # our own files use the ordinary numbering, whatever the scene does
             hit = choose.match_episodes(p, s, eps, scene=False) if p and not p.full_season else []
@@ -433,15 +441,74 @@ class BuiltinSeries(Library):
                 continue
             known = next((e["file"] for e in hit if e["file"] and e["file"]["path"] == str(path.relative_to(self.root))), None)
             f = known or files.describe(path, self.root, p.quality, p.group, p.languages)
+            if not p.split_episode:
+                every.append((f, hit))
             for e in hit:
-                if e["id"] not in at or choose.weight(f["quality"]) > choose.weight(at[e["id"]]["quality"]):
-                    at[e["id"]] = f
+                # your own choice first, then quality, and between equals the one that is in use
+                mine = e["file"] and e["file"]["path"] == f["path"]
+                rank = bool(mine and f.get("manual")), choose.weight(f["quality"]), bool(mine)
+                if e["id"] not in at or rank > at[e["id"]][0]:
+                    at[e["id"]] = rank, f
+        at = {k: f for k, (_, f) in at.items()}
+        double = [{"path": f["path"], "size": f["size"], "keep": at[hit[0]["id"]]["path"]} for f, hit in every if all(at[e["id"]]["path"] != f["path"] for e in hit)]
+        known = self.store.get("series_doubles", {})
+        if double != known.get(str(id), []):
+            self.store.put("series_doubles", {k: v for k, v in known.items() if k != str(id)} | ({str(id): double} if double else {}))
         with self.store.transaction():
             for e in eps:
                 new = at.get(e["id"])
                 if new != e["file"]:
                     self.store.run("UPDATE episodes SET file=? WHERE id=?", json.dumps(new) if new else None, e["id"])
         return len(at), lost
+
+    def doubles(self) -> list[dict]:
+        """Videos of an episode that has another file, which is the one in use."""
+        found = self.store.get("series_doubles", {})
+        return [{"series": s["id"], "title": s["title"], **x} for s in self.store.all("SELECT id, title FROM series ORDER BY title") for x in found.get(str(s["id"]), [])]
+
+    async def bin_doubles(self, paths: list[str]) -> int:
+        """Only after the owner said so. Looks again first, because the list can be a day old."""
+        done = 0
+        for id in {x["series"] for x in self.doubles() if x["path"] in paths}:
+            await self.look_at_files(id)
+            async with self.disk:
+                used = {e["file"]["path"] for e in self.parts(id) if e["file"]}
+                now = [x for x in self.doubles() if x["series"] == id and x["path"] in paths and x["path"] not in used and (self.root / x["keep"]).is_file() and (self.root / x["path"]).is_file()]
+                for x in now:
+                    await asyncio.to_thread(files.recycle, self.root / x["path"], self.root)
+            if now:
+                self.note(self.one(id)["title"], f"Moved {len(now)} double file{'s' if len(now) != 1 else ''} to the bin", ", ".join(Path(x["path"]).name for x in now))
+                done += len(now)
+            await self.look_at_files(id)
+        return done
+
+    async def sweep(self) -> None:
+        """Once a day: what a crash or a removed download left behind, and belongs to nothing any more."""
+        if self.sweeping.locked():
+            return
+        async with self.sweeping:
+            done = self.store.get("series_swept", {})
+            due = lambda what: time.time() - done.get(what, 0) > 86400
+            for what, client in (("usenet", self.usenet), ("torrent", self.vpn)):
+                if not due(what):
+                    continue
+                try:
+                    gone = await client.ask("POST", "/sweep")
+                except ConnectorError:
+                    continue                    # the VPN is off, for example; next time then
+                done[what] = time.time()
+                self.store.put("series_swept", done)
+                if gone:
+                    self.note("", f"Cleaned up {sum(x['size'] for x in gone) / 1e9:.1f} GB of leftovers", ", ".join(x["name"] for x in gone))
+            if due("files") and self.root.is_dir():
+                for s in self.store.all("SELECT id, title, path FROM series"):
+                    async with self.disk:
+                        found = await asyncio.to_thread(files.left_halfway, self.root / s["path"], self.root)
+                    if found:
+                        self.note(s["title"], "Tidied up after filing that stopped halfway", ", ".join(found))
+                    await self.look_at_files(s["id"])
+                done["files"] = time.time()
+                self.store.put("series_swept", done)
 
     # ---- choosing
     def judge(self, row: dict, every: list[dict] | None = None, cache: dict | None = None, by_hand: bool = False, target: dict | None = None) -> choose.Choice:
@@ -846,7 +913,9 @@ class BuiltinSeries(Library):
         self.copied[g["id"]] = [0, sum(x[0].stat().st_size for x in plan), time.monotonic(), 0, 0.0]
         for path, hit, q, group, languages in plan:
             going()
-            target = files.place(path, s, hit, q, self.root, move, going)
+            ids = {e["id"] for e in hit}
+            keep = frozenset(e["file"]["path"] for e in self.parts(s["id"]) if e["file"] and e["id"] not in ids)
+            target = files.place(path, s, hit, q, self.root, move, going, keep)
             f = files.describe(target, self.root, q, group, languages, g["release"]) | ({"manual": True} if g["manual"] else {})
             for e in hit:
                 self.store.run("UPDATE episodes SET file=? WHERE id=?", json.dumps(f), e["id"])
@@ -901,7 +970,7 @@ class BuiltinSeries(Library):
 
     async def keep(self) -> None:
         self.store.run("UPDATE grabs SET state='downloading' WHERE state='importing'")
-        upkeep = strays = owed = 0.0
+        upkeep = strays = owed = sweep = 0.0
         if self.store.get("series_owed") is None:           # before this was remembered, a restart could lose a search
             self.store.put("series_owed", {})
             self.owe([r["id"] for r in self.store.all("SELECT e.id FROM episodes e JOIN series s ON s.id=e.series_id WHERE e.monitored AND s.monitored AND e.file IS NULL AND e.season>0 AND e.searched > ?", time.time() - 2 * 86400)])
@@ -916,6 +985,9 @@ class BuiltinSeries(Library):
                 if self.mode == "on" and time.monotonic() > owed:
                     owed = time.monotonic() + 30
                     self.later(self.search_owed())
+                if self.mode == "on" and time.monotonic() > sweep:
+                    sweep = time.monotonic() + QUARTER * 2
+                    self.later(self.sweep())
                 if self.mode != "off":
                     if time.monotonic() > self.next_news:
                         self.next_news = time.monotonic() + QUARTER
