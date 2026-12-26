@@ -166,7 +166,23 @@ class Job:
         if job.state not in ("done", "failed"):
             job.state = "queued"
             job.fill()
+        job.recall_sums()
         return job
+
+    def keep_sums(self) -> None:
+        """Only written on a normal stop: after a crash or power cut the files themselves have to be read."""
+        (self.folder / "sums.json").write_text(json.dumps([[w.start.hex() if w.start else "", [[i, *x] for i, x in w.sums.items()]] for w in self.files]))
+
+    def recall_sums(self) -> None:
+        path = self.folder / "sums.json"
+        try:
+            rows = json.loads(path.read_text())
+            path.unlink()                   # good for one start
+            for w, (start, sums) in zip(self.files, rows, strict=True):
+                w.start, w.sums = bytes.fromhex(start) or None, {i: (a, b, c) for i, a, b, c in sums if w.state[i] == 1}
+        except (OSError, ValueError, TypeError, IndexError):
+            for w in self.files:
+                w.sums = {}
 
 
 def chance(files: list[nzbfile.File], lost: int, repair_lost: int = 0) -> tuple[str, int]:
@@ -1064,3 +1080,10 @@ class Engine:
         if self.child:
             self.child.kill()
         self.save()
+        with self.lock:
+            for job in self.jobs:
+                if job.state not in ("done", "failed") and job.folder.exists():
+                    try:
+                        job.keep_sums()
+                    except OSError:
+                        pass

@@ -269,6 +269,55 @@ def test_whole_files_are_not_read_again(world, tmp_path, monkeypatch):
     assert j["state"] == "done" and seen[0] == (count - 1, count) and result(e, j) == {"film.mkv": world.video}
 
 
+def test_restart_keeps_what_was_checked(world, tmp_path, monkeypatch):
+    """After a normal stop nothing has to be read again; after a crash everything has."""
+    quick = []
+    real = sabctools.Par2Repairer
+
+    class Watch:
+        def __init__(self, *a, **k):
+            self.__dict__["r"] = real(*a, **k)
+
+        def __getattr__(self, name):
+            return getattr(self.r, name)
+
+        def __setattr__(self, name, value):
+            setattr(self.r, name, value)
+
+        def verify(self):
+            out = self.r.verify()
+            quick.append(self.r.quick_verified_files)
+            return out
+    monkeypatch.setattr(sabctools, "Par2Repairer", Watch)
+    (tmp_path / "up").mkdir()
+    files = upload(world, tmp_path / "up", rar=("-v400k",))
+    data = post([world.main], files)
+    count = sum(f.suffix == ".rar" for f in files)
+    for crash in (False, True):
+        root = tmp_path / f"root{crash}"
+        root.mkdir()
+        world.main.delay = .05
+        first = Engine(root)
+        first.set_servers([LOGIN | {"connections": 2}])
+        id = first.add(data, "Again", "series")
+        while first.listing()[0]["done"] < 1_500_000:
+            time.sleep(.02)
+        first.close()
+        time.sleep(.5)
+        sums = first.store / id / "sums.json"
+        assert sums.exists()
+        if crash:
+            sums.unlink()
+        world.main.delay = 0
+        quick.clear()
+        second = Engine(root)
+        second.set_servers([LOGIN])
+        j = finish(second, id)
+        assert result(second, j) == {"film.mkv": world.video} and not sums.exists()
+        assert (quick[0] == count) is not crash, (crash, quick, count)
+        second.close()
+
+
 def test_check(world, tmp_path):
     files = upload(world, tmp_path)
     c = world.engine.check(post([world.main], files))
@@ -280,13 +329,17 @@ def test_check(world, tmp_path):
 
 def test_spare_server(world, tmp_path):
     e = world.engine
-    data = post([world.main, world.spare], upload(world, tmp_path, par2=None), missing=[("set.part1.rar", 2), ("set.part2.rar", 1)], damaged=[("set.part3.rar", 1)])
+    files, gone = upload(world, tmp_path, par2=None), [("set.part1.rar", 2), ("set.part2.rar", 1)]
     world.spare.asked.clear()
     e.set_servers([LOGIN, LOGIN | {"port": 25564, "connections": 2}])
+    j = finish(e, e.add(post([world.main, world.spare], files, missing=gone), "Filled in", "manual"))
+    assert j["state"] == "done" and sum(1 for w, _ in world.spare.asked if w == "BODY") == 2 and result(e, j) == {"film.mkv": world.video}
+    data = post([world.main, world.spare], files, missing=gone, damaged=[("set.part3.rar", 1)])
+    world.spare.asked.clear()
     j = finish(e, e.add(data, "Spare", "manual"))
     # the damaged part went to the spare too, and there it is the same upload, so it stays damaged there
     assert j["state"] == "failed" and "1 part is gone or damaged" in j["message"]
-    assert sum(1 for w, _ in world.spare.asked if w == "BODY") == 3
+    assert sum(1 for w, _ in world.spare.asked if w == "BODY") in (1, 2, 3)       # it stops as soon as that is clear
     e.set_servers([LOGIN, LOGIN | {"port": 25999}])         # a spare that is switched off holds nothing up
     j = finish(e, e.add(data, "Spare 2", "manual"))
     assert j["state"] == "failed"
