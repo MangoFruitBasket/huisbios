@@ -13,6 +13,10 @@ class BuiltinUsenet(Downloader):
         super().__init__({})
         self.usenet = usenet
 
+    @property
+    def ready(self) -> bool:
+        return bool(self.usenet.servers())
+
     async def check(self) -> str:
         await self.usenet.ask("GET", "/status")
         return "built in"

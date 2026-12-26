@@ -371,11 +371,11 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
 
     @app.post("/api/downloads/limit", dependencies=[me])
     async def limit(body: Limit):
-        await hub.use("downloader").limit(body.kb)
+        await hub.every_downloader(lambda d: d.limit(body.kb))
 
     @app.post("/api/downloads/{action}", dependencies=[me])
     async def all_downloads(action: Literal["pause", "resume"]):
-        await getattr(hub.use("downloader"), action)()
+        await hub.every_downloader(lambda d: getattr(d, action)())
 
     @app.post("/api/downloads/item/{id}/{action}", dependencies=[me])
     async def one_download(id: int, action: Literal["pause", "resume", "top", "delete"]):

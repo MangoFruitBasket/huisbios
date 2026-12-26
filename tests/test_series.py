@@ -949,3 +949,35 @@ def test_file_names():
     assert name.startswith("What - Now + Then - S01E02 - A+B - Cé") and name.endswith(" WEBDL-1080p") and len(name.encode()) < 245
     assert files.folder_name(s | {"title": "../../etc"}) == "+..+etc (2020)"
     json.dumps(name)
+
+
+def test_downloads_of_every_downloader(w):
+    """The series that Thuisbios downloads itself count in the line above the list, once."""
+    from server.connectors.torrents import BuiltinTorrents
+    from server.hub import Hub
+
+    async def go():
+        w.browser.rows = [row("Signal.Box.S01E01.1080p.WEB-DL-GRP", protocol="torrent")]
+        await add(w, 1006)
+        w.vpn.jobs["mine"] = {"hash": "mine", "name": "Holiday", "size": 50, "done": 10, "state": "paused", "error": ""}
+        w.vpn.jobs["shared"] = {"hash": "shared", "name": "Old", "size": 50, "done": 50, "state": "seeding", "error": ""}
+        w.vpn.jobs["job0"]["error"] = ""
+        hub, asked, real = Hub(w.store), [], w.vpn.ask
+
+        async def ask(method, path, **kw):
+            if path == "/status":
+                return {"down": 3_000_000, "settings": {"down_kb": 0}}
+            if method == "POST":
+                return asked.append(path)
+            return await real(method, path, **kw)
+        w.vpn.ask, w.vpn.state = ask, "on"
+        hub.own_series, hub.live["torrents"] = w.e, BuiltinTorrents(w.vpn)
+        d = await hub.downloads()
+        assert (d["status"]["speed"], d["status"]["left"], d["status"]["paused"]) == (3_000_000, 99 + 40, False)
+        assert [(r["release"], r.get("own", False)) for r in d["rows"]] == [("Signal.Box.S01E01.1080p.WEB-DL-GRP", False), ("Holiday", True)]
+        await hub.every_downloader(lambda x: x.pause())
+        await hub.every_downloader(lambda x: x.resume())
+        assert asked == ["/torrents/job0/pause", "/torrents/mine/resume"]
+        w.vpn.state = "off"
+        assert (await hub.downloads())["status"] is None
+    asyncio.run(go())

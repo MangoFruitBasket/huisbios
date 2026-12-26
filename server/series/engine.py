@@ -335,6 +335,10 @@ class BuiltinSeries(Library):
                                      "Torrents" if g["protocol"] == "torrent" else "NZB", g["protocol"], [g["problem"]] if g["problem"] else []))
         return out
 
+    def jobs_listed(self) -> set[str]:
+        """The downloads that queue() shows."""
+        return {g["job"] for g in self.store.all("SELECT job FROM grabs WHERE state NOT IN ('done','cleared','trial')")}
+
     def filing(self) -> set[str]:
         return {g["job"] for g in self.store.all("SELECT job FROM grabs WHERE state IN ('importing','attention')")}
 

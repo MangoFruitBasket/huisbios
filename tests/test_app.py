@@ -358,6 +358,20 @@ def test_nzb(owner, world, tmp_path):
             break
         time.sleep(.1)
     assert job["state"] == "done", job
+    # Downloads counts this downloader too, next to NZBGet, and its buttons work for both
+    line = lambda: owner.get("/api/downloads").json()
+    before = line()
+    other = owner.get("/api/nzb").json()["status"]
+    assert before["status"]["downloaders"] == 2 and before["status"]["left"] > other["left"] == 0 and before["status"]["limit"] is None
+    assert owner.post("/api/downloads/pause").status_code == 200 and owner.get("/api/nzb").json()["status"]["paused"]
+    waiting = owner.post("/api/nzb", json={"file": base64.b64encode(nzb).decode(), "name": "Waiting Story"}).json()["id"]
+    now, mine = line(), next(j for j in owner.get("/api/nzb").json()["rows"] if j["id"] == waiting)
+    assert now["status"]["paused"] and now["status"]["left"] == before["status"]["left"] + mine["size"] > before["status"]["left"]
+    assert [(r["release"], r["own"], r["client"]) for r in now["rows"] if r.get("own")] == [("Waiting Story", True, "NZB")]
+    assert owner.delete(f"/api/nzb/{waiting}").status_code == 200
+    assert owner.post("/api/downloads/limit", json={"kb": 5120}).status_code == 200 and line()["status"]["limit"] == 5120 == owner.get("/api/nzb").json()["status"]["limit_kb"]
+    assert owner.post("/api/downloads/limit", json={"kb": 0}).status_code == 200 and owner.post("/api/downloads/resume").status_code == 200
+    assert not line()["status"]["paused"] and not owner.get("/api/nzb").json()["status"]["paused"]
     assert (Path(world["DOWNLOADS"]) / "NzbDownloads/Manual downloads/A Tide Story/story.txt").read_bytes() == content
     assert owner.delete(f"/api/nzb/{id}").status_code == 200 and owner.get("/api/nzb").json()["rows"] == []
     assert owner.put("/api/nzb/settings", json={"paused": True}).status_code == 200 and owner.get("/api/nzb").json()["status"]["paused"]
