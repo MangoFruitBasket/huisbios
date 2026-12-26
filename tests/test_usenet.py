@@ -232,7 +232,11 @@ def test_sample_first(world, tmp_path, monkeypatch):
     real = module.Check.__init__
     monkeypatch.setattr(module.Check, "__init__", lambda self, f, sample=0: (real(self, f, sample), setattr(self, "pending", {0: module.deque(list(self.pending[0])[:1])}), setattr(self, "total", 1), setattr(self, "left", 1))[0])
     gone = [(f"set.part{n}.rar", p) for n in (2, 3) for p in range(1, 8)]
-    j = finish(e, e.add(post([world.main], files, missing=gone), "Broken later", "manual"))
+    world.main.delay = .1           # otherwise everything is in before anyone has looked
+    try:
+        j = finish(e, e.add(post([world.main], files, missing=gone), "Broken later", "manual"))
+    finally:
+        world.main.delay = 0
     assert j["state"] == "failed" and "was stopped" in j["message"] and j["verdict"]["state"] == "broken", j
 
 

@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS leftovers (protocol TEXT NOT NULL, job TEXT NOT NULL,
 CREATE TABLE IF NOT EXISTS series_log (id INTEGER PRIMARY KEY, created REAL NOT NULL, series TEXT NOT NULL, what TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', trial INTEGER NOT NULL DEFAULT 0);
 """
 INCOMING = ".huisbios-incoming"     # in the series folder: what the NZB downloader unpacked there
+SHARED = ".huisbios-torrents"       # and what the torrent client keeps there
 QUARTER, HALF_DAY, RETRY = 900, 43200, 1800
 STALLED = 12          # hours, until the owner chooses another number
 STRAY = 40                  # seconds before a download without a series counts as lost
@@ -70,6 +71,7 @@ class BuiltinSeries(Library):
         self.searching: set[int] = set()
         self.again: dict[int, set] = {}
         self.stopped: set[int] = set()
+        self.copied: dict[int, list[int]] = {}         # download → bytes done and total, while it is being filed
         self.strays: dict[tuple, float] = {}
         self.watched: dict[int, float] = {}         # when each download was last seen
 
@@ -320,7 +322,10 @@ class BuiltinSeries(Library):
             j = jobs.get(g["job"], {})
             eps = [e for e in self.parts(g["series_id"]) if e["id"] in json.loads(g["episodes"])]
             size, left = j.get("size") or g["size"], max(0, (j.get("size") or g["size"]) - (j.get("done") or 0))
-            state = {"importing": "importing", "attention": "import waiting"}.get(g["state"], j.get("state") or "queued")
+            if g["state"] == "importing":
+                at, total = self.copied.get(g["id"], (0, 0))
+                size, left = total or size, max(0, (total or size) - at)
+            state = {"importing": "importing" if g["id"] in self.copied else "waiting for another import", "attention": "import waiting"}.get(g["state"], j.get("state") or "queued")
             for e in eps:
                 out.append(QueueItem(g["id"], f"series-{g['id']}", g["series_id"], f"{g['title']} S{e['season']:02}E{e['number']:02}", g["release"], size, 0 if g["state"] == "attention" else left, state,
                                      "Torrents" if g["protocol"] == "torrent" else "NZB", g["protocol"], [g["problem"]] if g["problem"] else []))
@@ -645,7 +650,7 @@ class BuiltinSeries(Library):
             elif g["protocol"] == "usenet" and j["state"] == "done":
                 self.file_later(g, (self.root if j["result"].startswith(INCOMING + "/") else self.downloads / "NzbDownloads") / j["result"], move=True)
             elif g["protocol"] == "torrent" and j["state"] in ("seeding", "done") and j["size"]:
-                self.file_later(g, self.downloads / "Torrent downloads" / j["folder"] / j["name"], move=False)      # keeps sharing
+                self.file_later(g, (self.root / SHARED if j.get("shared") else self.downloads / "Torrent downloads" / j["folder"]) / j["name"], move=False)      # keeps sharing
 
     def file_later(self, g: dict, source: Path, move: bool) -> None:
         """Copying a season takes minutes, and a failed download shouldn't have to wait for that."""
@@ -657,6 +662,8 @@ class BuiltinSeries(Library):
             except BaseException:
                 self.store.run("UPDATE grabs SET state='attention', problem='Filing stopped halfway.', moved=? WHERE id=? AND state='importing'", time.time(), g["id"])
                 raise
+            finally:
+                self.copied.pop(g["id"], None)
             await self.clear_up()
         self.later(work())
 
@@ -782,6 +789,8 @@ class BuiltinSeries(Library):
         def going(n: int = 0) -> None:
             if g["id"] in self.stopped:
                 raise files.Stopped
+            self.copied[g["id"]][0] += n
+        self.copied[g["id"]] = [0, sum(x[0].stat().st_size for x in plan)]
         for path, hit, q, group, languages in plan:
             going()
             target = files.place(path, s, hit, q, self.root, move, going)

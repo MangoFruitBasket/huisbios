@@ -9,6 +9,7 @@ import base64
 import json
 import os
 import re
+import shutil
 import signal
 import ssl
 import sys
@@ -29,6 +30,9 @@ STATE = ROOT / ".huisbios"
 ADDRESS = os.environ["VPN_ADDRESS"]
 # Everything lands in one of these, inside the mapped Downloads folder
 PLACES = {"film": "Movie Downloads", "series": "TV Downloads", "manual": "Manual downloads"}
+# Series are kept on the disk of the series folder when that's possible: then the library can use the very same file
+SERIES = Path(os.environ.get("SERIES_DIR", "/series"))
+SHARED = ".huisbios-torrents"
 HASH = r"^[0-9a-f]{40}$"
 MAX_FETCH = 20 * 1024 * 1024
 
@@ -109,6 +113,17 @@ class Client:
         folder.mkdir(mode=0o775, exist_ok=True)
         return folder
 
+    def home(self, name: str, size: int) -> Path:
+        if name == "series" and SERIES.is_dir():
+            folder = SERIES / SHARED
+            try:
+                folder.mkdir(mode=0o775, exist_ok=True)
+                if not folder.is_symlink() and os.access(folder, os.W_OK | os.X_OK) and shutil.disk_usage(folder).free > size + 2 * 1024**3:
+                    return folder
+            except OSError:
+                pass
+        return self.place(name)
+
     def port(self, port: int):
         self.session.apply_settings({"listen_interfaces": f"{ADDRESS}:{port}"})
 
@@ -130,7 +145,7 @@ class Client:
                 raise ValueError
         except (RuntimeError, ValueError):
             raise HTTPException(422, "This is not a valid torrent file or magnet link.") from None
-        p.save_path = str(self.place(a.place))
+        p.save_path = str(self.home(a.place, p.ti.total_size() if p.ti else 0))
         p.flags |= lt.torrent_flags.auto_managed | lt.torrent_flags.duplicate_is_error
         p.flags &= ~lt.torrent_flags.paused
         try:
@@ -190,7 +205,7 @@ class Client:
         return {"hash": str(t.info_hash()), "name": s.name or "Waiting for the name", "state": state, "error": s.errc.message() if s.errc.value() else "",
                 "size": s.total_wanted, "done": s.total_wanted_done, "down": s.download_payload_rate, "up": s.upload_payload_rate,
                 "seeds": s.num_seeds, "peers": s.num_peers, "ratio": round(s.all_time_upload / s.total_wanted, 2) if s.total_wanted else 0,
-                "added": s.added_time, "folder": Path(s.save_path).name, "details": s.has_metadata}
+                "added": s.added_time, "folder": PLACES["series"] if (shared := Path(s.save_path).name == SHARED) else Path(s.save_path).name, "shared": shared, "details": s.has_metadata}
 
 
 def build(c: Client) -> FastAPI:

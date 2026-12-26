@@ -122,3 +122,30 @@ def test_pia(tmp_path, monkeypatch):
     a, code = asyncio.run(ports())
     assert json.loads(base64.b64decode(a["payload"]))["port"] == 45678 and code == 200 and Pia.seen[-1] == ("/bindPort", {"payload": a["payload"], "signature": "sig"})
     s.shutdown(), s.server_close()
+
+
+def test_where_series_are_kept(tmp_path, monkeypatch):
+    monkeypatch.setenv("DOWNLOADS", str(tmp_path))
+    monkeypatch.setenv("VPN_ADDRESS", "127.0.0.1")
+    lt = pytest.importorskip("libtorrent")
+    from server.torrent import agent
+    series = tmp_path / "tv"
+    monkeypatch.setattr(agent, "ROOT", tmp_path / "Torrent downloads")
+    monkeypatch.setattr(agent, "STATE", tmp_path / "Torrent downloads/.huisbios")
+    monkeypatch.setattr(agent, "SERIES", series)
+    agent.ROOT.mkdir()
+    c = agent.Client()
+
+    def add(name, place):
+        (tmp_path / name).write_bytes(name.encode() * 5000)
+        fs = lt.file_storage()
+        lt.add_files(fs, str(tmp_path / name))
+        t = lt.create_torrent(fs)
+        lt.set_piece_hashes(t, str(tmp_path))
+        h = c.add(agent.Add(file=base64.b64encode(lt.bencode(t.generate())).decode(), place=place))
+        d = c.describe(c.find(h))
+        return c.find(h).status().save_path, d["folder"], d["shared"]
+    assert add("one", "series") == (str(agent.ROOT / "TV Downloads"), "TV Downloads", False)      # no series folder
+    series.mkdir()
+    assert add("two", "series") == (str(series / ".huisbios-torrents"), "TV Downloads", True)
+    assert add("three", "manual") == (str(agent.ROOT / "Manual downloads"), "Manual downloads", False)

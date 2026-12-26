@@ -487,6 +487,50 @@ async def test_removed_while_it_is_being_filed(w):
 
 
 @run
+async def test_torrent_on_the_same_disk_is_not_copied(w):
+    title = "Signal.Box.S01E02.1080p.WEB-DL-GRP"
+    w.browser.rows = [row(title, protocol="torrent")]
+    id = await add(w, 1006)
+    source = video(w.root / ".huisbios-torrents", title + ".mkv")
+    w.vpn.jobs["job0"].update(state="seeding", name=source.name, shared=True)
+    await round_(w)
+    mine = next(p for p in w.root.rglob("*.mkv") if ".huisbios" not in str(p))
+    assert set(have(w, id)) == {(1, 2)} and mine.samefile(source) and w.vpn.jobs
+    size = source.stat().st_size
+    source.unlink()                                 # sharing is over
+    assert mine.stat().st_size == size
+
+
+@run
+async def test_progress_of_filing(w):
+    title = "Signal.Box.S01E02.1080p.WEB-DL-GRP"
+    w.browser.rows = [row(title, protocol="torrent")]
+    await add(w, 1006)
+    video(w.down / "Torrent downloads/TV Downloads", title + ".mkv", 1_000_000)
+    w.vpn.jobs["job0"].update(state="seeding", name=title + ".mkv")
+    real, seen, link = files.disk.copy, [], files.os.link
+
+    def copy(source, target, progress):
+        progress(250_000)
+        seen.append(asyncio.run(w.e.queue())[0])
+        progress(-250_000)
+        real(source, target, progress)
+
+    def no(*a):
+        raise OSError(18, "other disk")
+    files.disk.copy, files.os.link = copy, no
+    try:
+        async with w.e.disk:                        # something else is being filed
+            await w.e.follow_downloads()
+            q = (await w.e.queue())[0]
+            assert q.state == "waiting for another import" and q.left == q.size
+        await settle(w.e)
+    finally:
+        files.disk.copy, files.os.link = real, link
+    assert (seen[0].state, seen[0].size, seen[0].left) == ("importing", 1_000_000, 750_000) and not w.e.copied
+
+
+@run
 async def test_unknown_videos_go_too(w):
     w.browser.rows = [row("Signal.Box.S01E01-E02.1080p.WEB-DL-GRP", 4000)]
     id = await add(w, 1006)

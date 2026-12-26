@@ -145,9 +145,11 @@ def bring_in(source: Path, target: Path, root: Path, move: bool, going=lambda n=
     temp = target.with_name(f".{target.stem[:60]}.partial")
     try:
         try:
-            if not move:
-                raise OSError
-            source.rename(temp)
+            temp.unlink(missing_ok=True)
+            if move:
+                source.rename(temp)
+            else:
+                os.link(source, temp)       # one file in two places: a torrent goes on sharing it, and nothing is copied
         except OSError:             # another disk or mapping
             disk.copy(source, temp, going)
             if temp.stat().st_size != source.stat().st_size:
