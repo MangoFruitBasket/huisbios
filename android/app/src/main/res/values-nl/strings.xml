@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="friends">Aanvragen</string>
-    <string name="admin">Beheer</string>
     <string name="offline">Thuisbios is niet bereikbaar. Controleer je internetverbinding.</string>
     <string name="retry">Opnieuw proberen</string>
     <string name="away">Het beheer werkt thuis of met Tailscale aan.</string>
@@ -22,4 +20,8 @@
     <string name="why_refused">De server is er, maar Thuisbios antwoordt niet op deze poort.</string>
     <string name="why_name">Deze naam is onbekend op dit netwerk. Gebruik het adres met cijfers.</string>
     <string name="why_other">Hier antwoordt iets anders, niet jouw Thuisbios.</string>
+    <plurals name="seasons">
+        <item quantity="one">%1$s, seizoen %2$s</item>
+        <item quantity="other">%1$s, seizoenen %2$s</item>
+    </plurals>
 </resources>

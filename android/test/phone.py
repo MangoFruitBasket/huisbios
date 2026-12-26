@@ -74,8 +74,12 @@ def screen():
     return shell("cat /sdcard/u.xml")
 
 
-def tabs():
-    return 'text="Admin"' in screen()
+def on_admin():
+    """Which of the two pages the app shows."""
+    try:
+        return js(28700, "document.visibilityState") == "visible"
+    except IndexError:              # that page doesn't exist
+        return False
 
 
 def tap(text):
@@ -174,7 +178,7 @@ def run(folder):
     login(28701, "Anna")
     until("Anna is in", lambda: js(28701, "!!document.querySelector('.find input')"))
     time.sleep(8)
-    assert not tabs(), "a friend sees the admin part"
+    assert not on_admin(), "a friend sees the admin part"
     shot("1-friend")
     js(28701, "document.querySelector('.posters button').click()")
     until("a window is open", lambda: js(28701, "!!document.querySelector('dialog')"))
@@ -185,10 +189,8 @@ def run(folder):
 
     # the owner
     login(28701, "Sieb")
-    until("the owner sees the switch", tabs)
-    shot("2-owner")
+    until("an admin gets the admin part without asking", on_admin)
     calm()
-    tap("Admin")
     login(28700, "Boss")
     until("the admin part works", lambda: js(28700, "!!document.querySelector('nav')"))
     time.sleep(3)
@@ -222,7 +224,7 @@ def run(folder):
     key = other.execute("SELECT value FROM settings WHERE key='home_key'").fetchone()[0]
     with other:
         other.execute("UPDATE settings SET value=? WHERE key='home_key'", (json.dumps("00" * 32),))
-    until("a server that can't prove itself is refused", lambda: not tabs())
+    until("a server that can't prove itself is refused", lambda: not on_admin())
     until("and the owner can see why", lambda: tap("Admin can't be reached. Tap to see why.") or True)
     until("another server is named as the reason", lambda: "Something else answers here" in screen())
     shot("7-why")
@@ -230,12 +232,19 @@ def run(folder):
     assert js(28700, "fetch('/api/state').then(r => r.status)") == 503
     with other:
         other.execute("UPDATE settings SET value=? WHERE key='home_key'", (key,))
-    until("the admin part is back", tabs)
+    until("the admin part is back", on_admin)
 
     # tapping the notification about a new request
     shell(f"{start} --ez admin true")
     until("it opens the requests in the admin part", lambda: js(28700, "location.hash === '#requests' && document.visibilityState === 'visible'"))
     shot("5-requests")
+
+    # what was added in the admin part, by the login without a phone
+    with other:
+        for kind, ref in (("series", next(t["ref"] for t in ok(owner.get("/api/library/series")) if t["title"] == "Lighthouse North")),
+                          ("film", next(t["ref"] for t in ok(owner.get("/api/library/film")) if t["state"] == "available"))):
+            other.execute("INSERT INTO added (user_id,kind,ref,created) VALUES (1,?,?,?)", (kind, ref, time.time()))
+    until("notification: a season that was added is ready", notified("Lighthouse North, season"), 180)
 
     # an address that doesn't answer in front of the one that does, as when you're out with Tailscale on
     ok(owner.put("/api/friends/admin", json={"urls": ["http://10.255.255.1", "http://10.0.2.2:28700/#home"]}))
@@ -243,33 +252,50 @@ def run(folder):
     time.sleep(3)
     shell(start)
     time.sleep(15)
-    until("the second address works", lambda: tabs() and js(28700, "fetch('/api/state').then(r => r.status)") == 200)
+    until("the second address works", lambda: on_admin() and js(28700, "fetch('/api/state').then(r => r.status)") == 200)
     shell("svc wifi disable")
     time.sleep(1)
     shell("svc wifi enable")
     time.sleep(12)
-    until("also after a new connection", lambda: tabs() and js(28700, "fetch('/api/state').then(r => r.status)") == 200, 60)
+    until("also after a new connection", lambda: on_admin() and js(28700, "fetch('/api/state').then(r => r.status)") == 200, 60)
+
+    # the same server at another address, as when you leave home with Tailscale on: still logged in
+    adb("reverse", "tcp:28700", "tcp:28700")
+    ok(owner.put("/api/friends/admin", json={"urls": ["http://localhost:28700"]}))
+    shell("input keyevent HOME")
+    time.sleep(3)
+    shell(start)
+    until("the other address is used", lambda: js(28700, "location.hostname") == "localhost" and on_admin(), 60)
+    until("and the login went along", lambda: js(28700, "!!document.querySelector('nav')"))
+    ok(owner.put("/api/friends/admin", json={"urls": ["http://10.0.2.2:28700"]}))
 
     # a friend who is admin gets the same
     anna = next(p["id"] for p in ok(owner.get("/api/friends"))["people"] if p["name"] == "Anna")
     ok(owner.put(f"/api/friends/{anna}", json={"admin": True}))
     js(28700, "[...document.querySelectorAll('button')].find(b => b.textContent.startsWith('Log out')).click()")
-    until("logged out of the admin part", lambda: js(28700, "!!document.querySelector('.gate form')"))
-    tap("Requests")
-    js(28701, "document.querySelector('header button').click()")
+    until("logging out there logs out of the app", lambda: not on_admin() and js(28701, "!!document.querySelector('.gate form')"))
     login(28701, "Anna")
-    until("a friend who is admin sees the switch", tabs)
-    tap("Admin")
+    until("a friend who is admin gets the admin part", on_admin)
     login(28700, "Anna")
-    until("and gets into the admin part", lambda: js(28700, "!!document.querySelector('nav')"))
+    until("and can log in", lambda: js(28700, "!!document.querySelector('nav')"))
     shot("8-friend-admin")
 
     shell("svc wifi disable; svc data disable")
-    until("without a network the admin part goes", lambda: not tabs())
+    until("without a network the admin part goes", lambda: not on_admin())
     assert js(28700, "fetch('/api/state').then(r => r.status)") == 503
     shot("6-offline")
     shell("svc wifi enable; svc data enable")
-    until("and comes back", tabs, 90)
+    until("and comes back", on_admin, 90)
+
+    # nobody is taken away from what they're doing
+    shell("svc wifi disable; svc data disable")
+    until("the friends part again", lambda: not on_admin())
+    until("a search is open", lambda: js(28701, "(document.querySelector('.find input').value = 'tide') === 'tide'"))
+    shell("svc wifi enable; svc data enable")
+    time.sleep(40)
+    assert not on_admin(), "switched during a search"
+    js(28701, "document.querySelector('.find input').value = ''")
+    until("switches when the search is closed", on_admin, 90)
 
 
 main()

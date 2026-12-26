@@ -7,7 +7,6 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.Typeface
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
@@ -16,6 +15,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Base64
 import android.view.Gravity
 import android.view.View
@@ -42,17 +42,15 @@ import android.window.OnBackInvokedDispatcher
 import java.util.concurrent.Executors
 
 /**
- * Two pages in one app: the friends part from the internet, and for the owner the admin part from home.
- * The switch between them only exists while the admin part can be reached.
+ * Two pages in one app: the friends part from the internet, and for an admin the admin part from home.
+ * An admin sees the admin part whenever it can be reached, and the friends part otherwise.
  */
 class MainActivity : Activity() {
     private lateinit var friends: WebView
     private lateinit var pages: FrameLayout
-    private lateinit var bar: LinearLayout
     private lateinit var problem: View
-    private lateinit var missing: TextView      // for the owner, in place of the switch
+    private lateinit var missing: TextView      // for an admin: why this is the friends part
     private var problems = emptyList<Pair<String, Int>>()
-    private lateinit var tabs: List<TextView>
     private var admin: WebView? = null
     @Volatile private var adminLoaded: String? = null
 
@@ -61,6 +59,10 @@ class MainActivity : Activity() {
     private var onAdmin = false
     private var wantAdmin = false           // a notification asked for it, but the address isn't known yet
     private var misses = 0
+    private var touched = 0L                // the switch waits while someone is busy, see BUSY
+    private var stay = 0L                   // an invitation was opened: its page stays for a moment
+    private var left = 0L
+    private var fresh = false               // back after a while: what was open then doesn't hold the switch
     @Volatile private var networks = 0      // counts changes, so an answer from the previous network doesn't count
     private var looking = false
     private var lookAgain = false
@@ -94,6 +96,10 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33)
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { back() }
         open(intent, true)
+        if (stay == 0L && Home.login() != null && Home.addresses(this).isNotEmpty()) {
+            pages.visibility = View.INVISIBLE       // first see which of the two it will be
+            main.postDelayed({ pages.visibility = View.VISIBLE }, 2500)
+        }
         if (state == null) ask()
     }
 
@@ -105,7 +111,10 @@ class MainActivity : Activity() {
     private fun open(intent: Intent, first: Boolean) {
         wantAdmin = intent.getBooleanExtra(Notifications.ADMIN, false) && Home.addresses(this).isNotEmpty()
         val link = intent.data?.toString()?.takeIf { Home.sameSite(it, BuildConfig.SERVER) }
-        if (link != null) show(false)
+        if (link != null) {
+            stay = SystemClock.elapsedRealtime() + 10_000
+            show(false)
+        }
         if (first || link != null) friends.loadUrl(link ?: BuildConfig.SERVER)
         if (!first && wantAdmin) { misses = 0; look() }
         setIntent(Intent())
@@ -114,6 +123,7 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network)
+        fresh = SystemClock.elapsedRealtime() - left > 60_000
         login = null                // asks the server again who this is
         look()
         watch.run()
@@ -125,6 +135,7 @@ class MainActivity : Activity() {
         main.removeCallbacks(watch)
         networks++
         home = null
+        left = SystemClock.elapsedRealtime()
         CookieManager.getInstance().flush()
     }
 
@@ -136,6 +147,11 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        touched = SystemClock.elapsedRealtime()
+    }
+
     /** Every two seconds: did someone log in or out? Every ten: is the admin part still there? */
     private val watch = object : Runnable {
         private var beat = 0
@@ -143,11 +159,13 @@ class MainActivity : Activity() {
             val now = Home.login()
             if (now != login) {
                 login = now
+                touched = 0
                 if (now == null) { Home.forget(this@MainActivity); home = null; problems = emptyList(); misses = 9; settle() }
                 else {
                     work.execute { Home.refresh(applicationContext, now); main.post { look() } }
                 }
             } else if (beat++ % 5 == 0 || home == null && onAdmin) look()
+            else if (home != null && !onAdmin) toAdmin()
             main.postDelayed(this, 2000)
         }
     }
@@ -185,27 +203,35 @@ class MainActivity : Activity() {
     private fun settle() {
         val there = home
         if (there != null) {
-            bar.visibility = View.VISIBLE
             missing.visibility = View.GONE
             if (wantAdmin) {
                 wantAdmin = false
                 adminPage(there, "#requests")
                 show(true)
-            }
-            if (onAdmin) adminPage(there)
+            } else if (onAdmin) adminPage(there)
+            else toAdmin()
         } else if (misses >= 2) {           // one miss can be a hiccup
-            bar.visibility = View.GONE
             missing.visibility = if (problems.isEmpty()) View.GONE else View.VISIBLE
             if (wantAdmin) toast(R.string.away) else if (onAdmin) toast(R.string.admin_gone)
             wantAdmin = false
             show(false)
+            pages.visibility = View.VISIBLE
         }
+    }
+
+    /** Not while someone is typing, has a title open or just touched the screen: then a moment later. */
+    private fun toAdmin() {
+        val now = SystemClock.elapsedRealtime()
+        if (now < stay || touched > now - 4000) return
+        if (fresh || pages.visibility != View.VISIBLE) return show(true)
+        friends.evaluateJavascript("$BUSY(${touched > now - 30_000})") { if (it != "true" && home != null && !onAdmin) show(true) }
     }
 
     private fun adminPage(address: String, part: String? = null) {
         val page = admin ?: web(false).also { admin = it; pages.addView(it, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
         if (adminLoaded != address || part != null) {
             val spot = part ?: page.url?.let { Uri.parse(it).encodedFragment }?.let { "#$it" } ?: ""
+            Home.carry(this, address)
             adminLoaded = address
             page.loadUrl("$address/$spot")
         }
@@ -214,16 +240,14 @@ class MainActivity : Activity() {
     private fun show(wanted: Boolean) {
         val there = home
         onAdmin = wanted && there != null
-        if (onAdmin) adminPage(there!!)
+        if (onAdmin) {
+            adminPage(there!!)
+            fresh = false
+            pages.visibility = View.VISIBLE
+        }
         admin?.visibility = if (onAdmin) View.VISIBLE else View.GONE
         friends.visibility = if (onAdmin) View.GONE else View.VISIBLE
         problem.visibility = if (failed[if (onAdmin) admin else friends] == true) View.VISIBLE else View.GONE
-        tabs.forEachIndexed { i, tab ->
-            val chosen = (i == 1) == onAdmin
-            tab.isSelected = chosen
-            tab.setTextColor(getColor(if (chosen) R.color.screen else R.color.dim))
-            tab.setBackgroundColor(getColor(if (chosen) R.color.seat else R.color.wall))
-        }
     }
 
     /** Which address was tried, and what happened there. */
@@ -239,28 +263,6 @@ class MainActivity : Activity() {
     private fun toast(text: Int) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
     private fun build() {
-        tabs = listOf(R.string.friends, R.string.admin).mapIndexed { i, name ->
-            TextView(this).apply {
-                setText(name)
-                gravity = Gravity.CENTER
-                textSize = 15f
-                typeface = Typeface.DEFAULT_BOLD
-                minHeight = dp(48)
-                isClickable = true
-                isFocusable = true
-                accessibilityDelegate = object : View.AccessibilityDelegate() {
-                    override fun onInitializeAccessibilityNodeInfo(v: View, info: android.view.accessibility.AccessibilityNodeInfo) {
-                        super.onInitializeAccessibilityNodeInfo(v, info)
-                        info.className = Button::class.java.name
-                    }
-                }
-                setOnClickListener { show(i == 1) }
-            }
-        }
-        bar = LinearLayout(this).apply {
-            visibility = View.GONE
-            tabs.forEach { addView(it, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)) }
-        }
         missing = TextView(this).apply {
             setText(R.string.missing_why)
             visibility = View.GONE
@@ -296,7 +298,6 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(getColor(R.color.night))
             addView(header, LinearLayout.LayoutParams(MATCH_PARENT, dp(60)))
-            addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(missing, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(pages, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         }
@@ -373,8 +374,13 @@ class MainActivity : Activity() {
         }
     }
 
-    /** "Save the log": a page in an app can't save a file by itself. */
+    /** What the admin page asks of the app. */
     inner class Saver {
+        /** Logging out there logs out of the whole app: you'd be sent back to the admin part otherwise. */
+        @JavascriptInterface
+        fun leave() { main.post { friends.evaluateJavascript(LEAVE, null) } }
+
+        /** "Save the log": a page in an app can't save a file by itself. */
         @JavascriptInterface
         fun file(name: String, base64: String) {
             val bytes = Base64.decode(base64, Base64.DEFAULT)
@@ -415,7 +421,7 @@ class MainActivity : Activity() {
         val page = if (onAdmin) admin!! else friends
         page.evaluateJavascript(BACK) { closed ->
             if (closed == "true") return@evaluateJavascript
-            if (page.canGoBack()) page.goBack() else if (onAdmin) show(false) else moveTaskToBack(true)
+            if (page.canGoBack()) page.goBack() else moveTaskToBack(true)
         }
     }
 
@@ -428,6 +434,9 @@ class MainActivity : Activity() {
             const i = document.querySelector(".find input");
             if (i && i.value) { i.value = ""; i.dispatchEvent(new Event("input")); return true; }
             return false; })()"""
+        const val BUSY = """(typing => !!document.querySelector("dialog[open]") || !!document.querySelector(".find input")?.value
+            || typing && /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName))"""
+        const val LEAVE = """fetch("/api/logout", { method: "POST", headers: { "x-app": "huisbios" } }).finally(() => location.replace("/"))"""
         const val KEEP_FILES = """(() => {
             if (window.thuisbiosSave) return;
             const files = new Map(), make = URL.createObjectURL.bind(URL);

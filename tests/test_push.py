@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 from cryptography.hazmat.primitives import hashes
 
 from server import push
+from server.connectors import ConnectorError, Title
 from server.push import Push, b64, encrypt, point, private, unb64
 from server.requests import Requests
 from server.store import Store, digest
@@ -145,3 +146,50 @@ def test_declined_with_the_reason(w, monkeypatch):
     assert said == [{"what": "declined", "title": "Tide", "id": rid, "reason": "Not tonight"}]
     w.progress[rid] = "declined"
     assert w.go() == []
+
+
+def test_what_an_admin_added(w, monkeypatch):
+    (sieb, _), (anna, _) = map(w.person, ("sieb", "anna"))
+    boss = w.store.add_user("boss", "x" * 10, "owner")
+    made = lambda who: w.store.run("INSERT INTO admins VALUES (?)", who) and w.push.main_admin()
+    season = lambda n, have, total: {"number": n, "have": have, "total": total, "monitored": True}
+    show, film = Title("series", "tvdb:1", "Tide", have=0, total=9), Title("film", "tmdb:1", "Ferry", state="wanted")
+    there = {"series": [show], "film": [film]}
+
+    class Hub:
+        async def titles(self, kind):
+            if there[kind] is None:
+                raise ConnectorError("down")
+            return there[kind]
+    w.requests.hub = Hub()
+    said = []
+    monkeypatch.setattr(push, "encrypt", lambda message, *_: said.append(json.loads(message)) or b"x")
+    look = lambda: w.go(w.push.look_added)
+    made(sieb), made(anna)
+    w.push.added({"id": boss}, "series", "tvdb:1")
+    w.push.added({"id": anna}, "film", "tmdb:1")
+    show.seasons = [season(0, 1, 1), season(1, 3, 6), season(2, 0, 3)]
+    show.have = 3
+    assert look() == []
+    show.seasons, show.have = [season(0, 1, 1), season(1, 6, 6), season(2, 1, 3)], 7
+    film.state = "available"
+    assert look() == ["anna", "sieb"]       # the owner's login has no phone: the first admin's
+    assert sorted((s["title"], s.get("seasons"), s["id"] < 0) for s in said) == [("Ferry", None, True), ("Tide", [1], True)]
+    assert look() == []
+    show.total, show.seasons[2] = 8, season(2, 2, 3)        # the last episode wasn't on TV yet
+    show.have = 8
+    assert look() == ["sieb"] and said[-1]["seasons"] == [2]
+    show.seasons[2], show.have, show.total = season(2, 3, 3), 9, 9
+    assert look() == []                     # once per season
+    w.store.run("UPDATE added SET created=0")
+    there["series"] = None
+    assert look() == [] and w.store.one("SELECT 1 FROM added")
+    there["series"] = []
+    assert look() == [] and not w.store.one("SELECT 1 FROM added")
+
+    w.store.run("DELETE FROM admins WHERE user_id=?", sieb)
+    assert w.push.main_admin() == anna
+    ben, _ = w.person("ben")
+    made(sieb), made(ben)
+    w.store.run("DELETE FROM admins WHERE user_id=?", anna)
+    assert w.push.main_admin() is None      # doesn't guess

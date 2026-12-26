@@ -302,9 +302,11 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         return await hub.library(kind).options() | {"profile": chosen.get("profile"), "folder": chosen.get("folder")}
 
     @app.post("/api/library/{kind}", dependencies=[me])
-    async def add(kind: Kind, body: Add):
+    async def add(kind: Kind, body: Add, user: dict = Depends(door.user)):
         try:
-            return {"id": await hub.library(kind).add(body.ref, body.scope, body.profile, body.folder)}
+            id = await hub.library(kind).add(body.ref, body.scope, body.profile, body.folder)
+            push.added(user, kind, body.ref)
+            return {"id": id}
         finally:
             hub.forget(kind)
 
@@ -650,6 +652,8 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
             store.run("INSERT OR IGNORE INTO admins SELECT id FROM users WHERE id=? AND role='friend'", id)
         elif admin is False:
             store.run("DELETE FROM admins WHERE user_id=?", id)
+        if admin is not None:
+            push.main_admin()
         if "password" in changes:
             changes["password"] = hash_password(changes["password"])
         for key, value in changes.items():      # keys come from the model above

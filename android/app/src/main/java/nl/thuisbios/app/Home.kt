@@ -33,6 +33,19 @@ object Home {
     fun addresses(c: Context): List<String> = prefs(c).getString("addresses", null)
         ?.let { JSONArray(it) }?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty().map(::tidy).filter(::isPrivate).distinct()
 
+    /**
+     * At home and over the VPN the same server has two addresses, and a login belongs to one. Takes it along,
+     * so you log in once. Only to an address that just proved to be that server.
+     */
+    fun carry(c: Context, to: String) {
+        val from = prefs(c).getString("last", null)
+        prefs(c).edit().putString("last", to).apply()
+        if (from == null || from == to || from.startsWith("https") && !to.startsWith("https")) return
+        val jar = CookieManager.getInstance()
+        val login = jar.getCookie(from)?.split(";")?.map { it.trim() }?.firstOrNull { it.startsWith("huisbios_owner=") } ?: return
+        jar.setCookie(to, "$login; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax" + if (to.startsWith("https")) "; Secure" else "")
+    }
+
     fun forget(c: Context) = prefs(c).edit().clear().apply()
 
     /** After logging in and at every start: may this account see the admin part, and where do notifications go? */

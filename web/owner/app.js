@@ -34,6 +34,12 @@ async function start() {
   document.title = me.name;
   if (me.user) { frame(); show(); } else gate();
 }
+// In the app this logs out of the friends part as well, see MainActivity.kt.
+async function leave() {
+  await api("POST", "logout").catch(() => {});
+  if (inApp) window.ThuisbiosSave?.leave?.();
+  start();
+}
 function gate() {
   const name = h("input", { required: true, autocomplete: "username", minLength: me.setup ? 2 : 1 });
   const pass = h("input", { type: "password", required: true, autocomplete: me.setup ? "new-password" : "current-password", minLength: me.setup ? 10 : 1 });
@@ -43,13 +49,14 @@ function gate() {
     try { await api("POST", me.setup ? "setup" : "login", { name: name.value.trim(), password: pass.value }); if (me.setup) location.hash = "settings"; start(); }
     catch (x) { error.textContent = x.message; go.disabled = false; }
   } }, h("h1", {}, inApp ? "Log in" : logo(me.name)), me.setup && h("p.dim", {}, "Create your owner account. You'll connect your apps next."),
-    h("label", {}, "Name", name), h("label", {}, me.setup ? "Password (at least 10 characters)" : "Password", pass), error, go)));
+    h("label", {}, "Name", name), h("label", {}, me.setup ? "Password (at least 10 characters)" : "Password", pass), error, go,
+    inApp && !me.setup && h("button.plain", { type: "button", onclick: leave }, "Use another account"))));
 }
 function frame() {
   const input = h("input", { type: "search", placeholder: "Search for a film or series to add", "aria-label": "Search for a film or series to add", autocomplete: "off" });
   root.replaceChildren(h("header.mast", {}, logo(me.name),
     h("form.top", { role: "search", onsubmit: e => { e.preventDefault(); const q = input.value.trim(); if (q) location.hash = "find/" + encodeURIComponent(q); } }, input),
-    h("button.plain", { onclick: async () => { await api("POST", "logout").catch(() => {}); start(); } }, "Log out")),
+    h("button.plain", { onclick: async () => { await leave(); } }, "Log out")),
   h(".frame", {},
     h("aside.side", {},
       h("nav", { "aria-label": "Main" }, Object.entries(PAGES).map(([k, v]) => [h("a", { href: "#" + k, class: EXTRA.includes(k) ? "extra" : "" }, v),
@@ -252,7 +259,7 @@ const views = {
       adminPart(f),
       homeName(home),
       logBox(),
-      h("section", {}, h("h2", {}, "Your account"), h(".row", {}, h("button", { onclick: changePassword }, "Change password"), h("button", { onclick: async () => { await api("POST", "logout").catch(() => {}); start(); } }, `Log out (${me.user})`)))];
+      h("section", {}, h("h2", {}, "Your account"), h(".row", {}, h("button", { onclick: changePassword }, "Change password"), h("button", { onclick: async () => { await leave(); } }, `Log out (${me.user})`)))];
   },
 };
 
@@ -590,7 +597,7 @@ function friend(p) {
       const auto = h("input", { type: "checkbox", checked: !!p.auto_approve }), limit = h("input", { type: "number", min: 0, max: 100, value: p.weekly_limit }), own = h("input", { type: "checkbox", checked: !!p.admin }), pass = h("input", { type: "password", autocomplete: "new-password", minLength: 10 });
       const d = modal(h("form.stack", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "friends/" + p.id, { auto_approve: auto.checked, weekly_limit: +limit.value, admin: own.checked, ...(pass.value && { password: pass.value }) }); d.close(); toast("Changes saved."); show(); } catch (x) { lost(x); } } },
         h("h2", {}, p.name), h("label.tick", {}, auto, "Approve requests automatically"), h("label", {}, "Requests per week (0 means no limit)", limit), h(".stack", {}, h("label.tick", {}, own, "Admin"),
-          h("p.dim.small", {}, "Can do everything here that you can, also for other friends, settings and removing files. Logs in with the same name and password, and gets the Admin tab in the Android app. Works on your wifi or over Tailscale.")), h("label", {}, "New password (leave empty to keep the current one)", pass),
+          h("p.dim.small", {}, "Can do everything here that you can, also for other friends, settings and removing files. Logs in with the same name and password, and sees this part in the Android app whenever it can be reached. Works on your wifi or over Tailscale.")), h("label", {}, "New password (leave empty to keep the current one)", pass),
         h(".row", {}, h("button.main", {}, "Save changes"), h("button", { type: "button", onclick: () => d.close() }, "Cancel"),
           h("button.danger", { type: "button", onclick: () => { d.close(); sure(`Remove ${p.name}?`, "This removes the account and any requests that are still waiting.", "Remove friend", async () => { await api("DELETE", "friends/" + p.id); show(); }); } }, "Remove friend"))));
     } }, "Edit"), h("button", { onclick: put({ active: !p.active }, p.active ? `${p.name} is blocked.` : `${p.name} can log in again.`) }, p.active ? "Block" : "Unblock"));

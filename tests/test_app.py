@@ -4,11 +4,13 @@ import hmac
 import http.server
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 
 import httpx
@@ -112,7 +114,7 @@ def test_overview_and_downloads(owner):
     assert ["DROP", 73, {"removeFromClient": "true", "blocklist": "true", "skipRedownload": "false"}] in log("sonarr")
 
 
-def test_library(owner):
+def test_library(owner, world):
     states = {t["title"]: t["state"] for t in owner.get("/api/library/series").json()}
     assert states == {"Lighthouse North": "available", "The Tide Tables": "partial", "Polder": "partial",
                       "Night Ferry": "unreleased", "103 Doors": "wanted"}
@@ -127,6 +129,8 @@ def test_library(owner):
     owner.put("/api/library/series/3/season/2", json={"on": False})
     r = owner.post("/api/library/film", json={"ref": "tmdb:602", "profile": 7})
     assert log("radarr")[-1][1:] == ["Tidal Post", {"monitor": "movieOnly", "searchForMovie": True}, 7, "/data/movie"]
+    with closing(sqlite3.connect(Path(world["CONFIG_DIR"]) / "huisbios.db")) as db:         # for the notification
+        assert db.execute("SELECT user_id, kind FROM added WHERE ref='tmdb:602'").fetchall() == [(1, "film")]
     assert owner.delete(f"/api/library/film/{r.json()['id']}").status_code == 200
     assert log("radarr")[-1][2] is False        # files stay unless asked otherwise
     m = owner.get("/api/missing").json()

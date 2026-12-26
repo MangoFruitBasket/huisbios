@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">Thuisbios</string>
-    <string name="friends">Requests</string>
-    <string name="admin">Admin</string>
     <string name="offline">Can\'t reach Thuisbios. Check your internet connection.</string>
     <string name="retry">Try again</string>
     <string name="away">The admin part works at home or with Tailscale on.</string>
@@ -23,4 +21,8 @@
     <string name="why_refused">The server is there, but Thuisbios doesn\'t answer on this port.</string>
     <string name="why_name">This name is unknown on this network. Use the number address instead.</string>
     <string name="why_other">Something else answers here, not your Thuisbios.</string>
+    <plurals name="seasons">
+        <item quantity="one">%1$s, season %2$s</item>
+        <item quantity="other">%1$s, seasons %2$s</item>
+    </plurals>
 </resources>

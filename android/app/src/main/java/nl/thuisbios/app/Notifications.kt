@@ -29,7 +29,8 @@ class Notifications : PushService() {
     override fun onMessage(message: PushMessage, instance: String) {
         if (!message.decrypted) return
         val m = try { JSONObject(message.content.decodeToString()) } catch (e: Exception) { return }
-        show(this, m.optString("what"), m.optString("title"), m.optString("who"), m.optString("reason"), m.optInt("id"))
+        show(this, m.optString("what"), m.optString("title"), m.optString("who"), m.optString("reason"), m.optInt("id"),
+            m.optJSONArray("seasons")?.let { a -> List(a.length()) { a.getInt(it) } }.orEmpty())
     }
 
     override fun onRegistrationFailed(reason: FailedReason, instance: String) { Log.w("Thuisbios", "no notifications: $reason") }
@@ -42,19 +43,21 @@ class Notifications : PushService() {
         fun prepare(c: Context) = c.getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, c.getString(R.string.channel), NotificationManager.IMPORTANCE_DEFAULT))
 
-        fun show(c: Context, what: String, title: String, who: String, reason: String, id: Int) {
+        fun show(c: Context, what: String, title: String, who: String, reason: String, id: Int, seasons: List<Int>) {
             val (head, text) = when (what) {
                 "accepted" -> c.getString(R.string.accepted) to title
                 // the reason is on the first line, so it can be read without opening anything
                 "declined" -> c.getString(R.string.declined) to if (reason.isBlank()) title else "$title: $reason"
-                "ready" -> c.getString(R.string.ready) to title
+                "ready" -> c.getString(R.string.ready) to if (seasons.isEmpty()) title
+                    else c.resources.getQuantityString(R.plurals.seasons, seasons.size, title, seasons.joinToString())
                 "asked" -> c.getString(R.string.asked) to c.getString(R.string.asked_text, who, title)
                 else -> return
             }
             prepare(c)
             val open = Intent(c, MainActivity::class.java).putExtra(ADMIN, what == "asked")
             // one per request and side, so "ready" replaces "accepted"
-            val slot = id * 2 + if (what == "asked") 1 else 0
+            // what an admin added has a number below zero, and each season its own
+            val slot = if (id < 0) id * 1000 - (seasons.firstOrNull() ?: 0) else id * 2 + if (what == "asked") 1 else 0
             c.getSystemService(NotificationManager::class.java).notify(slot, Notification.Builder(c, CHANNEL)
                 .setSmallIcon(R.drawable.note).setColor(c.getColor(R.color.ticket)).setContentTitle(head).setContentText(text)
                 .setStyle(Notification.BigTextStyle().bigText(text)).setAutoCancel(true)

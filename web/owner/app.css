@@ -8,8 +8,10 @@
 .side nav a[aria-current] { background: var(--seat); color: var(--screen); }
 .count { background: var(--ticket); color: var(--ink); border-radius: 1rem; padding: 0 .5rem; font-size: .85rem; line-height: 1.5rem; min-width: 1.5rem; text-align: center; }
 .page { padding: 1.5rem clamp(1rem, 3vw, 2.5rem) 4rem; max-width: 80rem; min-width: 0; }
-.mast { min-height: 4.75rem; }
-.top { flex: 1 1 14rem; max-width: 34rem; margin-right: auto; }
+/* the search starts where the page below it does */
+.mast { min-height: 4.75rem; display: grid; grid-template-columns: calc(11.75rem + clamp(1.5rem, 3vw, 2.5rem)) minmax(0, 34rem) 1fr; column-gap: 0; justify-items: start; }
+.top { width: 100%; } .mast > button { justify-self: end; }
+.in-app .mast { grid-template-columns: minmax(0, 34rem) 1fr; }
 .halves { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 0 2.5rem; }
 
 /* The week as a cinema programme: day on the left, what plays on the right */
@@ -38,9 +40,9 @@ code.link { display: block; background: var(--night); padding: .75rem; border-ra
 @media (max-width: 52rem) {
   .frame { display: block; }
   .side { position: fixed; inset: auto 0 0; height: auto; padding: .25rem .25rem calc(.25rem + env(safe-area-inset-bottom)); z-index: 5; border-top: 1px solid var(--seat); }
-  .mast { padding-inline: 1rem; }
+  .mast, .in-app .mast { padding-inline: 1rem; grid-template-columns: minmax(0, 1fr); row-gap: 1.4rem; padding-bottom: 1.25rem; }
+  .in-app .mast { padding-bottom: 0; }
   .mast > button { display: none; }
-  .top { flex-basis: 100%; max-width: none; }
   .side nav { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0; }
   .side nav .extra { display: none; }
   .side nav.open { grid-auto-flow: row; }

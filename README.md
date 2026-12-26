@@ -138,16 +138,19 @@ The app follows the phone's language: Dutch or English.
 The folder `android` has an app for you and your friends. It shows the friends app, and sends a notification when a
 request is accepted, declined or ready to watch. An invitation link opens in the app, if it was installed first.
 
-For yourself it has the admin part too, with a notification for every new request:
+For yourself it has the admin part too. The app shows that whenever it can be reached, and the friends app otherwise. You also
+get a notification for every new request, and when something you added yourself is ready: for series once per season.
 
 1. Invite yourself as a friend, then tick "Admin" under Requests, Friends, Edit.
 2. Check the addresses under Settings, `Admin part in the Android app`. With Tailscale, add the address your server has there.
+
+What you add with the login you made first is told to the account you made admin first.
 
 A friend can be admin in the same way, and can then do everything you can. They need to be on your wifi or reach your
 server over a VPN. With Tailscale, share only the server and give shared users only port 8700.
 
 The admin part keeps its own login and port 8700 stays closed: the app shows it only when the phone can reach that address
-itself, at home or over a VPN. Your server has to prove who it is first, so another device with the same address on another
+itself, at home or over a VPN, and takes your login along between those addresses. Your server has to prove who it is first, so another device with the same address on another
 network gets nothing. The notifications come from Google's push service, encrypted, so they also arrive without the VPN.
 
 Build it with your own address and key. Keep both out of this folder, and never lose the key: without it nobody can update.

@@ -24,6 +24,7 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from .diary import note
+from .connectors import ConnectorError
 from .store import Store
 
 SERVICE = "https://fcm.googleapis.com/"     # nothing else, or a friend could make this server call any address
@@ -89,6 +90,7 @@ class Push:
         self.key = ec.derive_private_key(int.from_bytes(unb64(saved)), CURVE)
         self.public = b64(point(self.key.public_key()))
         requests.push = self
+        self.main_admin()
 
     # the phones
     def add(self, session: str, endpoint: str, p256dh: str, auth: str) -> None:
@@ -102,6 +104,15 @@ class Push:
         if not addresses or not self.store.one("SELECT 1 FROM admins WHERE user_id=?", user_id):
             return None
         return {"addresses": addresses, "key": self.home_key()}
+
+    def main_admin(self) -> int | None:
+        """The owner's login has no phone of its own. Its notifications go to the first account that was made admin."""
+        admins = [a["user_id"] for a in self.store.all("SELECT user_id FROM admins")]
+        now = self.store.get("main_admin")
+        if now not in admins:           # never guess between several people
+            now = admins[0] if len(admins) == 1 else None
+            self.store.put("main_admin", now)
+        return now
 
     def home_key(self) -> str:
         key = self.store.get("home_key")
@@ -174,6 +185,39 @@ class Push:
     def declined(self, request_id: int, reason: str) -> None:
         self.tell(request_id, "declined", reason=reason)
 
+    def added(self, user: dict, kind: str, ref: str) -> None:
+        """An admin added this in the admin part, without a request."""
+        self.store.run("INSERT OR REPLACE INTO added (user_id,kind,ref,created) VALUES (?,?,?,?)", user["id"], kind, ref, time.time())
+
+    async def look_added(self) -> None:
+        """A film is told once. A series stays: each season is told once, when all of it that was on TV is there."""
+        rows = self.store.all("SELECT a.*, u.role FROM added a JOIN users u ON u.id=a.user_id")
+        for kind in {r["kind"] for r in rows}:
+            try:
+                known = {t.ref: t for t in await self.requests.hub.titles(kind)}
+            except ConnectorError:
+                continue
+            for r in (r for r in rows if r["kind"] == kind):
+                t, told, more = known.get(r["ref"]), json.loads(r["told"]), {}
+                if not t:
+                    if time.time() - r["created"] > 600:            # removed again
+                        self.store.run("DELETE FROM added WHERE id=?", r["id"])
+                    continue
+                if kind == "series":
+                    new = [s["number"] for s in t.seasons if s["number"] and s["number"] not in told and s["have"]
+                           and (s["have"] >= s["total"] or t.have >= t.total)]
+                    if not new:
+                        continue
+                    more = {"seasons": new}
+                    self.store.run("UPDATE added SET told=? WHERE id=?", json.dumps(told + new), r["id"])
+                elif t.state == "available":
+                    self.store.run("DELETE FROM added WHERE id=?", r["id"])
+                else:
+                    continue
+                self.spread(self.store.all("SELECT f.* FROM phones f JOIN sessions s ON s.token=f.session WHERE s.expires>? AND s.user_id=?",
+                                           time.time(), self.main_admin() if r["role"] == "owner" else r["user_id"]),
+                            {"what": "ready", "title": t.title, "id": -r["id"]} | more)
+
     async def look(self) -> None:
         """Is something that was accepted ready by now?"""
         if not self.store.one("SELECT 1 FROM requests r LEFT JOIN told t ON t.request_id=r.id "
@@ -195,6 +239,7 @@ class Push:
         while True:
             try:
                 await self.look()
+                await self.look_added()
             except Exception as e:
                 note.failed("notifications", e)
             await asyncio.sleep(120)
