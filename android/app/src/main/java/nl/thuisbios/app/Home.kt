@@ -7,6 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.unifiedpush.android.connector.UnifiedPush
 import java.io.IOException
+import java.io.OutputStream
 import java.net.ConnectException
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
@@ -60,13 +61,32 @@ object Home {
         }
         val admin = answer.optJSONObject("admin")
         prefs(c).edit().putString("addresses", admin?.getJSONArray("addresses")?.toString())
-            .putString("key", admin?.getString("key")).apply()
+            .putString("key", admin?.getString("key"))
+            .putInt("newest", answer.optJSONObject("app")?.optInt("code") ?: 0)
+            .putString("newest_name", answer.optJSONObject("app")?.optString("name")).apply()
         try {
             // always Google's service through our own app; the server doesn't accept another one
             UnifiedPush.saveDistributor(c, c.packageName)
             UnifiedPush.register(c, vapid = answer.getString("key"))
         } catch (e: Exception) {
             Log.w("Thuisbios", "no notifications", e)
+        }
+    }
+
+    /** The name of a newer version of this app that the server has, such as "1.5". */
+    fun newer(c: Context): String? = prefs(c).run { if (getInt("newest", 0) > BuildConfig.VERSION_CODE) getString("newest_name", null) else null }
+
+    fun newVersion(to: OutputStream) {
+        val web = URL("${BuildConfig.SERVER}/api/app").openConnection() as HttpURLConnection
+        try {
+            web.connectTimeout = 10_000
+            web.readTimeout = 20_000
+            web.instanceFollowRedirects = false
+            web.setRequestProperty("Cookie", login() ?: throw Refused(401))
+            if (web.responseCode != 200) throw Refused(web.responseCode)
+            web.inputStream.use { it.copyTo(to) }
+        } finally {
+            web.disconnect()
         }
     }
 

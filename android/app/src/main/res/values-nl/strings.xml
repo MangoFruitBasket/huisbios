@@ -20,6 +20,10 @@
     <string name="why_refused">De server is er, maar Thuisbios antwoordt niet op deze poort.</string>
     <string name="why_name">Deze naam is onbekend op dit netwerk. Gebruik het adres met cijfers.</string>
     <string name="why_other">Hier antwoordt iets anders, niet jouw Thuisbios.</string>
+    <string name="update">Versie %1$s staat klaar. Tik om bij te werken.</string>
+    <string name="update_loading">Versie %1$s wordt gedownload…</string>
+    <string name="update_installing">Bezig met installeren. De app sluit als het klaar is, open hem daarna opnieuw.</string>
+    <string name="update_failed">Bijwerken is niet gelukt. Tik om het opnieuw te proberen.</string>
     <plurals name="seasons">
         <item quantity="one">%1$s, seizoen %2$s</item>
         <item quantity="other">%1$s, seizoenen %2$s</item>

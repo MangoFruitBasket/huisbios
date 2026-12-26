@@ -21,6 +21,10 @@
     <string name="why_refused">The server is there, but Thuisbios doesn\'t answer on this port.</string>
     <string name="why_name">This name is unknown on this network. Use the number address instead.</string>
     <string name="why_other">Something else answers here, not your Thuisbios.</string>
+    <string name="update">Version %1$s is ready. Tap to update.</string>
+    <string name="update_loading">Downloading version %1$s…</string>
+    <string name="update_installing">Installing. The app closes when it\'s done, so open it again after that.</string>
+    <string name="update_failed">Updating didn\'t work. Tap to try again.</string>
     <plurals name="seasons">
         <item quantity="one">%1$s, season %2$s</item>
         <item quantity="other">%1$s, seasons %2$s</item>

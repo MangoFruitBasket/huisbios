@@ -103,7 +103,7 @@ def notified(text):
 
 def main():
     folder = tempfile.mkdtemp()
-    env = os.environ | {"CONFIG_DIR": folder, "OWNER_PORT": "28700", "FRIENDS_PORT": "28701", "DOWNLOADS": tempfile.mkdtemp(), "IP_CHECK": ""}
+    env = os.environ | {"CONFIG_DIR": folder, "OWNER_PORT": "28700", "FRIENDS_PORT": "28701", "DOWNLOADS": tempfile.mkdtemp(), "IP_CHECK": "", "APP_FILE": folder + "/app.bin"}
     procs = [subprocess.Popen([sys.executable, "-m", m], env=env) for m in ("tests.fakes", "server")]
     try:
         run(folder)
@@ -293,6 +293,40 @@ def run(folder):
     assert not on_admin(), "switched during a search"
     js(28701, "document.querySelector('.find input').value = ''")
     until("switches when the search is closed", on_admin, 90)
+
+    # two new versions, the way the server brings them
+    for n, folder_of in enumerate(sys.argv[2:]):
+        name = f"{90 + n}.0"
+        subprocess.run([sys.executable, "tools/pack_app.py", folder_of, folder + "/code", folder + "/app.bin"], check=True)
+        ok(owner.put("/api/friends/app", json={"code": Path(folder + "/code").read_text()}))
+        shell("input keyevent HOME")
+        time.sleep(3)
+        shell(start)
+        offer = f"Version {name} is ready. Tap to update."
+        until(f"version {name} is offered", lambda: offer in screen())
+        shot(f"9-update-{n}")
+        tap(offer)
+        asked = []
+
+        def installed():
+            if f"versionName={name}" in shell(f"dumpsys package {APP}"):
+                return True
+            now = screen()
+            for text in ("Allow from this source", "Settings", "Update"):
+                if f'text="{text}"' in now:
+                    asked.append(text)
+                    shot(f"9-update-{n}-{len(asked)}")
+                    tap(text)
+                    if text.startswith("Allow"):
+                        time.sleep(1)
+                        shell("input keyevent BACK")
+                    break
+            time.sleep(2)
+        until(f"version {name} is installed", installed, 120)
+        print("Android asked:", asked)
+        shell(start)
+        until("still logged in", lambda: on_admin() and js(28700, "!!document.querySelector('nav')"), 60)
+        assert "Tap to update" not in screen()
 
 
 main()

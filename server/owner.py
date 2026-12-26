@@ -129,6 +129,10 @@ class Addresses(BaseModel):
     urls: list[Annotated[str, Field(max_length=300)]] = Field(max_length=4)
 
 
+class AppCode(BaseModel):
+    code: str = Field(max_length=100)
+
+
 JobId = Annotated[str, PathParam(pattern=r"^[0-9a-f]{12}$")]
 Hash = Annotated[str, PathParam(pattern=r"^[0-9a-f]{40}$")]
 
@@ -614,7 +618,8 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         people = store.all("SELECT id,name,active,auto_approve,weekly_limit,id IN (SELECT user_id FROM admins) admin FROM users WHERE role='friend' ORDER BY name")
         return {"people": [p | {"used": requests.used(p["id"])} for p in people],
                 "invites": store.all("SELECT * FROM invites ORDER BY expires DESC"),
-                "url": store.get("friends_url", ""), "admin_addresses": store.get("admin_addresses", [])}
+                "url": store.get("friends_url", ""), "admin_addresses": store.get("admin_addresses", []),
+                "app": {"there": push.app.there(), "version": (push.app.about() or {}).get("name")}}
 
     @app.post("/api/friends/invite", dependencies=[me])
     async def invite(body: Invite):
@@ -639,6 +644,15 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         if not all(map(private, urls)):
             raise HTTPException(422, "Enter an address inside your home or of Tailscale, like http://192.168.1.10:8700. The admin part must not be on the internet.")
         store.put("admin_addresses", urls)
+
+    @app.put("/api/friends/app", dependencies=[me])
+    async def app_code(body: AppCode):
+        if not push.app.there():
+            raise HTTPException(422, "This version of the server has no app update in it. Update the server first.")
+        try:
+            push.app.use(body.code)
+        except ValueError:
+            raise HTTPException(422, "This isn't the right code. Copy it again, without anything around it.") from None
 
     @app.get("/api/here/{nonce}")
     async def here(nonce: Annotated[str, PathParam(pattern=r"^[0-9a-f]{32}$")]):

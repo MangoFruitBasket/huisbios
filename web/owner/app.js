@@ -583,12 +583,21 @@ async function releases(kind, id, where, name) {
     box.replaceChildren(...errors(wrong).filter(Boolean), rows.length ? h(".row.filters", {}, both && type, order) : "", list); draw();
   } catch (e) { box.replaceChildren(h("p.note", {}, e.message)); }
 }
+function appUpdates(a) {
+  const code = h("input", { type: "password", autocomplete: "off", required: true });
+  return h(".stack", {}, h("h3", {}, "App updates"),
+    a.version ? h("p.dim", {}, `Phones with an older version are offered ${a.version}. New versions come along when you update the server.`)
+      : !a.there ? h("p.dim", {}, "This version of the server has no app update in it.")
+      : [h("p.dim", {}, "Enter the code you got with the app. You do this once. After that, new versions of the app come along when you update the server."),
+        h("form.row", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "friends/app", { code: code.value }); toast("The app can update itself now."); show(); } catch (x) { lost(x); } } },
+          h("label.grow", {}, "Update code", code), h("button", {}, "Save code"))]);
+}
 function adminPart(f) {
   const [near, far] = f.admin_addresses.concat("", ""), home = h("input", { value: near || location.origin, inputMode: "url" }), away = h("input", { value: far, inputMode: "url", placeholder: "http://100.101.102.103:8700" });
-  return h("section", {}, h("h2", {}, "Admin part in the Android app"), h("p.dim", {}, "The app shows it only when it can reach one of these addresses, so at home or over your VPN. Who may see it is under Requests, Friends, Edit."),
+  return h("section.stack", {}, h("h2", {}, "Admin part in the Android app"), h("p.dim", {}, "The app shows it only when it can reach one of these addresses, so at home or over your VPN. Who may see it is under Requests, Friends, Edit."),
     h("form.row", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "friends/admin", { urls: [home.value, away.value] }); toast("Addresses saved."); show(); } catch (x) { lost(x); } } },
       h("label.grow", {}, "Address at home", home), h("label.grow", {}, "Tailscale address (optional)", away), h("button", {}, "Save addresses")),
-    !near && h("p.small", {}, "Not saved yet."));
+    !near && h("p.small", {}, "Not saved yet."), appUpdates(f.app));
 }
 function friend(p) {
   const put = (body, text) => act(async () => { await api("PUT", "friends/" + p.id, body); show(); }, text);

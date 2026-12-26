@@ -25,6 +25,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from .diary import note
 from .connectors import ConnectorError
+from .phoneapp import PhoneApp
 from .store import Store
 
 SERVICE = "https://fcm.googleapis.com/"     # nothing else, or a friend could make this server call any address
@@ -89,6 +90,7 @@ class Push:
             store.put("push_key", saved := b64(ec.generate_private_key(CURVE).private_numbers().private_value.to_bytes(32)))
         self.key = ec.derive_private_key(int.from_bytes(unb64(saved)), CURVE)
         self.public = b64(point(self.key.public_key()))
+        self.app = PhoneApp(store)
         requests.push = self
         self.main_admin()
 

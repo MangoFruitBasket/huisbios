@@ -162,6 +162,10 @@ THUISBIOS_KEY_PASSWORD=... ./gradlew -Pthuisbios.server=https://YOUR-ADDRESS -Pt
 
 With another key, change the fingerprint in `server/friends.py` too. For a new version, raise `versionCode`.
 
+Phones that have the app get new versions from your server. `python tools/pack_app.py android/app/build/outputs/apk/release
+/path/to/update-code.txt` puts the app in `server/app.bin`, encrypted, because it holds your address. Enter that code once
+under Settings, `App updates`. Keep it with the signing key.
+
 ## Update and back up
 
 - Update: `docker compose pull && docker compose up -d`. Every change on the `main` branch is tested,

@@ -96,7 +96,15 @@ def build(store: Store, hub: Hub, requests: Requests, push: Push):
 
     @app.get("/api/phone")
     async def phone(user: dict = Depends(door.user)):
-        return {"key": push.public, "admin": push.admin(user["id"])}
+        return {"key": push.public, "admin": push.admin(user["id"]), "app": push.app.about()}
+
+    @app.get("/api/app", dependencies=[Depends(door.user)])
+    async def new_version():
+        """The Android app itself, for a phone that has an older one."""
+        newest = push.app.newest()
+        if not newest:
+            raise HTTPException(404, "There is no new version.")
+        return Response(newest[1], media_type="application/vnd.android.package-archive")
 
     @app.post("/api/phone")
     async def add_phone(body: Phone, request: Request, user: dict = Depends(door.user)):

@@ -10,12 +10,14 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from base64 import urlsafe_b64encode
 from contextlib import closing
 from pathlib import Path
 
 import httpx
 import pytest
 
+from server.phoneapp import lock
 from server.store import Store, digest
 from tests.fakes import KEY, PORTS
 from tests.news import News, certificate, post
@@ -37,7 +39,7 @@ def log(name):
 def world(tmp_path_factory):
     news, downloads, series = (tmp_path_factory.mktemp(n) for n in ("news", "downloads", "series"))
     guide = f"http://127.0.0.1:{PORTS['guide']}"
-    env = os.environ | {"CONFIG_DIR": str(tmp_path_factory.mktemp("config")), "OWNER_PORT": "28700", "FRIENDS_PORT": "28701", "DOWNLOADS": str(downloads),
+    env = os.environ | {"CONFIG_DIR": str(tmp_path_factory.mktemp("config")), "OWNER_PORT": "28700", "FRIENDS_PORT": "28701", "APP_FILE": str(tmp_path_factory.mktemp("app") / "app.bin"), "DOWNLOADS": str(downloads),
                         "SSL_CERT_FILE": str(certificate(news)), "NEWS": str(news),
                         "SERIES_DIR": str(series), "TVMAZE_URL": guide, "XEM_URL": guide + "/map", "IP_CHECK": f"http://127.0.0.1:{PORTS['prowlarr']}/_ip", "DUCKDNS_URL": f"http://127.0.0.1:{PORTS['prowlarr']}/_duck",
                         "SITE_LISTS": f"http://127.0.0.1:1/x http://127.0.0.1:{PORTS['prowlarr']}/_sites.zip"}
@@ -271,6 +273,26 @@ def test_friend_as_admin(owner):
     owner.put(f"/api/friends/{pid}", json={"admin": False})         # out at once
     assert c.get("/api/overview").status_code == 401 and login(client(OWNER)) == 401
     assert fay.get("/api/requests").status_code == 200
+
+
+def test_app_update(owner, world):
+    file, code, other = Path(world["APP_FILE"]), *(urlsafe_b64encode(bytes([n]) * 32).decode().rstrip("=") for n in (1, 2))
+    gil = friend(owner, "Gil")
+    state = lambda: owner.get("/api/friends").json()["app"]
+    put = lambda c: owner.put("/api/friends/app", json={"code": c}).status_code
+    assert state() == {"there": False, "version": None} and put(code) == 422
+    file.write_bytes(lock({"code": 6, "name": "1.5"}, b"PK\n\x00app", code))
+    assert b"1.5" not in file.read_bytes()
+    assert [put(c) for c in (other, "x", "\u00e9" * 43, "")] == [422] * 4 and gil.get("/api/phone").json()["app"] is None
+    assert gil.get("/api/app").status_code == 404
+    assert put(f" {code}\n") == 200 and state() == {"there": True, "version": "1.5"}
+    assert gil.get("/api/phone").json()["app"] == {"code": 6, "name": "1.5"} and gil.get("/api/app").content == b"PK\n\x00app"
+    assert client(FRIENDS).get("/api/app").status_code == 401
+    file.write_bytes(lock({"code": 7, "name": "1.6"}, b"PK", code))      # a server update, with the same code
+    assert gil.get("/api/phone").json()["app"]["code"] == 7
+    assert code not in owner.get("/api/log").text
+    file.unlink()
+    assert gil.get("/api/phone").json()["app"] is None
 
 
 def test_logins_from_before_admins(tmp_path):

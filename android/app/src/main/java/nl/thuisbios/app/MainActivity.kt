@@ -50,6 +50,7 @@ class MainActivity : Activity() {
     private lateinit var pages: FrameLayout
     private lateinit var problem: View
     private lateinit var missing: TextView      // for an admin: why this is the friends part
+    private lateinit var update: TextView       // there is a new version of the app
     private var problems = emptyList<Pair<String, Int>>()
     private var admin: WebView? = null
     @Volatile private var adminLoaded: String? = null
@@ -123,6 +124,8 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network)
+        Update.changed = { main.post { offer() } }
+        offer()
         fresh = SystemClock.elapsedRealtime() - left > 60_000
         login = null                // asks the server again who this is
         look()
@@ -133,6 +136,7 @@ class MainActivity : Activity() {
         super.onStop()
         getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network)
         main.removeCallbacks(watch)
+        Update.changed = null
         networks++
         home = null
         left = SystemClock.elapsedRealtime()
@@ -162,7 +166,7 @@ class MainActivity : Activity() {
                 touched = 0
                 if (now == null) { Home.forget(this@MainActivity); home = null; problems = emptyList(); misses = 9; settle() }
                 else {
-                    work.execute { Home.refresh(applicationContext, now); main.post { look() } }
+                    work.execute { Home.refresh(applicationContext, now); main.post { look(); offer() } }
                 }
             } else if (beat++ % 5 == 0 || home == null && onAdmin) look()
             else if (home != null && !onAdmin) toAdmin()
@@ -250,6 +254,17 @@ class MainActivity : Activity() {
         problem.visibility = if (failed[if (onAdmin) admin else friends] == true) View.VISIBLE else View.GONE
     }
 
+    private fun offer() {
+        val name = Home.newer(this)
+        update.visibility = if (name == null) View.GONE else View.VISIBLE
+        update.text = when (Update.state) {
+            Update.State.NONE -> getString(R.string.update, name)
+            Update.State.LOADING -> getString(R.string.update_loading, name)
+            Update.State.INSTALLING -> getString(R.string.update_installing)
+            Update.State.FAILED -> getString(R.string.update_failed)
+        }
+    }
+
     /** Which address was tried, and what happened there. */
     private fun explain() {
         val text = problems.joinToString("\n\n") { (address, why) -> address + "\n" + getString(why) }
@@ -263,16 +278,18 @@ class MainActivity : Activity() {
     private fun toast(text: Int) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
     private fun build() {
-        missing = TextView(this).apply {
-            setText(R.string.missing_why)
+        fun strip(color: Int, tapped: () -> Unit) = TextView(this).apply {
             visibility = View.GONE
             gravity = Gravity.CENTER
             textSize = 13f
             minHeight = dp(48)
-            setTextColor(getColor(R.color.dim))
+            setPadding(dp(16), dp(6), dp(16), dp(6))
+            setTextColor(getColor(color))
             setBackgroundColor(getColor(R.color.wall))
-            setOnClickListener { explain() }
+            setOnClickListener { tapped() }
         }
+        missing = strip(R.color.dim) { explain() }.apply { setText(R.string.missing_why) }
+        update = strip(R.color.ticket) { Update.start(this) }
         friends = web(true)
         problem = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -298,6 +315,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(getColor(R.color.night))
             addView(header, LinearLayout.LayoutParams(MATCH_PARENT, dp(60)))
+            addView(update, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(missing, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(pages, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         }
