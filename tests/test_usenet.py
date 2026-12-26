@@ -67,6 +67,9 @@ def test_normal(world, tmp_path):
     bodies = sum(1 for w, _ in world.main.asked if w == "BODY")
     needed = sum(len(f.segments) for f in nzbfile.parse(data).files if f.blocks in (None, 0))
     assert bodies == needed and sum(1 for w, _ in world.main.asked if w == "STAT") > needed      # repair files were checked, not downloaded
+    end = time.monotonic() + 5              # cleaning up comes just after "done"
+    while (e.store / j["id"] / "data").exists() and time.monotonic() < end:
+        time.sleep(.02)
     assert not (e.store / j["id"] / "data").exists()
 
 
