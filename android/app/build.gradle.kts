@@ -33,6 +33,14 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "keep.pro")
             signingConfig = signingConfigs.findByName("own")
+            buildConfigField("boolean", "TESTING", "false")
+        }
+        debug { buildConfigField("boolean", "TESTING", "true") }
+        // the same as release, but a computer can look into the pages; for test/phone.py
+        create("tryout") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            buildConfigField("boolean", "TESTING", "true")
         }
     }
     compileOptions {

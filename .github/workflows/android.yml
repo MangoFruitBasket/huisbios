@@ -34,11 +34,11 @@ jobs:
       - name: Build
         run: |
           pip install -r requirements.txt websocket-client
-          cd android && ./gradlew -q -Pthuisbios.server=http://10.0.2.2:28701 testDebugUnitTest assembleDebug
+          cd android && ./gradlew -q -Pthuisbios.server=http://10.0.2.2:28701 testDebugUnitTest lintRelease assembleTryout
       - name: On a phone
         run: |
           timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
-          python android/test/phone.py android/app/build/outputs/apk/debug/app-debug.apk
+          python android/test/phone.py android/app/build/outputs/apk/tryout/app-tryout.apk
       - uses: actions/upload-artifact@v7
         if: always()
         with:

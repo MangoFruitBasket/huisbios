@@ -1,6 +1,6 @@
 """The app on an emulator, against the real server with stand-ins behind it. Run from the main folder:
 
-    python android/test/phone.py path/to/app-debug.apk        (built with -Pthuisbios.server=http://10.0.2.2:28701)
+    python android/test/phone.py path/to/app-tryout.apk       (built with -Pthuisbios.server=http://10.0.2.2:28701)
 
 Leaves screenshots in the folder `screens`. Notifications really go through Google, so the emulator needs an image with Google's services.
 """

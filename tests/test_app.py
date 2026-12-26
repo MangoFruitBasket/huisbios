@@ -222,6 +222,7 @@ def test_phone(owner):
     """The Android app: notifications, and the admin part for an account of the owner only."""
     eve = friend(owner, "Eve")
     assert client(FRIENDS).get("/api/phone").status_code == 401
+    assert client(FRIENDS).get("/.well-known/assetlinks.json").json()[0]["target"]["package_name"] == "nl.thuisbios.app"
     got = eve.get("/api/phone").json()
     assert got["admin"] is None
     good = {"endpoint": "https://fcm.googleapis.com/fcm/send/abc:123", "p256dh": got["key"], "auth": "BTBZMqHH6r4Tts7J_aSIgg"}

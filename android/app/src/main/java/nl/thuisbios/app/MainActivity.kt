@@ -82,6 +82,7 @@ class MainActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         Notifications.prepare(this)
+        if (BuildConfig.TESTING) WebView.setWebContentsDebuggingEnabled(true)
         build()
         if (Build.VERSION.SDK_INT >= 33)
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { back() }
@@ -357,6 +358,7 @@ class MainActivity : Activity() {
         }
     }
 
+    @SuppressLint("GestureBackNavigation")
     @Deprecated("Before Android 13")
     override fun onBackPressed() = back()
 

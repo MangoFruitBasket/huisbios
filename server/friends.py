@@ -20,6 +20,11 @@ from .store import Store, digest
 from .web import NAME, Door, Limiter, base_app
 
 
+# With this Android opens your invitation links in the app. The fingerprint of the key the app is signed with; it isn't secret.
+APP = {"namespace": "android_app", "package_name": "nl.thuisbios.app",
+       "sha256_cert_fingerprints": ["2C:D2:1C:99:AF:08:94:82:04:19:B8:DC:4D:E9:B8:15:C7:C7:D7:7A:C7:9C:82:89:4E:81:26:44:3F:C5:89:F4"]}
+
+
 class Join(BaseModel):
     code: str = Field(max_length=60)
     name: Name
@@ -85,6 +90,10 @@ def build(store: Store, hub: Hub, requests: Requests, push: Push):
         door.enter(request, response, uid)
 
     # for the Android app
+    @app.get("/.well-known/assetlinks.json")
+    async def links():
+        return [{"relation": ["delegate_permission/common.handle_all_urls"], "target": APP}]
+
     @app.get("/api/phone")
     async def phone(user: dict = Depends(door.user)):
         return {"key": push.public, "admin": push.admin(user["id"])}

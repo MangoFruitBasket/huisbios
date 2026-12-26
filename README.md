@@ -133,6 +133,29 @@ is made so other providers can be added. Give your own subdomain a CNAME record 
 
 The app follows the phone's language: Dutch or English.
 
+## Android app
+
+The folder `android` has an app for you and your friends. It shows the friends app, and sends a notification when a
+request is accepted or ready to watch. An invitation link opens in the app, if it was installed first.
+
+For yourself it has the admin part too, with a notification for every new request:
+
+1. Invite yourself as a friend, then tick "This is my own account" under Requests, Friends, Edit.
+2. Check the addresses under Settings, `Admin part in the Android app`. With Tailscale, add the address your server has there.
+
+The admin part keeps its own login and port 8700 stays closed: the app shows it only when the phone can reach that address
+itself, at home or over a VPN. Your server has to prove who it is first, so another device with the same address on another
+network gets nothing. The notifications come from Google's push service, encrypted, so they also arrive without the VPN.
+
+Build it with your own address and key. Keep both out of this folder, and never lose the key: without it nobody can update.
+
+```
+cd android
+THUISBIOS_KEY_PASSWORD=... ./gradlew -Pthuisbios.server=https://YOUR-ADDRESS -Pthuisbios.key=/path/to/thuisbios.jks assembleRelease
+```
+
+With another key, change the fingerprint in `server/friends.py` too. For a new version, raise `versionCode`.
+
 ## Update and back up
 
 - Update: `docker compose pull && docker compose up -d`. Every change on the `main` branch is tested,
