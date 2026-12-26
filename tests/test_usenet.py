@@ -151,11 +151,12 @@ def test_without_a_check_beforehand(world, tmp_path, monkeypatch):
     from server.usenet.client import Usenet
     e = world.engine
     monkeypatch.setattr(e, "precheck", False)
-    files = upload(world, tmp_path, rar=("-v200k",), par2=("-r5", "-s20000"))
+    # large enough to see that it stops on the way
+    files = upload(world, tmp_path, rar=("-v400k",), par2=("-r5", "-s100000"), content=random.Random(8).randbytes(16_000_000))
     asked = lambda what: sum(w == what for w, _ in world.main.asked)
     world.main.asked.clear()
     assert finish(e, e.add(post([world.main], files), "Straight away", "manual"))["state"] == "done" and not asked("STAT")
-    gone = [(f.name, p) for f in files[:6] if f.suffix == ".rar" for p in (1, 2)]
+    gone = [(f.name, p) for f in files if f.suffix == ".rar" for p in (1, 2)]
     data = post([world.main], files, missing=gone)
     world.main.asked.clear()
     world.main.delay = .02
