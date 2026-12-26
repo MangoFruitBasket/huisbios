@@ -539,6 +539,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
             lines.extend(["", f"== {title}", *(json.dumps(r, ensure_ascii=False, default=str) for r in rows)])
         await part("NZB downloader", usenet.ask("GET", "/status"))
         await part("NZB downloads", usenet.ask("GET", "/jobs"))
+        await part("Downloads of the other apps", hub.downloads())
         if (await vpn.status())["state"] == "on":
             await part("Torrent client", vpn.ask("GET", "/status"))
             await part("Torrents", vpn.ask("GET", "/torrents"))

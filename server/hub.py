@@ -144,14 +144,11 @@ class Hub:
                 "errors": [q["error"] for q in queues if not q["ok"] and q["connected"]]}
 
     async def elsewhere(self) -> dict | None:
-        """What a downloader of your own is busy with. The NZB page only has what Thuisbios downloads itself."""
+        """What downloaders of your own are busy with, or have ready for Radarr or Sonarr. The NZB page only has what Thuisbios downloads itself."""
         async def look():
-            d = self.use("downloader")
-            return {"client": d.label, "count": len(await d.downloads())}
-        async def safe():
-            found = await outcome(look)
-            return found["data"] if found["ok"] and found["data"]["count"] else None
-        return await self.cached("elsewhere", 10, safe)
+            rows = [r for r in (await self.downloads())["rows"] if r.get("client") not in (None, "", "NZB", "Torrents")]
+            return {"client": " and ".join(sorted({r["client"] for r in rows})), "count": len(rows)} if rows else None
+        return await self.cached("elsewhere", 10, look)
 
     async def calendar(self, days: int, back: int = 0) -> dict:
         now = datetime.now(timezone.utc)
