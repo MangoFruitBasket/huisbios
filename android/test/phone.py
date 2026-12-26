@@ -44,7 +44,7 @@ def until(what, check, seconds=40):
             if r := check():
                 print("ok  ", what, flush=True)
                 return r
-        except (OSError, LookupError, ValueError, websocket.WebSocketException):
+        except (OSError, LookupError, ValueError, TypeError, AttributeError, websocket.WebSocketException):      # not there yet
             pass
         time.sleep(1)
     shot("failed")
