@@ -1,4 +1,4 @@
-import { h, $, api, toast, poster, modal, shell } from "/shared/ui.js";
+import { h, $, api, toast, poster, modal, shell, logo, inApp } from "/shared/ui.js";
 
 const TEXT = {
   en: {
@@ -68,16 +68,16 @@ function gate(code) {
       await api("POST", code ? "join" : "login", { name: name.value.trim(), password: pass.value, ...(code && { code }) });
       history.replaceState(null, "", "/"); start();
     } catch (x) { error.textContent = say(x); go.disabled = false; }
-  } }, h("h1", {}, code ? t.welcome : me.name), code && h("p.dim", {}, t.joinText),
+  } }, code && !inApp && h("div", {}, logo(me.name)), h("h1", {}, code ? t.welcome : inApp ? t.login : logo(me.name)), code && h("p.dim", {}, t.joinText),
     h("label", {}, t.name, name), h("label", {}, code ? t.newpass : t.password, pass), error, go,
     !code && h("p.dim.small", {}, t.noAccount), app && h("p.dim.small", {}, t.haveApp + " ", h("a", { href: app }, t.openApp)))));
 }
 
 function home() {
   const input = h("input", { type: "search", placeholder: t.hint, autocomplete: "off", enterKeyHint: "search", oninput: () => { clearTimeout(timer); timer = setTimeout(find, 450); } });
-  root.replaceChildren(h(".wrap", {},
-    h("header", {}, h(".row.apart", {}, h("h2", {}, me.name),
-      h("button.plain", { onclick: async () => { await api("POST", "logout").catch(() => {}); start(); } }, `${t.logout} (${me.user})`)),
+  root.replaceChildren(h("header.mast", {}, logo(me.name),
+    h("button.plain", { onclick: async () => { await api("POST", "logout").catch(() => {}); start(); } }, `${t.logout} (${me.user})`)),
+  h(".wrap", {}, h("div", {},
       h("form.find", { role: "search", onsubmit: e => { e.preventDefault(); clearTimeout(timer); find(); input.blur(); } }, h("label", {}, t.find, input)),
       h("p.dim.small", { id: "quota" })),
     h("main", { id: "main" }, h("div", { id: "results" }), h("div", { id: "home" }))));

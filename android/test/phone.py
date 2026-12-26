@@ -163,9 +163,11 @@ def run(folder):
     shot("0-invitation")
     js(28701, f"""(() => {{ const [n, p] = document.querySelectorAll('.gate input'); n.value = 'Bea'; p.value = {PW!r};
                   document.querySelector('.gate form').requestSubmit(); }})()""")
+    assert 'content-desc="Thuisbios"' in screen(), "no header"
     until("the account is made in the app", lambda: js(28701, "document.querySelector('header button').textContent").endswith("(Bea)"))
     tapped(first)
     until("who is logged in already is told so", lambda: "logged in as Bea" in js(28701, "document.querySelector('.toast').textContent"))
+    assert js(28701, "getComputedStyle(document.querySelector('header .logo')).display") == "none", "two headers"
     js(28701, "document.querySelector('header button').click()")
 
     # a friend: only the friends part

@@ -1,4 +1,4 @@
-import { h, $, api, toast, poster, modal, shell } from "/shared/ui.js";
+import { h, $, api, toast, poster, modal, shell, logo, inApp } from "/shared/ui.js";
 
 const root = $("#root");
 const KIND = { series: "Series", film: "Films" };
@@ -42,18 +42,20 @@ function gate() {
     e.preventDefault(); go.disabled = true; error.textContent = "";
     try { await api("POST", me.setup ? "setup" : "login", { name: name.value.trim(), password: pass.value }); if (me.setup) location.hash = "settings"; start(); }
     catch (x) { error.textContent = x.message; go.disabled = false; }
-  } }, h("h1", {}, me.name), me.setup && h("p.dim", {}, "Create your owner account. You'll connect your apps next."),
+  } }, h("h1", {}, inApp ? "Log in" : logo(me.name)), me.setup && h("p.dim", {}, "Create your owner account. You'll connect your apps next."),
     h("label", {}, "Name", name), h("label", {}, me.setup ? "Password (at least 10 characters)" : "Password", pass), error, go)));
 }
 function frame() {
   const input = h("input", { type: "search", placeholder: "Search for a film or series to add", "aria-label": "Search for a film or series to add", autocomplete: "off" });
-  root.replaceChildren(h(".frame", {},
-    h("aside.side", {}, h(".brand", {}, me.name),
+  root.replaceChildren(h("header.mast", {}, logo(me.name),
+    h("form.top", { role: "search", onsubmit: e => { e.preventDefault(); const q = input.value.trim(); if (q) location.hash = "find/" + encodeURIComponent(q); } }, input),
+    h("button.plain", { onclick: async () => { await api("POST", "logout").catch(() => {}); start(); } }, "Log out")),
+  h(".frame", {},
+    h("aside.side", {},
       h("nav", { "aria-label": "Main" }, Object.entries(PAGES).map(([k, v]) => [h("a", { href: "#" + k, class: EXTRA.includes(k) ? "extra" : "" }, v),
         k === "indexers" && Object.entries(NZB).map(([p, l]) => h("a.sub.extra", { href: "#indexers/" + p }, l))]),
-        h("button.more", { "aria-expanded": "false", onclick: e => e.currentTarget.setAttribute("aria-expanded", String($(".side nav").classList.toggle("open"))) }, "More")),
-      h("button.plain", { onclick: async () => { await api("POST", "logout").catch(() => {}); start(); } }, "Log out")),
-    h(".page", {}, h("form.top", { role: "search", onsubmit: e => { e.preventDefault(); const q = input.value.trim(); if (q) location.hash = "find/" + encodeURIComponent(q); } }, input),
+        h("button.more", { "aria-expanded": "false", onclick: e => e.currentTarget.setAttribute("aria-expanded", String($(".side nav").classList.toggle("open"))) }, "More"))),
+    h(".page", {},
       h("main", { id: "main" }))));
 }
 async function count() {

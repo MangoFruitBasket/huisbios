@@ -16,6 +16,11 @@ export function h(tag, props = {}, ...children) {
 }
 export const $ = s => document.querySelector(s);
 
+// The Android app has this header itself, above its tabs.
+export const inApp = / Thuisbios\//.test(navigator.userAgent);
+document.documentElement.classList.toggle("in-app", inApp);
+export const logo = name => h("span.logo", {}, h("span.name", {}, name));
+
 export class ApiError extends Error {
   constructor(status, body) {
     const d = body?.detail;

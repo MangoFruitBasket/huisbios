@@ -101,7 +101,19 @@ dialog .head { display: grid; grid-template-columns: 7rem 1fr; gap: 1.25rem; }
 .toast { position: fixed; left: 50%; bottom: 5.5rem; transform: translateX(-50%); background: var(--screen); color: var(--night);
   padding: .75rem 1.1rem; border-radius: 6px; font-weight: 600; width: max-content; max-width: calc(100vw - 2rem); z-index: 9; }
 .toast.bad { background: var(--stop); color: #2b0d06; }
+/* The name on the cinema ticket from the icon: play, perforation, name. Drawn again for Android in drawable/logo.xml */
+.logo { display: inline-flex; align-items: stretch; height: 2.25em; color: var(--ink); background: var(--ticket); border-radius: .25em; rotate: -3deg;
+  font: 800 1rem/1 var(--display); letter-spacing: -.02em; --tear: 2.35em;
+  mask: radial-gradient(circle .3em at var(--tear) 0, #0000 96%, #000), radial-gradient(circle .3em at var(--tear) 100%, #0000 96%, #000); mask-composite: intersect; }
+.logo::before { content: ""; width: .85em; height: 1em; margin: auto .65em auto .85em; background: var(--night); clip-path: polygon(0 0, 100% 50%, 0 100%); }
+.logo .name { font-size: 1.35em; display: flex; align-items: center; position: relative; padding: 0 .65em 0 .55em; }
+.logo .name::before { content: ""; position: absolute; left: -1px; top: .4em; bottom: .4em; border-left: 2px dashed var(--night); }
+.mast { border-bottom: 2px dashed var(--seat); padding: .9rem 1.25rem; display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; align-items: center; }
+.in-app .mast { border: 0; padding-block: .5rem 0; }
+.in-app .mast .logo { display: none; }
 .gate { min-height: 100dvh; display: grid; place-content: center; padding: 1.5rem; }
 .gate form { width: min(23rem, calc(100vw - 3rem)); display: grid; gap: 1rem; }
 .gate h1 { font-size: 2.6rem; font-weight: 800; }
+.gate .logo { font-size: 1.6rem; margin-bottom: .75rem; }
+.in-app .gate { min-height: 85dvh; }
 @media (prefers-reduced-motion: no-preference) { .bar i { transition: width .6s; } }

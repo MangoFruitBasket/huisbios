@@ -34,6 +34,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -287,9 +288,15 @@ class MainActivity : Activity() {
         pages = FrameLayout(this).apply {
             for (v in listOf(friends, problem)) addView(v, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }
+        val header = FrameLayout(this).apply {
+            setBackgroundResource(R.drawable.tear)
+            addView(ImageView(context).apply { setImageResource(R.drawable.logo); contentDescription = getString(R.string.app_name) },
+                FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER_VERTICAL or Gravity.START).apply { marginStart = dp(16) })
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(getColor(R.color.night))
+            addView(header, LinearLayout.LayoutParams(MATCH_PARENT, dp(60)))
             addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(missing, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(pages, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
@@ -311,6 +318,7 @@ class MainActivity : Activity() {
         setBackgroundColor(getColor(R.color.night))
         overScrollMode = View.OVER_SCROLL_NEVER
         settings.javaScriptEnabled = true
+        settings.userAgentString += " Thuisbios/" + BuildConfig.VERSION_NAME        // so the pages leave out their own header
         settings.domStorageEnabled = true
         settings.allowFileAccess = false
         settings.allowContentAccess = false
