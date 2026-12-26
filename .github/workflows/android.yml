@@ -14,6 +14,7 @@ jobs:
     timeout-minutes: 30
     env:
       IMAGE: system-images;android-36;google_apis;x86_64
+      ANDROID_AVD_HOME: /home/runner/avd
     steps:
       - uses: actions/checkout@v7
         with:
@@ -31,9 +32,10 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           S="$ANDROID_HOME/cmdline-tools/latest/bin"
           yes | "$S/sdkmanager" emulator platform-tools "platforms;android-36" "$IMAGE" > /dev/null
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$S/avdmanager" create avd -n phone -k "$IMAGE" -d pixel_7
-          sed -i '/disk.dataPartition.size/d' ~/.android/avd/phone.avd/config.ini
-          echo 'disk.dataPartition.size=2G' >> ~/.android/avd/phone.avd/config.ini
+          sed -i '/disk.dataPartition.size/d' $ANDROID_AVD_HOME/phone.avd/config.ini
+          echo 'disk.dataPartition.size=2G' >> $ANDROID_AVD_HOME/phone.avd/config.ini
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           df -h /home
           nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
