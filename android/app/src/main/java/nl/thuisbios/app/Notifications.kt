@@ -1,0 +1,63 @@
+package nl.thuisbios.app
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.util.Log
+import org.json.JSONObject
+import org.unifiedpush.android.connector.FailedReason
+import org.unifiedpush.android.connector.PushService
+import org.unifiedpush.android.connector.data.PushEndpoint
+import org.unifiedpush.android.connector.data.PushMessage
+import kotlin.concurrent.thread
+
+class Notifications : PushService() {
+    override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) {
+        val keys = endpoint.pubKeySet ?: return
+        thread {
+            try {
+                Home.savePhone(endpoint.url, keys.pubKey, keys.auth)
+            } catch (e: Exception) {
+                Log.w("Thuisbios", "phone not saved", e)        // tried again at the next start
+            }
+        }
+    }
+
+    override fun onMessage(message: PushMessage, instance: String) {
+        if (!message.decrypted) return
+        val m = try { JSONObject(message.content.decodeToString()) } catch (e: Exception) { return }
+        show(this, m.optString("what"), m.optString("title"), m.optString("who"), m.optInt("id"))
+    }
+
+    override fun onRegistrationFailed(reason: FailedReason, instance: String) { Log.w("Thuisbios", "no notifications: $reason") }
+    override fun onUnregistered(instance: String) {}
+
+    companion object {
+        const val ADMIN = "admin"
+        private const val CHANNEL = "requests"
+
+        fun prepare(c: Context) = c.getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(CHANNEL, c.getString(R.string.channel), NotificationManager.IMPORTANCE_DEFAULT))
+
+        fun show(c: Context, what: String, title: String, who: String, id: Int) {
+            val (head, text) = when (what) {
+                "accepted" -> c.getString(R.string.accepted) to title
+                "ready" -> c.getString(R.string.ready) to title
+                "asked" -> c.getString(R.string.asked) to c.getString(R.string.asked_text, who, title)
+                else -> return
+            }
+            prepare(c)
+            val open = Intent(c, MainActivity::class.java).putExtra(ADMIN, what == "asked")
+            // one per request and side, so "ready" replaces "accepted"
+            val slot = id * 2 + if (what == "asked") 1 else 0
+            c.getSystemService(NotificationManager::class.java).notify(slot, Notification.Builder(c, CHANNEL)
+                .setSmallIcon(R.drawable.note).setColor(c.getColor(R.color.ticket)).setContentTitle(head).setContentText(text)
+                .setStyle(Notification.BigTextStyle().bigText(text)).setAutoCancel(true)
+                .setContentIntent(PendingIntent.getActivity(c, slot, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+                .build())
+        }
+    }
+}

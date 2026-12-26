@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Thuisbios</string>
+    <string name="friends">Requests</string>
+    <string name="admin">Admin</string>
+    <string name="offline">Can\'t reach Thuisbios. Check your internet connection.</string>
+    <string name="retry">Try again</string>
+    <string name="away">The admin part works at home or with Tailscale on.</string>
+    <string name="admin_gone">Admin part closed: no connection to home any more.</string>
+    <string name="channel">Requests</string>
+    <string name="accepted">Your request was accepted</string>
+    <string name="ready">Ready to watch</string>
+    <string name="asked">New request</string>
+    <string name="asked_text">%1$s asks for %2$s</string>
+    <string name="no_app">No app can open this.</string>
+    <string name="saved">Saved.</string>
+    <string name="not_saved">Saving didn\'t work.</string>
+</resources>

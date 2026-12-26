@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="friends">Aanvragen</string>
+    <string name="admin">Beheer</string>
+    <string name="offline">Thuisbios is niet bereikbaar. Controleer je internetverbinding.</string>
+    <string name="retry">Opnieuw proberen</string>
+    <string name="away">Het beheer werkt thuis of met Tailscale aan.</string>
+    <string name="admin_gone">Beheer gesloten: geen verbinding met thuis meer.</string>
+    <string name="channel">Aanvragen</string>
+    <string name="accepted">Je aanvraag is goedgekeurd</string>
+    <string name="ready">Klaar om te kijken</string>
+    <string name="asked">Nieuwe aanvraag</string>
+    <string name="asked_text">%1$s vraagt om %2$s</string>
+    <string name="no_app">Geen app kan dit openen.</string>
+    <string name="saved">Opgeslagen.</string>
+    <string name="not_saved">Opslaan is niet gelukt.</string>
+</resources>

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="night">#14262B</color>
+    <color name="wall">#1B3339</color>
+    <color name="seat">#2B4B53</color>
+    <color name="screen">#EEF3EC</color>
+    <color name="dim">#A9C0BE</color>
+    <color name="ticket">#F4B942</color>
+    <style name="App" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/night</item>
+        <item name="android:statusBarColor">@color/night</item>
+        <item name="android:navigationBarColor">@color/night</item>
+        <item name="android:colorAccent">@color/ticket</item>
+    </style>
+</resources>

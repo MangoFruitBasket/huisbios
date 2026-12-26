@@ -1,0 +1,188 @@
+"""The app on an emulator, against the real server with stand-ins behind it. Run from the main folder:
+
+    python android/test/phone.py path/to/app-debug.apk        (built with -Pthuisbios.server=http://10.0.2.2:28701)
+
+Leaves screenshots in the folder `screens`. Notifications really go through Google, so the emulator needs an image with Google's services.
+"""
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+import httpx
+import websocket
+
+APP, PW = "nl.thuisbios.app", "correct horse battery"
+OWNER, FRIENDS = "http://127.0.0.1:28700", "http://127.0.0.1:28701"
+screens = Path("screens")
+screens.mkdir(exist_ok=True)
+
+
+def adb(*args, **kw):
+    return subprocess.run(["adb", *args], capture_output=True, timeout=60, **kw).stdout
+
+
+def shell(cmd):
+    return adb("shell", cmd).decode(errors="replace")
+
+
+def shot(name):
+    (screens / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p"))
+
+
+def until(what, check, seconds=40):
+    end = time.time() + seconds
+    while time.time() < end:
+        try:
+            if r := check():
+                print("ok  ", what, flush=True)
+                return r
+        except (OSError, LookupError, ValueError, websocket.WebSocketException):
+            pass
+        time.sleep(1)
+    shot("failed")
+    print(shell("logcat -d | grep -E 'Thuisbios|UP-|AndroidRuntime|chromium' | tail -40"))
+    print(screen()[:3000])
+    sys.exit(f"FAILED: {what}")
+
+
+def js(port, code):
+    """Runs code in the page on this port of the server."""
+    name = re.findall(r"webview_devtools_remote_\d+", shell("cat /proc/net/unix"))[-1]
+    adb("forward", "tcp:9333", "localabstract:" + name)
+    pages = json.load(urllib.request.urlopen("http://127.0.0.1:9333/json", timeout=10))
+    page = [p for p in pages if f":{port}" in p["url"]][0]
+    w = websocket.create_connection(page["webSocketDebuggerUrl"], timeout=20, suppress_origin=True)
+    w.send(json.dumps({"id": 1, "method": "Runtime.evaluate", "params":
+                       {"expression": code, "awaitPromise": True, "returnByValue": True, "userGesture": True}}))
+    while (m := json.loads(w.recv())).get("id") != 1:
+        pass
+    w.close()
+    return m["result"]["result"].get("value")
+
+
+def screen():
+    shell("uiautomator dump /sdcard/u.xml")
+    return shell("cat /sdcard/u.xml")
+
+
+def tabs():
+    return 'text="Admin"' in screen()
+
+
+def tap(text):
+    x1, y1, x2, y2 = map(int, re.search(rf'text="{text}"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', screen()).groups())
+    shell(f"input tap {(x1 + x2) // 2} {(y1 + y2) // 2}")
+
+
+def login(port, name):
+    until(f"login page on {port}", lambda: js(port, "!!document.querySelector('.gate form')"))
+    js(port, f"""(() => {{ const [n, p] = document.querySelectorAll('.gate input'); n.value = {name!r}; p.value = {PW!r};
+                 document.querySelector('.gate form').requestSubmit(); }})()""")
+
+
+def notified(text):
+    return lambda: text in shell("dumpsys notification --noredact | grep -E 'android.(title|text)='")
+
+
+def main():
+    folder = tempfile.mkdtemp()
+    env = os.environ | {"CONFIG_DIR": folder, "OWNER_PORT": "28700", "FRIENDS_PORT": "28701", "DOWNLOADS": tempfile.mkdtemp(), "IP_CHECK": ""}
+    procs = [subprocess.Popen([sys.executable, "-m", m], env=env) for m in ("tests.fakes", "server")]
+    try:
+        run(folder)
+    finally:
+        for p in procs:
+            p.terminate()
+
+
+def run(folder):
+    until("server", lambda: urllib.request.urlopen(FRIENDS + "/healthz"))
+    who = lambda base: httpx.Client(base_url=base, headers={"x-app": "huisbios"}, timeout=30)
+    owner = who(OWNER)
+
+    def ok(r):
+        assert r.status_code == 200, r.text
+        return r.json()
+    ok(owner.post("/api/setup", json={"name": "Boss", "password": PW}))
+    for role, engine, port in (("series", "sonarr", 18989), ("film", "radarr", 17878)):
+        ok(owner.put(f"/api/connections/{role}", json={"engine": engine, "url": f"http://127.0.0.1:{port}", "api_key": "test-key"}))
+    people = {}
+    for name in ("Sieb", "Anna"):
+        people[name] = who(FRIENDS)
+        ok(people[name].post("/api/join", json={"code": ok(owner.post("/api/friends/invite", json={}))["code"], "name": name, "password": PW}))
+    ok(owner.put("/api/friends/admin", json={"urls": ["http://10.0.2.2:28700"]}))
+    sieb = next(p["id"] for p in ok(owner.get("/api/friends"))["people"] if p["name"] == "Sieb")
+    ok(owner.put(f"/api/friends/{sieb}", json={"admin": True}))
+
+    print(adb("install", "-r", sys.argv[1]).decode())
+    shell(f"pm grant {APP} android.permission.POST_NOTIFICATIONS")
+    start = f"am start -W -n {APP}/.MainActivity"
+    shell(start)
+
+    # a friend: only the friends part
+    login(28701, "Anna")
+    until("Anna is in", lambda: js(28701, "!!document.querySelector('.find input')"))
+    time.sleep(8)
+    assert not tabs(), "a friend sees the admin part"
+    shot("1-friend")
+    js(28701, "document.querySelector('.posters button').click()")
+    until("a window is open", lambda: js(28701, "!!document.querySelector('dialog')"))
+    shell("input keyevent BACK")
+    until("back closes the window", lambda: not js(28701, "!!document.querySelector('dialog')"))
+    js(28701, "document.querySelector('header button').click()")
+
+    # the owner
+    login(28701, "Sieb")
+    until("the owner sees the switch", tabs)
+    shot("2-owner")
+    tap("Admin")
+    login(28700, "Boss")
+    until("the admin part works", lambda: js(28700, "!!document.querySelector('nav')"))
+    time.sleep(3)
+    shot("3-admin")
+
+    # notifications, through Google
+    db = sqlite3.connect(f"file:{folder}/huisbios.db?mode=ro", uri=True)
+    until("this phone is known", lambda: db.execute("SELECT 1 FROM phones").fetchone(), 90)
+    ok(people["Anna"].post("/api/requests", json={"kind": "film", "ref": "tmdb:601"}))
+    until("notification: new request", notified("Anna asks for"), 90)
+    ok(people["Sieb"].post("/api/requests", json={"kind": "film", "ref": "tmdb:602"}))
+    ok(owner.post(f"/api/requests/{ok(owner.get('/api/requests'))[0]['id']}/approve", json={}))
+    until("notification: accepted", notified("Your request was accepted"), 90)
+    shell("cmd statusbar expand-notifications")
+    time.sleep(2)
+    shot("4-notifications")
+    shell("cmd statusbar collapse")
+
+    # another device at the same address: the admin part goes, and its page can't send anything any more
+    other = sqlite3.connect(f"{folder}/huisbios.db")
+    key = other.execute("SELECT value FROM settings WHERE key='home_key'").fetchone()[0]
+    with other:
+        other.execute("UPDATE settings SET value=? WHERE key='home_key'", (json.dumps("00" * 32),))
+    until("a server that can't prove itself is refused", lambda: not tabs())
+    assert js(28700, "fetch('/api/state').then(r => r.status)") == 503
+    with other:
+        other.execute("UPDATE settings SET value=? WHERE key='home_key'", (key,))
+    until("the admin part is back", tabs)
+
+    # tapping the notification about a new request
+    shell(f"{start} --ez admin true")
+    until("it opens the requests in the admin part", lambda: js(28700, "location.hash === '#requests' && document.visibilityState === 'visible'"))
+    shot("5-requests")
+
+    shell("svc wifi disable; svc data disable")
+    until("without a network the admin part goes", lambda: not tabs())
+    assert js(28700, "fetch('/api/state').then(r => r.status)") == 503
+    shot("6-offline")
+    shell("svc wifi enable; svc data enable")
+    until("and comes back", tabs, 90)
+
+
+main()

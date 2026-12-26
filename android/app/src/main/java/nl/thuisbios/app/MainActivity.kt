@@ -1,0 +1,389 @@
+package nl.thuisbios.app
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Typeface
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Base64
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowInsets
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import android.window.OnBackInvokedDispatcher
+import java.util.concurrent.Executors
+
+/**
+ * Two pages in one app: the friends part from the internet, and for the owner the admin part from home.
+ * The switch between them only exists while the admin part can be reached.
+ */
+class MainActivity : Activity() {
+    private lateinit var friends: WebView
+    private lateinit var pages: FrameLayout
+    private lateinit var bar: LinearLayout
+    private lateinit var problem: View
+    private lateinit var tabs: List<TextView>
+    private var admin: WebView? = null
+    private var adminLoaded: String? = null
+
+    /** Where your own server answered on this network. Null closes the admin page: nothing of it goes out. */
+    @Volatile private var home: String? = null
+    private var onAdmin = false
+    private var wantAdmin = false           // a notification asked for it, but the address isn't known yet
+    private var misses = 0
+    private var round = 0
+    private var login: String? = null
+
+    private val main = Handler(Looper.getMainLooper())
+    private val work = Executors.newSingleThreadExecutor()
+    private var choosing: ValueCallback<Array<Uri>>? = null
+    private var saving: ByteArray? = null
+
+    private val network = object : ConnectivityManager.NetworkCallback() {
+        private var last: Pair<Network, String>? = null
+        override fun onLinkPropertiesChanged(n: Network, p: LinkProperties) {
+            val now = n to p.linkAddresses.toString() + p.routes
+            if (now != last) { last = now; changed() }
+        }
+        override fun onLost(n: Network) { last = null; changed() }
+        private fun changed() {
+            home = null             // first prove again that this is home
+            main.post { look() }
+        }
+    }
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        Notifications.prepare(this)
+        build()
+        if (Build.VERSION.SDK_INT >= 33)
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { back() }
+        open(intent, true)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        open(intent, false)
+    }
+
+    private fun open(intent: Intent, first: Boolean) {
+        wantAdmin = intent.getBooleanExtra(Notifications.ADMIN, false) && Home.addresses(this).isNotEmpty()
+        val link = intent.data?.toString()?.takeIf { Home.sameSite(it, BuildConfig.SERVER) }
+        if (link != null) show(false)
+        if (first || link != null) friends.loadUrl(link ?: BuildConfig.SERVER)
+        if (!first && wantAdmin) { misses = 0; look() }
+        setIntent(Intent())
+    }
+
+    override fun onStart() {
+        super.onStart()
+        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network)
+        login = null                // asks the server again who this is
+        watch.run()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network)
+        main.removeCallbacks(watch)
+        home = null
+        CookieManager.getInstance().flush()
+    }
+
+    override fun onDestroy() {
+        work.shutdown()
+        friends.destroy()
+        admin?.destroy()
+        super.onDestroy()
+    }
+
+    /** Every two seconds: did someone log in or out? Every ten: is the admin part still there? */
+    private val watch = object : Runnable {
+        private var beat = 0
+        override fun run() {
+            val now = Home.login()
+            if (now != login) {
+                login = now
+                if (now == null) { Home.forget(this@MainActivity); home = null; misses = 9; settle() }
+                else {
+                    ask()
+                    work.execute { Home.refresh(applicationContext, now); main.post { look() } }
+                }
+            } else if (beat++ % 5 == 0 || home == null && onAdmin) look()
+            main.postDelayed(this, 2000)
+        }
+    }
+
+    private fun ask() {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+    }
+
+    private fun look() {
+        if (isDestroyed) return
+        val mine = ++round
+        work.execute {
+            if (mine != round) return@execute           // a newer one is waiting
+            val found = Home.find(this)
+            main.post {
+                if (mine != round || isDestroyed) return@post
+                home = found
+                misses = if (found != null) 0 else misses + 1
+                settle()
+            }
+        }
+    }
+
+    /** Shows what fits what is known now. */
+    private fun settle() {
+        val there = home
+        if (there != null) {
+            bar.visibility = View.VISIBLE
+            if (wantAdmin) {
+                wantAdmin = false
+                adminPage(there, "#requests")
+                show(true)
+            }
+            if (onAdmin) adminPage(there)
+        } else if (misses >= 2) {           // one miss can be a hiccup
+            bar.visibility = View.GONE
+            if (wantAdmin) toast(R.string.away) else if (onAdmin) toast(R.string.admin_gone)
+            wantAdmin = false
+            show(false)
+        }
+    }
+
+    private fun adminPage(address: String, part: String? = null) {
+        val page = admin ?: web(false).also { admin = it; pages.addView(it, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
+        if (adminLoaded != address || part != null) {
+            val spot = part ?: page.url?.let { Uri.parse(it).encodedFragment }?.let { "#$it" } ?: ""
+            adminLoaded = address
+            page.loadUrl("$address/$spot")
+        }
+    }
+
+    private fun show(wanted: Boolean) {
+        val there = home
+        onAdmin = wanted && there != null
+        if (onAdmin) adminPage(there!!)
+        admin?.visibility = if (onAdmin) View.VISIBLE else View.GONE
+        friends.visibility = if (onAdmin) View.GONE else View.VISIBLE
+        problem.visibility = if (failed[if (onAdmin) admin else friends] == true) View.VISIBLE else View.GONE
+        tabs.forEachIndexed { i, tab ->
+            val chosen = (i == 1) == onAdmin
+            tab.isSelected = chosen
+            tab.setTextColor(getColor(if (chosen) R.color.screen else R.color.dim))
+            tab.setBackgroundColor(getColor(if (chosen) R.color.seat else R.color.wall))
+        }
+    }
+
+    // the screen
+    private val failed = HashMap<WebView?, Boolean>()
+    private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
+    private fun toast(text: Int) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+
+    private fun build() {
+        tabs = listOf(R.string.friends, R.string.admin).mapIndexed { i, name ->
+            TextView(this).apply {
+                setText(name)
+                gravity = Gravity.CENTER
+                textSize = 15f
+                typeface = Typeface.DEFAULT_BOLD
+                minHeight = dp(48)
+                isClickable = true
+                isFocusable = true
+                accessibilityDelegate = object : View.AccessibilityDelegate() {
+                    override fun onInitializeAccessibilityNodeInfo(v: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                        super.onInitializeAccessibilityNodeInfo(v, info)
+                        info.className = Button::class.java.name
+                    }
+                }
+                setOnClickListener { show(i == 1) }
+            }
+        }
+        bar = LinearLayout(this).apply {
+            visibility = View.GONE
+            tabs.forEach { addView(it, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)) }
+        }
+        friends = web(true)
+        problem = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            isClickable = true
+            setBackgroundColor(getColor(R.color.night))
+            setPadding(dp(32), 0, dp(32), 0)
+            addView(TextView(context).apply { setText(R.string.offline); textSize = 17f; gravity = Gravity.CENTER; setTextColor(getColor(R.color.screen)) })
+            addView(Button(context).apply {
+                setText(R.string.retry)
+                setOnClickListener { val page = if (onAdmin) admin else friends; if (page === friends && page.url == null) page.loadUrl(BuildConfig.SERVER) else page?.reload() }
+            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(16) })
+        }
+        pages = FrameLayout(this).apply {
+            for (v in listOf(friends, problem)) addView(v, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(getColor(R.color.night))
+            addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(pages, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+            root.setOnApplyWindowInsetsListener { v, all ->
+                val i = all.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                v.setPadding(i.left, i.top, i.right, i.bottom)
+                WindowInsets.CONSUMED
+            }
+        }
+        setContentView(root)
+        show(false)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun web(forFriends: Boolean) = WebView(this).apply {
+        setBackgroundColor(getColor(R.color.night))
+        overScrollMode = View.OVER_SCROLL_NEVER
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
+        CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+        if (!forFriends) {
+            addJavascriptInterface(Saver(), "ThuisbiosSave")
+            setDownloadListener { url, _, _, _, _ ->
+                if (url.startsWith("blob:")) evaluateJavascript("window.thuisbiosSave?.(${org.json.JSONObject.quote(url)})", null)
+            }
+        }
+        webViewClient = object : WebViewClient() {
+            private var broken = false
+            override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
+                val own = if (forFriends) BuildConfig.SERVER else home ?: return true
+                if (Home.sameSite(r.url.toString(), own)) return false
+                if (r.hasGesture()) try {
+                    startActivity(Intent(Intent.ACTION_VIEW, r.url).addCategory(Intent.CATEGORY_BROWSABLE))
+                } catch (e: ActivityNotFoundException) { toast(R.string.no_app) }
+                return true
+            }
+
+            override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? {
+                if (forFriends || r.url.scheme == "data" || r.url.scheme == "blob") return null
+                val there = home
+                val url = r.url.toString()
+                // posters come from the internet; everything private only goes to the server that proved itself
+                if (there != null && Home.sameSite(url, there) || r.url.scheme == "https" && !Home.isPrivate(url)) return null
+                return WebResourceResponse("text/plain", "utf-8", 503, "Not at home", emptyMap(), "".byteInputStream())
+            }
+
+            override fun onPageStarted(v: WebView, url: String, icon: Bitmap?) { broken = false }
+            override fun onReceivedError(v: WebView, r: WebResourceRequest, e: WebResourceError) { if (r.isForMainFrame) broken = true }
+            override fun onReceivedHttpError(v: WebView, r: WebResourceRequest, e: WebResourceResponse) { if (r.isForMainFrame && e.statusCode >= 500) broken = true }
+            override fun onPageFinished(v: WebView, url: String) {
+                failed[v] = broken
+                if (!forFriends && !broken) v.evaluateJavascript(KEEP_FILES, null)
+                show(onAdmin)
+            }
+            override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail): Boolean { recreate(); return true }
+        }
+        webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(v: WebView, done: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean {
+                choosing?.onReceiveValue(null)
+                choosing = done
+                // torrent and nzb files often have no known type on a phone, so everything can be chosen
+                val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, p.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+                return try { startActivityForResult(pick, CHOOSE); true } catch (e: ActivityNotFoundException) { choosing = null; false }
+            }
+        }
+    }
+
+    /** "Save the log": a page in an app can't save a file by itself. */
+    inner class Saver {
+        @JavascriptInterface
+        fun file(name: String, base64: String) {
+            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            main.post {
+                saving = bytes
+                try {
+                    startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TITLE, name), SAVE)
+                } catch (e: ActivityNotFoundException) { toast(R.string.no_app) }
+            }
+        }
+    }
+
+    @Deprecated("The newer way needs a library")
+    override fun onActivityResult(request: Int, result: Int, data: Intent?) {
+        if (request == CHOOSE) {
+            val many = data?.clipData
+            choosing?.onReceiveValue(if (result != RESULT_OK) null
+                else if (many != null) Array(many.itemCount) { many.getItemAt(it).uri } else data?.data?.let { arrayOf(it) })
+            choosing = null
+        } else if (request == SAVE) {
+            val bytes = saving
+            val to = data?.data
+            saving = null
+            if (result == RESULT_OK && to != null && bytes != null) work.execute {
+                val ok = try { contentResolver.openOutputStream(to)!!.use { it.write(bytes) }; true } catch (e: Exception) { false }
+                main.post { toast(if (ok) R.string.saved else R.string.not_saved) }
+            }
+        }
+    }
+
+    @Deprecated("Before Android 13")
+    override fun onBackPressed() = back()
+
+    /** Closes what is open first: a window, a search, a page. Then the app. */
+    private fun back() {
+        val page = if (onAdmin) admin!! else friends
+        page.evaluateJavascript(BACK) { closed ->
+            if (closed == "true") return@evaluateJavascript
+            if (page.canGoBack()) page.goBack() else if (onAdmin) show(false) else moveTaskToBack(true)
+        }
+    }
+
+    private companion object {
+        const val CHOOSE = 2
+        const val SAVE = 3
+        const val BACK = """(() => {
+            const d = [...document.querySelectorAll("dialog[open]")].pop();
+            if (d) { d.close(); return true; }
+            const i = document.querySelector(".find input");
+            if (i && i.value) { i.value = ""; i.dispatchEvent(new Event("input")); return true; }
+            return false; })()"""
+        const val KEEP_FILES = """(() => {
+            if (window.thuisbiosSave) return;
+            const files = new Map(), make = URL.createObjectURL.bind(URL);
+            URL.createObjectURL = f => { const u = make(f); files.clear(); files.set(u, f); return u; };
+            window.thuisbiosSave = u => { const f = files.get(u); if (!f) return; const r = new FileReader();
+              r.onload = () => ThuisbiosSave.file("thuisbios-log.txt", r.result.split(",")[1]); r.readAsDataURL(f); };
+          })()"""
+    }
+}
