@@ -400,7 +400,8 @@ function nzbJob(j) {
   const item = a => act(async () => { await api("POST", `nzb/${j.id}/${a}`); show(); });
   return h("li", {}, h(".grow", {}, h("strong", {}, j.name), !ended && h(".bar", { role: "progressbar", "aria-valuenow": Math.round(part), "aria-label": "Progress" }, h("i", { width: part + "%", class: ["verifying", "repairing", "unpacking"].includes(j.state) ? "go" : "" })),
       h("p.dim.small.num", {}, j.state === "done" ? `${size(j.size)}, saved in ${j.result}` : [`${Math.floor(part)}%${busy ? "" : ` of ${size(j.size)}`}`, JOB[j.state], j.lost > 0 && `${one(j.lost, "part")} damaged or missing`].filter(Boolean).join(", ")),
-      j.message && h("p.small", { class: j.state === "failed" ? "bad" : "" }, j.message)),
+      j.message && h("p.small", { class: j.state === "failed" ? "bad" : "" }, j.message),
+      j.state === "failed" && j.place === "Manual downloads" && h("p.dim.small", {}, "You started this one yourself, so nothing else is tried.")),
     h(".row", {}, j.state === "failed" ? [h("button", { onclick: item("retry") }, "Try again"), j.verdict?.state === "broken" && h("button", { onclick: item("force") }, "Download anyway")]
       : !ended && ["queued", "checking", "downloading", "paused"].includes(j.state) && [h("button", { onclick: item(j.state === "paused" ? "resume" : "pause") }, j.state === "paused" ? "Resume" : "Pause"), j.state === "queued" && h("button", { onclick: item("top") }, "Move to top")],
       h("button", { class: ended ? "" : "danger", onclick: ended ? act(async () => { await api("DELETE", "nzb/" + j.id); show(); }) : () => sure("Remove this download?", j.name, "Remove", async () => { await api("DELETE", "nzb/" + j.id); show(); }) }, ended ? "Clear" : "Remove")));

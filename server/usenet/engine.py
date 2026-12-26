@@ -811,11 +811,11 @@ class Engine:
 
     def repair(self, job: Job) -> None:
         bad = sum(1 for w in job.files if w.wanted and not w.source.par2 for s in w.state if s > 1)
-        sets: dict[bytes, str] = {}
+        sets: dict[bytes, tuple] = {}
         for p in sorted((p for p in job.data.iterdir() if p.is_file() and self.magic(p) == PAR2_MAGIC), key=lambda p: p.stat().st_size):
             r = sabctools.Par2Repairer(str(p), basepath=str(job.data) + "/")
             if r.load(volumes=False) == sabctools.Par2Result.SUCCESS and r.recoverable_file_count:
-                sets.setdefault(r.setid, str(p))
+                sets.setdefault(r.setid, (str(p), max(1, r.data_size), {Path(f["target"]).name for f in r.files}))
         if not sets:
             spare = [w for w in job.files if w.source.par2 and not w.wanted]
             if spare:           # the index was damaged; any repair file can take its place
@@ -824,19 +824,39 @@ class Engine:
             if bad:
                 raise Trouble(f"{bad} parts are missing or damaged, and there is no repair data.")
             return
-        for index in sets.values():
-            self.repair_set(job, index)
+        total, before = sum(size for _, size, _ in sets.values()), 0
+        for id, (index, size, _) in sets.items():
+            # what belongs to another set doesn't have to be searched for pieces of this one
+            elsewhere = {n for other, (_, _, names) in sets.items() if other != id for n in names} - sets[id][2]
+            self.repair_set(job, index, elsewhere, (100 * before / total, 100 * size / total))
+            before += size
 
-    def repair_set(self, job: Job, index: str) -> None:
+    def repair_set(self, job: Job, index: str, elsewhere: set[str], share: tuple[float, float]) -> None:
         OK = sabctools.Par2Result
-        others = [str(p) for p in job.data.iterdir() if p.is_file() and self.magic(p) != PAR2_MAGIC]
+        others = [str(p) for p in job.data.iterdir() if p.is_file() and p.name not in elsewhere and self.magic(p) != PAR2_MAGIC]
+        job.state, job.stage = "verifying", share[0]
         r = self.repairer = sabctools.Par2Repairer(index, extrafiles=others, basepath=str(job.data) + "/", skip_repaired_verification=False)
-        r.progress_callback = lambda stage, name, percent: setattr(job, "stage", percent)
+        extra = {"names": set(), "on": False}
+
+        def progress(stage: str, name: str, percent: int) -> None:
+            """par2 counts from 0 again for every step and every file. Here it is one bar that only goes up."""
+            if name:
+                extra["on"] |= stage == "verifying" and Path(name).name in extra["names"]
+            elif stage == "verifying":
+                if extra["names"]:          # first its own files, then the others in search of what is missing
+                    percent = percent / 2 + 50 * extra["on"]
+                job.stage = max(job.stage, share[0] + share[1] * percent / 100)
+            elif stage in ("repairing", "verifying_repair"):
+                job.stage = max(job.stage, percent / 2 + 50 * (stage == "verifying_repair"))
+        r.progress_callback = progress
         used: set[str] = set()
         r.file_done_callback = lambda name, found, total: used.add(Path(name).name) if found else None
         self.good(r.load(volumes=False), r)
         r.load_more([str(p) for p in job.data.iterdir() if p.is_file() and str(p) != index and self.magic(p) == PAR2_MAGIC])
         self.vouch(job, r)
+        targets = {Path(f["target"]) for f in r.files}
+        if not all(p.exists() for p in targets):
+            extra["names"] = {Path(p).name for p in others} - {p.name for p in targets}
         result = r.verify()
         while result == OK.REPAIR_NOT_POSSIBLE:
             short = r.recovery_blocks_needed - r.recovery_block_count

@@ -149,6 +149,7 @@ def w(tmp_path, monkeypatch):
 async def settle(e):
     while e.tasks:
         await asyncio.gather(*e.tasks)
+        await asyncio.sleep(0)
 
 
 async def add(w, tvdb, scope="all"):
@@ -392,6 +393,57 @@ async def test_failure_takes_the_next(w):
     await settle(w.e)
     assert grabbed(w) == ["Signal.Box.S01E01.720p.HDTV-FOUR"] and not have(w, id)
     assert "Signal.Box.S01E01.720p.WEB-DL-THREE" in w.nzb.cleaned
+
+
+@run
+async def test_failure_during_a_search(w):
+    """The search for the rest of the series is still going when the first download fails."""
+    w.browser.rows = [row("Signal.Box.S01E01.1080p.WEB-DL-ONE"), row("Signal.Box.S01E01.720p.WEB-DL-TWO")]
+    id = await add(w, 1006)
+    w.nzb.jobs["job0"].update(state="failed", message="Broken")
+    w.e.searching.add(id)
+    await round_(w)
+    assert not grabbed(w)
+    w.e.searching.discard(id)
+    await w.e.search(id, only=[-1])
+    await settle(w.e)
+    assert grabbed(w) == ["Signal.Box.S01E01.720p.WEB-DL-TWO"]
+
+
+@run
+async def test_started_while_the_list_was_on_its_way(w):
+    w.browser.rows = [row("Signal.Box.S01E01.1080p.WEB-DL-ONE")]
+    await add(w, 1006)
+    g = w.store.one("SELECT * FROM grabs")
+    real = w.nzb.ask
+
+    async def slow(method, path, **kw):
+        out = await real(method, path, **kw)
+        if method == "GET":                 # the list was made before this one was added
+            w.store.run("UPDATE grabs SET created=? WHERE id=?", time.time() + .01, g["id"])
+            return []
+        return out
+    w.nzb.ask = slow
+    await w.e.follow_downloads()
+    assert w.store.one("SELECT id FROM grabs")
+    w.nzb.ask = real
+
+
+@run
+async def test_lost_downloads_are_found_again(w):
+    w.browser.rows = [row("Signal.Box.S01E01.1080p.WEB-DL-ONE"), row("Signal.Box.S01E01.720p.WEB-DL-TWO")]
+    await add(w, 1006)
+    w.store.run("DELETE FROM grabs")
+    w.nzb.jobs["job0"].update(state="failed", message="Broken", place="TV Downloads")
+    w.nzb.jobs["mine"] = {"id": "mine", "name": "Signal.Box.S01E01.By.Hand", "state": "failed", "size": 1, "done": 0, "place": "Manual downloads"}
+    w.nzb.jobs["odd"] = {"id": "odd", "name": "Nothing known", "state": "failed", "size": 1, "done": 0, "place": "TV Downloads"}
+    await w.e.find_strays()
+    await round_(w)
+    assert len(w.nzb.jobs) == 3             # not at once: it may just have been started
+    w.e.strays = {k: t - 1000 for k, t in w.e.strays.items()}
+    await w.e.find_strays()
+    await round_(w)
+    assert sorted(grabbed(w)) == ["Signal.Box.S01E01.720p.WEB-DL-TWO", "Signal.Box.S01E01.By.Hand"]
 
 
 @run

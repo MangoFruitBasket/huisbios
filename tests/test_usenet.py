@@ -1,4 +1,5 @@
 """The NZB engine against a news server of its own, with everything that goes wrong in real life."""
+import itertools
 import os
 import random
 import shutil
@@ -9,7 +10,7 @@ import pytest
 
 sabctools = pytest.importorskip("sabctools")
 from server.usenet import nzb as nzbfile  # noqa: E402
-from server.usenet.engine import Engine, LoginRefused, Server  # noqa: E402
+from server.usenet.engine import Engine, Job, LoginRefused, Server  # noqa: E402
 from tests.news import News, certificate, post  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not all(map(shutil.which, ("rar", "unrar", "par2", "7z"))), reason="needs rar, unrar, par2 and 7z")
@@ -267,6 +268,33 @@ def test_whole_files_are_not_read_again(world, tmp_path, monkeypatch):
     seen.clear()
     j = finish(e, e.add(post([world.main], files), "Changed", "manual"))
     assert j["state"] == "done" and seen[0] == (count - 1, count) and result(e, j) == {"film.mkv": world.video}
+
+
+def test_checking_goes_up_once(world, tmp_path, monkeypatch):
+    """Two sets, one with a missing file: the percentage never starts again within one step."""
+    monkeypatch.setattr(Engine, "vouch", staticmethod(lambda job, r: None))
+    seen, files = [], []
+    for name in ("one", "two"):
+        d = tmp_path / name
+        d.mkdir()
+        for i in range(3):
+            (d / f"{name}{i}.mkv").write_bytes(random.Random(name + str(i)).randbytes(2_000_000))
+        subprocess.run(["par2", "create", "-q", "-q", "-r60", "-s20000", f"{name}.par2", *sorted(p.name for p in d.iterdir())], cwd=d, check=True, capture_output=True)
+        files += sorted(d.iterdir())
+    gone = next(f for f in files if f.name == "one1.mkv")
+    data = post([world.main], [f for f in files if f != gone])
+    real = Job.__setattr__
+
+    def watch(self, k, v):
+        real(self, k, v)
+        if k == "stage" and v and getattr(self, "state", "") in ("verifying", "repairing"):
+            seen.append((self.state, v))
+    monkeypatch.setattr(Job, "__setattr__", watch)
+    e = world.engine
+    j = finish(e, e.add(data, "Two sets", "manual"))
+    assert j["state"] == "done" and len(result(e, j)) == 6, j
+    steps = [[v for _, v in g] for _, g in itertools.groupby(seen, key=lambda x: x[0])]
+    assert len(steps) >= 2 and all(g == sorted(g) and g[-1] <= 100.01 for g in steps), steps
 
 
 def test_restart_keeps_what_was_checked(world, tmp_path, monkeypatch):

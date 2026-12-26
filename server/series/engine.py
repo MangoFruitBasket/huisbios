@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS series_log (id INTEGER PRIMARY KEY, created REAL NOT 
 """
 QUARTER, HALF_DAY, RETRY = 900, 43200, 1800
 STALLED = 12          # hours, until the owner chooses another number
+STRAY = 40                  # seconds before a download without a series counts as lost
 SHARE_DAYS = 14        # torrents that never reach the ratio stop after this
 
 
@@ -66,6 +67,8 @@ class BuiltinSeries(Library):
                 store.db.execute("ALTER TABLE series ADD COLUMN wanted_language TEXT NOT NULL DEFAULT ''")      # empty: the original version
         self.disk, self.tidying, self.tasks = asyncio.Lock(), asyncio.Lock(), set()
         self.searching: set[int] = set()
+        self.again: dict[int, set] = {}
+        self.strays: dict[tuple, float] = {}
         self.watched: dict[int, float] = {}         # when each download was last seen
 
     # ---- settings
@@ -429,7 +432,7 @@ class BuiltinSeries(Library):
         return choose.judge(row, p, s, found, profile=s["profile"] if s else 5, blocked=self.blocked, under_way=self.under_way(), wanted_only=not by_hand)
 
     def blocked(self, row: dict) -> bool:
-        return self.store.one("SELECT 1 FROM refused_releases WHERE release=? AND source=?", row["title"], row.get("source") or "") is not None
+        return self.store.one("SELECT 1 FROM refused_releases WHERE release=? AND source IN (?,'')", row["title"], row.get("source") or "") is not None
 
     def refuse(self, g: dict, why: str) -> None:
         self.store.run("INSERT OR REPLACE INTO refused_releases VALUES (?,?,?,?)", g["release"], g["source"], why, time.time())
@@ -496,6 +499,8 @@ class BuiltinSeries(Library):
     async def search(self, id: int, season: int | None = None, only: list[int] | None = None) -> int:
         """Looks for everything that is missing, whole seasons first. Returns how many were taken."""
         if id in self.searching:
+            if only:                        # a download failed while the search was still going: that one comes right after
+                self.again.setdefault(id, set()).update(only)
             return 0
         self.searching.add(id)
         taken = 0
@@ -523,6 +528,8 @@ class BuiltinSeries(Library):
                 await asyncio.sleep(1)
         finally:
             self.searching.discard(id)
+            if rest := self.again.pop(id, None):
+                self.later(self.search(id, only=list(rest)))
         return taken
 
     async def best(self, choices: list[choose.Choice]) -> int:
@@ -595,8 +602,11 @@ class BuiltinSeries(Library):
 
     async def follow_downloads(self) -> None:
         self.store.run("UPDATE grabs SET state='downloading' WHERE state='attention' AND moved < ?", time.time() - RETRY)
+        asked = time.time()
         jobs = await self.jobs()
         for g in self.store.all("SELECT * FROM grabs WHERE state='downloading'"):
+            if g["created"] >= asked:
+                continue                    # started while the list was on its way, so it can't be in there
             if g["protocol"] not in jobs:
                 continue                    # that client doesn't answer now
             j = jobs.get(g["job"])
@@ -614,9 +624,47 @@ class BuiltinSeries(Library):
             if j["state"] == "failed" or j["state"] == "error":
                 await self.failed(g, j.get("message") or j.get("error") or "The download failed.")
             elif g["protocol"] == "usenet" and j["state"] == "done":
-                await self.bring_in(g, self.downloads / "NzbDownloads" / j["result"], move=True)
+                self.file_later(g, self.downloads / "NzbDownloads" / j["result"], move=True)
             elif g["protocol"] == "torrent" and j["state"] in ("seeding", "done") and j["size"]:
-                await self.bring_in(g, self.downloads / "Torrent downloads" / j["folder"] / j["name"], move=False)      # keeps sharing
+                self.file_later(g, self.downloads / "Torrent downloads" / j["folder"] / j["name"], move=False)      # keeps sharing
+
+    def file_later(self, g: dict, source: Path, move: bool) -> None:
+        """Copying a season takes minutes, and a failed download shouldn't have to wait for that."""
+        self.store.run("UPDATE grabs SET state='importing' WHERE id=?", g["id"])
+
+        async def work():
+            try:
+                await self.bring_in(g, source, move)
+            except BaseException:
+                self.store.run("UPDATE grabs SET state='attention', problem='Filing stopped halfway.', moved=? WHERE id=? AND state='importing'", time.time(), g["id"])
+                raise
+            await self.clear_up()
+        self.later(work())
+
+    async def find_strays(self) -> None:
+        """Downloads for a series that no longer belong to anything here would stay in the list forever."""
+        now, seen = time.monotonic(), {}
+        for protocol, client, path in (("usenet", self.usenet, "/jobs"), ("torrent", self.vpn, "/torrents")):
+            try:
+                rows = await client.ask("GET", path)
+            except ConnectorError:
+                seen |= {k: t for k, t in self.strays.items() if k[0] == protocol}
+                continue
+            for j in rows:
+                key = protocol, j.get("id") or j["hash"]
+                if (j.get("place") or j.get("folder")) != "TV Downloads" or self.store.one("SELECT 1 FROM grabs WHERE protocol=? AND job=?", *key) or self.store.one("SELECT 1 FROM leftovers WHERE protocol=? AND job=?", *key):
+                    continue
+                seen[key] = self.strays.get(key, now)
+                if now - seen[key] < STRAY:
+                    continue                # may have been started this very moment
+                c = self.judge({"title": j["name"], "size": j.get("size") or 0, "protocol": protocol, "source": ""}, by_hand=True)
+                if c.episodes:
+                    q, when = c.parsed.quality, time.time()
+                    self.store.run("INSERT INTO grabs (series_id,episodes,release,protocol,job,source,size,quality,state,created,moved,manual) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", c.episodes[0]["series_id"], json.dumps([e["id"] for e in c.episodes]),
+                                   j["name"], protocol, key[1], "", j.get("size") or 0, json.dumps({"quality": q.name, "version": q.version, "real": q.real, "group": c.parsed.group or ""}), "downloading", when, when, 0)
+                elif j["state"] == "failed":
+                    self.discard({"protocol": protocol, "job": key[1]})
+        self.strays = seen
 
     async def failed(self, g: dict, why: str) -> None:
         self.refuse(g, why)
@@ -760,16 +808,19 @@ class BuiltinSeries(Library):
 
     async def keep(self) -> None:
         self.store.run("UPDATE grabs SET state='downloading' WHERE state='importing'")
-        news = upkeep = 0.0
+        news = upkeep = strays = 0.0
         while True:
             try:
                 # what was started before a switch back to Sonarr is still finished and cleared
                 await self.follow_downloads()
                 await self.clear_up()
+                if self.mode == "on" and time.monotonic() > strays:
+                    strays = time.monotonic() + STRAY / 2
+                    await self.find_strays()
                 if self.mode != "off":
                     if time.monotonic() > news:
                         news = time.monotonic() + QUARTER
-                        await self.news()
+                        self.later(self.news())
                     if time.monotonic() > upkeep:
                         upkeep = time.monotonic() + QUARTER * 2
                         self.later(self.upkeep())
