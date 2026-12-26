@@ -28,6 +28,7 @@ from .nzb import safe_name
 STUCK = 1800            # seconds in which unpacking does nothing at all
 PLACES = {"film": "Movie Downloads", "series": "TV Downloads", "manual": "Manual downloads"}
 AHEAD, AHEAD_STAT = 4, 60           # requests under way per connection
+SAMPLE = 300                        # parts asked for before downloading; all of them only when one of these is gone
 IDLE = 30                           # seconds before an unused connection is closed
 PAR2_MAGIC, RAR_MAGIC = b"PAR2\0PKT", b"Rar!\x1a\x07"
 SEVEN, ZIP = b"7z\xbc\xaf\x27\x1c", b"PK\x03\x04"
@@ -68,6 +69,8 @@ class Work:
     real_name: str = ""
     left: int = 0
     finished: bool = False
+    sums: dict[int, tuple[int, int, int]] = field(default_factory=dict)       # per part: where it begins, its length and its checksum
+    start: bytes | None = None                                               # MD5 of the first 16 KB, by which par2 knows a file
 
     @property
     def path(self) -> Path:
@@ -107,6 +110,7 @@ class Job:
         self.stage = 0                # percentage of the present step, after downloading
         self.changed = True
         self.stat: "Check | None" = None
+        self.bad = 0                  # missing and damaged parts, since the last look at whether it is still worth it
         # the index tells par2 what to expect; the repair files wait until they are needed
         index = [w for w in self.files if w.source.blocks == 0] or sorted((w for w in self.files if w.source.par2), key=lambda w: w.source.size)[:1]
         for w in self.files:
@@ -156,12 +160,25 @@ class Job:
         return job
 
 
-class Check:
-    """Asks the servers for every part of an NZB, without downloading any."""
+def chance(files: list[nzbfile.File], lost: int, repair_lost: int = 0) -> tuple[str, int]:
+    """Can this still become whole, with this much lost? And how much repair data is there?"""
+    # the index file of a par2 set holds no repair data
+    repair = sum(f.size for f in files if f.par2 and f.blocks != 0) - repair_lost
+    # with disguised names the repair files can't be told apart until they are downloaded
+    hidden = not any(f.par2 for f in files) and sum(bool(KNOWN.search(f.name)) for f in files) * 2 < len(files)
+    return "complete" if not lost else "unclear" if hidden else "repairable" if repair * .95 >= lost else "broken", repair
 
-    def __init__(self, files: list[nzbfile.File]):
+
+class Check:
+    """Asks the servers for the parts of an NZB, without downloading any. A sample says enough while nothing is missing."""
+
+    def __init__(self, files: list[nzbfile.File], sample: int = 0):
         self.files = files
-        self.pending = {0: deque(Segment(f, i, mid, size) for f in files for i, (mid, size) in enumerate(f.segments))}
+        parts = [Segment(f, i, mid, size) for f in files for i, (mid, size) in enumerate(f.segments)]
+        self.every, self.sample = len(parts), 0 < sample < len(parts)
+        if self.sample:
+            parts = [parts[i * len(parts) // sample] for i in range(sample)]
+        self.pending = {0: deque(parts)}
         self.total = self.left = len(self.pending[0])
         self.gone = 0
         self.lost = self.repair_lost = 0
@@ -169,12 +186,8 @@ class Check:
 
     def verdict(self) -> dict:
         data = sum(f.size for f in self.files if not f.par2)
-        # the index file of a par2 set holds no repair data
-        repair = sum(f.size for f in self.files if f.par2 and f.blocks != 0) - self.repair_lost
-        # with disguised names the repair files can't be told apart until they are downloaded
-        hidden = not any(f.par2 for f in self.files) and sum(bool(KNOWN.search(f.name)) for f in self.files) * 2 < len(self.files)
-        state = "complete" if not self.lost else "unclear" if hidden else "repairable" if repair * .95 >= self.lost else "broken"
-        return {"state": state, "parts": self.total, "missing": self.gone, "size": data, "lost": self.lost, "repair": max(repair, 0)}
+        state, repair = chance(self.files, self.lost, self.repair_lost)
+        return {"state": state, "parts": self.every, "missing": self.gone, "size": data, "lost": self.lost, "repair": max(repair, 0)}
 
 
 class Server:
@@ -527,6 +540,10 @@ class Engine:
                 if r.file_name and not w.real_name:
                     w.real_name = safe_name(r.file_name, w.source.name)
                 if r.crc is not None or r.crc_expected is None:
+                    if r.crc is not None and r.part_end - r.part_begin == r.bytes_decoded:
+                        w.sums[seg.index] = (r.part_begin, r.bytes_decoded, r.crc)
+                    if r.md5of16k:
+                        w.start = r.md5of16k
                     self.settle(seg, 1)
                 else:
                     self.miss(seg, None, damaged=True)
@@ -561,6 +578,7 @@ class Engine:
         if w.state[seg.index]:
             return
         w.state[seg.index] = state
+        w.job.bad += state > 1
         w.left -= 1
         w.job.changed = True
         if w.left <= 0:
@@ -632,13 +650,18 @@ class Engine:
             job.message = ""
             if self.precheck and not job.force and not job.verdict:
                 job.state = "checking"
-                job.stat = Check([w.source for w in job.files])
+                job.stat = Check([w.source for w in job.files], SAMPLE)
                 self.checks.append(job.stat)
             else:
                 job.state = "downloading"
             self.work.notify_all()
         elif job.state == "checking" and job.stat.ready.is_set():
             self.checks.remove(job.stat)
+            if job.stat.sample and job.stat.gone:           # something is missing, so now it matters how much
+                job.stat = Check([w.source for w in job.files])
+                self.checks.append(job.stat)
+                self.work.notify_all()
+                return
             job.verdict, job.stat = job.stat.verdict(), None
             job.changed = True
             if job.verdict["state"] == "broken":
@@ -646,6 +669,14 @@ class Engine:
             else:
                 job.state = "downloading"
                 self.work.notify_all()
+        elif job.state == "downloading" and job.bad and not job.force:
+            # the check before was a sample, so stop when it turns out that too much is gone
+            job.bad = 0
+            gone = [size for w in job.files if not w.source.par2 for (_, size), s in zip(w.source.segments, w.state) if s > 1]
+            if chance([w.source for w in job.files], sum(gone))[0] == "broken":
+                job.verdict = (job.verdict or {}) | {"state": "broken"}
+                job.pending = {}
+                self.fail(job, f"{len(gone)} part{'s are' if len(gone) > 1 else ' is'} gone or damaged so far, which is more than can be repaired. So the download was stopped.")
 
     def fail(self, job: Job, why: str) -> None:
         job.state, job.message, job.ended, job.changed = "failed", why, time.time(), True
@@ -729,6 +760,7 @@ class Engine:
         r.file_done_callback = lambda name, found, total: used.add(Path(name).name) if found else None
         self.good(r.load(volumes=False), r)
         r.load_more([str(p) for p in job.data.iterdir() if p.is_file() and str(p) != index and self.magic(p) == PAR2_MAGIC])
+        self.vouch(job, r)
         result = r.verify()
         while result == OK.REPAIR_NOT_POSSIBLE:
             short = r.recovery_blocks_needed - r.recovery_block_count
@@ -756,6 +788,47 @@ class Engine:
         if all(Path(p).exists() for p in mine):
             for p in {*r.backup_files, *(p for p in others if Path(p).name in used)} - mine:
                 Path(p).unlink(missing_ok=True)
+
+    @staticmethod
+    def vouch(job: Job, r: sabctools.Par2Repairer) -> None:
+        """Tells par2 which files are certainly right, so it doesn't have to read them from the disk.
+
+        Every part was checked when it came in. Together those checksums give the one of the whole file,
+        and the same goes for the blocks that par2 describes. When both are equal the file is complete.
+        """
+        known = {}
+        for f in r.files:
+            target = Path(f["target"])
+            if target.parent != job.data or not f["blocks"]:
+                continue
+            w = next((w for w in job.files if w.real_name == target.name), None)
+            if not w and f["hash16k"]:          # a disguised name
+                w = next((w for w in job.files if w.start == f["hash16k"] and w.real_name and (job.data / w.real_name).exists()), None)
+            if not w or not w.state or any(s != 1 for s in w.state) or len(w.sums) != len(w.state):
+                continue
+            at, ours = 0, 0
+            for begin, length, crc in sorted(w.sums.values()):
+                if begin != at:
+                    break
+                ours, at = sabctools.crc32_combine(ours, crc, length), at + length
+            blocks = r.block_checksums(f["name"])
+            if at != f["size"] or not blocks:
+                continue
+            theirs, pad = 0, r.block_size * len(blocks) - f["size"]
+            for n, crc in enumerate(blocks):
+                last = n == len(blocks) - 1
+                theirs = sabctools.crc32_combine(theirs, sabctools.crc32_zero_unpad(crc, pad) if last and pad else crc, r.block_size - (pad if last else 0))
+            path = job.data / w.real_name
+            if ours != theirs or not path.exists() or path.stat().st_size != f["size"]:
+                continue
+            if path != target:
+                if target.exists():
+                    continue
+                path.rename(target)
+                w.real_name = target.name
+            known[f["name"]] = [True] * len(blocks)
+        if known:
+            r.set_known_blocks(known)
 
     @staticmethod
     def good(result, r) -> None:

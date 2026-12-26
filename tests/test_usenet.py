@@ -143,6 +143,64 @@ def test_broken_is_not_downloaded(world, tmp_path):
     assert sum(1 for w, _ in world.main.asked if w == "BODY") < 25
 
 
+def test_sample_first(world, tmp_path, monkeypatch):
+    from server.usenet import engine as module
+    monkeypatch.setattr(module, "SAMPLE", 10)
+    e, files = world.engine, upload(world, tmp_path, par2=("-r5", "-s20000"))
+    stats = lambda: sum(w == "STAT" for w, _ in world.main.asked)
+    data = post([world.main], files)
+    parts = sum(len(f.segments) for f in nzbfile.parse(data).files)
+    world.main.asked.clear()
+    j = finish(e, e.add(data, "Whole", "manual"))
+    assert j["state"] == "done" and stats() == 10 and j["verdict"]["parts"] == parts
+    # the first part is always in the sample, so here everything is asked for
+    world.main.asked.clear()
+    j = finish(e, e.add(post([world.main], files, missing=[(files[0].name, 1)]), "One gone", "manual"))
+    assert j["state"] == "done" and stats() == 10 + parts and result(e, j) == {"film.mkv": world.video}
+    # what the sample doesn't see is noticed on the way, and then it stops
+    real = module.Check.__init__
+    monkeypatch.setattr(module.Check, "__init__", lambda self, f, sample=0: (real(self, f, sample), setattr(self, "pending", {0: module.deque(list(self.pending[0])[:1])}), setattr(self, "total", 1), setattr(self, "left", 1))[0])
+    gone = [(f"set.part{n}.rar", p) for n in (2, 3) for p in range(1, 8)]
+    j = finish(e, e.add(post([world.main], files, missing=gone), "Broken later", "manual"))
+    assert j["state"] == "failed" and "was stopped" in j["message"] and j["verdict"]["state"] == "broken", j
+
+
+def test_whole_files_are_not_read_again(world, tmp_path, monkeypatch):
+    e, seen = world.engine, []
+    real = sabctools.Par2Repairer
+
+    class Watch:
+        """The real one, with a note of how many files it didn't have to read."""
+        def __init__(self, *a, **k):
+            self.__dict__["r"] = real(*a, **k)
+
+        def __getattr__(self, name):
+            return getattr(self.r, name)
+
+        def __setattr__(self, name, value):
+            setattr(self.r, name, value)
+
+        def verify(self):
+            out = self.r.verify()
+            seen.append((self.r.quick_verified_files, self.r.recoverable_file_count))
+            return out
+    monkeypatch.setattr(sabctools, "Par2Repairer", Watch)
+    files = upload(world, tmp_path)
+    count = sum(f.suffix == ".rar" for f in files)
+    hidden = {f.name: random.Random(f.name).randbytes(16).hex() for f in files}
+    for kw, quick in (({}, count), ({"names": hidden, "subjects": False}, count), ({"missing": [("set.part2.rar", 2)]}, count - 1), ({"damaged": [("set.part2.rar", 2)]}, count - 1)):
+        seen.clear()
+        j = finish(e, e.add(post([world.main], files, **kw), "Quick", "manual"))
+        assert j["state"] == "done" and result(e, j) == {"film.mkv": world.video}, j
+        assert seen[0] == (quick, count), (kw, seen)
+    # parts that are each fine, but not what par2 describes: then everything is read, and it's noticed
+    wrong = files[1].read_bytes()
+    files[1].write_bytes(wrong[:300_000] + b"!" + wrong[300_001:])
+    seen.clear()
+    j = finish(e, e.add(post([world.main], files), "Changed", "manual"))
+    assert j["state"] == "done" and seen[0] == (count - 1, count) and result(e, j) == {"film.mkv": world.video}
+
+
 def test_check(world, tmp_path):
     files = upload(world, tmp_path)
     c = world.engine.check(post([world.main], files))
@@ -159,7 +217,7 @@ def test_spare_server(world, tmp_path):
     e.set_servers([LOGIN, LOGIN | {"port": 25564, "connections": 2}])
     j = finish(e, e.add(data, "Spare", "manual"))
     # the damaged part went to the spare too, and there it is the same upload, so it stays damaged there
-    assert j["state"] == "failed" and "1 parts are missing or damaged" in j["message"]
+    assert j["state"] == "failed" and "1 part is gone or damaged" in j["message"]
     assert sum(1 for w, _ in world.spare.asked if w == "BODY") == 3
     e.set_servers([LOGIN, LOGIN | {"port": 25999}])         # a spare that is switched off holds nothing up
     j = finish(e, e.add(data, "Spare 2", "manual"))
