@@ -134,7 +134,7 @@ async def main():
     note.who = "nzb"
     try:
         ROOT.mkdir(mode=0o775, exist_ok=True)
-        engine = Engine(ROOT, Path(os.environ.get("SERIES_DIR", "/series")))
+        engine = Engine(ROOT, Path(os.environ.get("SERIES_DIR", "/series")), Path(os.environ.get("MANUAL_DIR", "/manual")))
         note.open(engine.store)
         note("started", jobs=len(engine.jobs), user=f"{os.getuid()}:{os.getgid()}")
     except OSError as e:

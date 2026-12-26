@@ -7,6 +7,7 @@ asks for repair files only when something is actually damaged.
 from __future__ import annotations
 
 import errno
+import hashlib
 import json
 import random
 import os
@@ -37,6 +38,7 @@ AHEAD, AHEAD_STAT = 4, 60           # requests under way per connection
 SAMPLE = 300                        # parts asked for before downloading; all of them only when one of these is gone
 DISGUISED = .15                     # what repair files can make up for at most, when names don't show which those are (NZBGet uses this too)
 TROUBLE = 5                         # so many parts gone, and a sample has to show how bad it is
+KEEP = 30                           # seconds between saving what was checked, so a hard stop costs little
 IDLE = 30                           # seconds before an unused connection is closed
 PAR2_MAGIC, RAR_MAGIC = b"PAR2\0PKT", b"Rar!\x1a\x07"
 SEVEN, ZIP = b"7z\xbc\xaf\x27\x1c", b"PK\x03\x04"
@@ -89,6 +91,7 @@ class Work:
     finished: bool = False
     sums: dict[int, tuple[int, int, int]] = field(default_factory=dict)       # per part: where it begins, its length and its checksum
     start: bytes | None = None                                               # MD5 of the first 16 KB, by which par2 knows a file
+    seen: dict[str, bytearray] = field(default_factory=dict)                 # per par2 set, for each block read from the disk: 1 right, 2 wrong
 
     @property
     def path(self) -> Path:
@@ -181,20 +184,39 @@ class Job:
         job.recall_sums()
         return job
 
-    def keep_sums(self) -> None:
-        """Only written on a normal stop: after a crash or power cut the files themselves have to be read."""
-        (self.folder / "sums.json").write_text(json.dumps([[w.start.hex() if w.start else "", [[i, *x] for i, x in w.sums.items()]] for w in self.files]))
+    def keep_sums(self, clean: bool = False) -> None:
+        """What was checked. After a crash of Huisbios it still counts, because the system finishes writing the files.
+        After a power cut it doesn't, unless everything was stopped normally before that."""
+        rows = [[w.start.hex() if w.start else "", [[i, *x] for i, x in list(w.sums.items())], {k: v.hex() for k, v in list(w.seen.items())}] for w in self.files]
+        temp = self.folder / "sums.new"
+        temp.write_text(json.dumps({"boot": boot(), "clean": clean, "files": rows}))
+        temp.replace(self.folder / "sums.json")
 
     def recall_sums(self) -> None:
         path = self.folder / "sums.json"
         try:
-            rows = json.loads(path.read_text())
-            path.unlink()                   # good for one start
-            for w, (start, sums) in zip(self.files, rows, strict=True):
+            body = json.loads(path.read_text())
+            if isinstance(body, list):              # from before, when it was only written on a normal stop
+                body = {"clean": True, "files": [[*row, {}] for row in body]}
+            if not body["clean"] and (not boot() or body["boot"] != boot()):
+                raise ValueError("written before a power cut")
+            for w, (start, sums, seen) in zip(self.files, body["files"], strict=True):
                 w.start, w.sums = bytes.fromhex(start) or None, {i: (a, b, c) for i, a, b, c in sums if w.state[i] == 1}
-        except (OSError, ValueError, TypeError, IndexError):
+                w.seen = {k: bytearray.fromhex(v) for k, v in seen.items()}
+            if body["clean"]:
+                self.keep_sums()                    # from now on it depends on this start of the computer
+        except (OSError, ValueError, TypeError, IndexError, KeyError, AttributeError):
+            path.unlink(missing_ok=True)
             for w in self.files:
-                w.sums = {}
+                w.start, w.sums, w.seen = None, {}, {}
+
+
+def boot() -> str:
+    """Differs after every start of the computer, but not of the container."""
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:
+        return ""
 
 
 def chance(files: list[nzbfile.File], lost: int, repair_lost: int = 0) -> tuple[str, int]:
@@ -319,8 +341,9 @@ class Server:
 
 
 class Engine:
-    def __init__(self, root: Path, series: Path | None = None):
-        self.root, self.store, self.series = root, root / ".huisbios", series
+    def __init__(self, root: Path, series: Path | None = None, manual: Path | None = None):
+        self.root, self.store = root, root / ".huisbios"
+        self.homes = {k: p for k, p in (("series", series), ("manual", manual)) if p}      # where these are kept, when that is another disk
         self.store.mkdir(mode=0o770, exist_ok=True)
         for name in PLACES.values():
             (root / name).mkdir(mode=0o775, exist_ok=True)
@@ -348,11 +371,11 @@ class Engine:
                 self.jobs.append(Job.load(self.store, id))
             except (OSError, ValueError, KeyError, nzbfile.BadNzb) as e:
                 print(f"Can't reopen NZB job {id}: {e}", flush=True)
-        home = series / INCOMING if series else None
-        if home and home.is_dir() and not home.is_symlink():        # left by a crash
-            for p in home.iterdir():
-                if p.name not in {j.id for j in self.jobs}:
-                    shutil.rmtree(p, ignore_errors=True)
+        for home in (p / INCOMING for p in self.homes.values()):
+            if home.is_dir() and not home.is_symlink():         # left by a crash
+                for p in home.iterdir():
+                    if p.name not in {j.id for j in self.jobs}:
+                        shutil.rmtree(p, ignore_errors=True)
         for target in (self.ticker, self.manager):
             threading.Thread(target=target, daemon=True).start()
 
@@ -423,6 +446,8 @@ class Engine:
                         named.rename(w.path)            # the new parts go into the same file
                     elif not w.path.exists() and not (named and named.exists()):
                         w.state, w.real_name = bytearray(len(w.state)), ""
+                        w.start, w.sums = None, {}
+                    w.seen = {}
                 job.state, job.message, job.held, job.ended = "queued", "", False, 0.0
                 job.probe, job.probed, job.bad = None, False, 0
                 job.data.mkdir(parents=True, exist_ok=True)
@@ -453,9 +478,10 @@ class Engine:
         shutil.rmtree(job.folder, ignore_errors=True)
         self.clear_incoming(job)
         if files and job.result and not job.result.startswith(INCOMING):
-            home, made = (self.root / PLACES[job.place]).resolve(), self.root / job.result
+            made = self.root / job.result           # a whole path when it's kept on another disk
+            homes = [(self.root / PLACES[job.place]).resolve(), *(p.resolve() for k, p in self.homes.items() if k == job.place == "manual")]
             # only its own folder, directly inside the folder for its kind
-            if made.name not in ("", ".", "..") and not made.is_symlink() and made.parent.resolve() == home:
+            if made.name not in ("", ".", "..") and not made.is_symlink() and made.parent.resolve() in homes:
                 shutil.rmtree(made, ignore_errors=True)
 
     def check(self, data: bytes, wait: float = 170) -> dict:
@@ -744,6 +770,8 @@ class Engine:
                     note.failed("log", e)
             if n % 5 == 0:
                 self.save()
+            if n % KEEP == 0:
+                self.keep_sums([j for j in self.jobs if j.state == "downloading"])
 
     def look_around(self) -> None:
         """Every ten seconds, in the log: how fast is it, and does anything stand still?"""
@@ -771,6 +799,15 @@ class Engine:
                         job.save()
                     except OSError as e:
                         self.problem = "The disk is full." if e.errno in (errno.ENOSPC, errno.EDQUOT) else "Files can't be written to the Downloads folder."
+
+    def keep_sums(self, jobs: list[Job], clean: bool = False) -> None:
+        with self.lock:
+            for job in jobs:
+                if job in self.jobs and job.folder.exists():
+                    try:
+                        job.keep_sums(clean)
+                    except OSError:
+                        pass            # then the files are read after a restart
 
     def manager(self) -> None:
         """Moves jobs from one step to the next."""
@@ -860,6 +897,7 @@ class Engine:
         note("downloaded", job=job.id, seconds=round(start - job.began), average=speed(job.done - job.had, start - job.began), bad_parts=sum(s > 1 for w in job.files for s in w.state))
         try:
             self.name_files(job)
+            self.keep_sums([job])
             named = time.monotonic()
             self.repair(job)
             checked = time.monotonic()
@@ -867,7 +905,8 @@ class Engine:
             note("finished", job=job.id, naming=f"{named - start:.1f}s", checking=f"{checked - named:.1f}s", unpacking=f"{time.monotonic() - checked:.1f}s", result=job.result)
         except Trouble as e:
             with self.lock:
-                self.fail(job, str(e))
+                if not self.stopping:       # otherwise it goes on after the restart
+                    self.fail(job, str(e))
         except OSError as e:
             with self.lock:
                 self.fail(job, "The disk is full." if e.errno in (errno.ENOSPC, errno.EDQUOT) else f"A file could not be handled: {e.strerror}")
@@ -959,7 +998,7 @@ class Engine:
         self.good(r.load(volumes=False), r)
         r.load_more([str(p) for p in job.data.iterdir() if p.is_file() and str(p) != index and self.magic(p) == PAR2_MAGIC])
         t = time.monotonic()
-        text = self.vouch(job, r)
+        text = self.vouch(job, r, share)
         note("quick check", job=job.id, set=Path(index).name, files=r.recoverable_file_count, data=f"{r.data_size // 1048576}MB", block=r.block_size, result=text, seconds=round(time.monotonic() - t, 1), other_files=len(others))
         targets = {Path(f["target"]) for f in r.files}
         if not all(p.exists() for p in targets):
@@ -1002,29 +1041,33 @@ class Engine:
             for p in {*r.backup_files, *(p for p in others if Path(p).name in used)} - mine:
                 Path(p).unlink(missing_ok=True)
 
-    @staticmethod
-    def vouch(job: Job, r: sabctools.Par2Repairer) -> str:
+    def vouch(self, job: Job, r: sabctools.Par2Repairer, share: tuple[float, float] = (0, 100)) -> str:
         """Tells par2 what is certainly right and what is certainly gone, so it doesn't have to read the files.
 
         Every part was checked when it came in. Together those checksums give the one of a longer stretch, and the
         same goes for the blocks that par2 describes. Where both are equal, that stretch is right. Around a missing
         part only the edges are read. NZBGet does it the same way.
+        Blocks whose checksums were lost are read from the disk here and not by par2, because this can go on after a restart.
         """
-        known, whole, partly, unknown = {}, 0, 0, []
+        known, whole, partly, unknown, passed = {}, 0, 0, [], 0
         for f in r.files:
             target = Path(f["target"])
             if target.parent != job.data or not f["blocks"]:
                 continue
+            before, passed = passed, passed + f["size"]
             w = next((w for w in job.files if w.real_name == target.name), None)
             if not w and f["hash16k"]:          # a disguised name
+                for x in job.files:
+                    if not x.start and x.real_name and x.state[:1] == b"\1":
+                        x.start = self.first(job.data / x.real_name)
                 w = next((w for w in job.files if w.start == f["hash16k"] and w.real_name and (job.data / w.real_name).exists()), None)
             blocks = r.block_checksums(f["name"])
             path = job.data / w.real_name if w and w.real_name else None
-            if not w or not w.sums or not blocks or not path or not path.exists():
-                unknown.append(f"{f['name'][:60]}: {'not matched with a download' if not w else 'no checksums'}")
+            if not w or not blocks or not path or not path.exists():
+                unknown.append(f"{f['name'][:60]}: {'not matched with a download' if not w else 'not there'}")
                 continue
             size, step = f["size"], r.block_size
-            if sorted(w.sums.values())[-1][0] + sorted(w.sums.values())[-1][1] > size or path.stat().st_size > size:
+            if any(at + length > size for at, length, _ in w.sums.values()) or path.stat().st_size > size:
                 unknown.append(f"{f['name'][:60]}: another size")
                 continue
             # stretches without a gap
@@ -1063,6 +1106,14 @@ class Engine:
             if not right:
                 unknown.append(f"{f['name'][:60]}: the checksums differ")
                 continue
+            if len(w.sums) < w.state.count(1):          # some came in fine, but which blocks those are is no longer known
+                def going(n: int) -> None:
+                    job.stage = max(job.stage, share[0] + share[1] * (before + n * step) / max(1, r.data_size))
+                n = self.read_blocks(job, w, path, r.setid.hex(), blocks, state, size, step, going)
+                note("read from the disk", job=job.id, blocks=n, of=len(blocks), wrong=state.count(False))
+                if not all(state) and w.state.count(1) == len(w.state):
+                    unknown.append(f"{f['name'][:60]}: read, and not right")
+                    continue
             if path != target:
                 if target.exists():
                     unknown.append(f"{f['name'][:60]}: its name is taken")
@@ -1077,6 +1128,43 @@ class Engine:
         if known:
             r.set_known_blocks(known)
         return f"{whole} files right, {partly} partly, {len(unknown)} to be read" + (f" ({'; '.join(unknown[:4])})" if unknown else "")
+
+    @staticmethod
+    def first(path: Path) -> bytes | None:
+        """What par2 knows a file by, whatever its name is."""
+        try:
+            with path.open("rb") as f:
+                return hashlib.md5(f.read(16384), usedforsecurity=False).digest()
+        except OSError:
+            return None
+
+    def read_blocks(self, job: Job, w: Work, path: Path, set_id: str, blocks: list[int], state: list[bool | None], size: int, step: int, going) -> int:
+        """Compares the blocks that nothing is known about with what par2 says. Remembers how far it was. Returns how many were read."""
+        seen = w.seen.get(set_id)
+        if not seen or len(seen) != len(blocks):
+            seen = w.seen[set_id] = bytearray(len(blocks))
+        count, saved = 0, time.monotonic()
+        with path.open("rb", buffering=disk.CHUNK) as f:
+            for n, theirs in enumerate(blocks):
+                if state[n]:
+                    continue
+                if not seen[n]:
+                    if self.stopping or job not in self.jobs:
+                        raise Trouble("Stopped.")
+                    length = min(step, size - n * step)
+                    f.seek(n * step)
+                    crc, left = 0, length
+                    while left and (piece := f.read(min(left, disk.CHUNK))):
+                        crc, left = zlib.crc32(piece, crc), left - len(piece)
+                    pad = step - length
+                    seen[n] = 1 if not left and crc == (sabctools.crc32_zero_unpad(theirs, pad) if pad else theirs) else 2
+                    count += 1
+                    if time.monotonic() - saved > KEEP:
+                        self.keep_sums([job])
+                        saved = time.monotonic()
+                state[n] = seen[n] == 1
+                going(n + 1)
+        return count
 
     @staticmethod
     def good(result, r) -> None:
@@ -1102,13 +1190,14 @@ class Engine:
         return [str(job.data / w.real_name) for w in works if w.real_name and self.magic(job.data / w.real_name) == PAR2_MAGIC]
 
     def incoming(self, job: Job) -> Path | None:
-        """Series are unpacked on the disk they'll stay on, so filing them is only a new name and not a second copy."""
-        if job.place != "series" or not self.series or not self.series.is_dir():
+        """Series and manual downloads are unpacked on the disk they'll stay on, so filing them is only a new name and not a second copy."""
+        base = self.homes.get(job.place)
+        if not base or not base.is_dir():
             return None
-        home = self.series / INCOMING
+        home = base / INCOMING
         try:
-            if home.is_symlink() or shutil.disk_usage(self.series).free < job.size * 1.1 + 1024**3:
-                note("not unpacked in the series folder: too full", job=job.id)
+            if home.is_symlink() or shutil.disk_usage(base).free < job.size * 1.1 + 1024**3:
+                note("not unpacked where it stays: too full", job=job.id, folder=base)
                 return None
             shutil.rmtree(home / job.id, ignore_errors=True)
             out = home / job.id / job.name
@@ -1118,16 +1207,17 @@ class Engine:
                     p.chmod(0o775)              # the web app takes the files out
             return out
         except OSError as e:                    # not allowed to write there: then the old way
-            note("not unpacked in the series folder", job=job.id, error=repr(e))
+            note("not unpacked where it stays", job=job.id, folder=base, error=repr(e))
             return None
 
     def clear_incoming(self, job: Job) -> None:
-        if self.series and job.place == "series" and not (self.series / INCOMING).is_symlink():
-            shutil.rmtree(self.series / INCOMING / job.id, ignore_errors=True)
+        base = self.homes.get(job.place)
+        if base and not (base / INCOMING).is_symlink():
+            shutil.rmtree(base / INCOMING / job.id, ignore_errors=True)
 
     def unpack(self, job: Job) -> None:
         direct = self.incoming(job)
-        note("unpacking", job=job.id, straight_to_series=bool(direct))
+        note("unpacking", job=job.id, straight_to=direct and self.homes[job.place])
         out = direct or job.folder / "out"
         if not direct:
             shutil.rmtree(out, ignore_errors=True)
@@ -1166,8 +1256,11 @@ class Engine:
         with self.lock:
             if job not in self.jobs:
                 return
-            if direct:
+            if direct and job.place == "series":            # the web app takes it from there
                 target, where = out, f"{INCOMING}/{job.id}"
+            elif direct:
+                target, where = self.unused(self.homes[job.place] / job.name), str(self.homes[job.place])
+                out.rename(target)
             else:
                 target, where = self.unused(self.root / PLACES[job.place] / job.name), PLACES[job.place]
                 out.rename(target)
@@ -1175,6 +1268,8 @@ class Engine:
             job.state, job.message, job.ended, job.result = "done", "", time.time(), f"{where}/{target.name}"
             job.changed = True
         shutil.rmtree(job.data, ignore_errors=True)
+        if direct and target != out:
+            self.clear_incoming(job)
 
     @staticmethod
     def unused(path: Path) -> Path:
@@ -1303,11 +1398,8 @@ class Engine:
             self.repairer.cancel()
         if self.child:
             self.child.kill()
+        end = time.monotonic() + 1
+        while self.busy and time.monotonic() < end:         # it stops by itself, but not in the middle of a slow read
+            time.sleep(.02)
         self.save()
-        with self.lock:
-            for job in self.jobs:
-                if job.state not in ("done", "failed") and job.folder.exists():
-                    try:
-                        job.keep_sums()
-                    except OSError:
-                        pass
+        self.keep_sums([j for j in self.jobs if j.state not in ("done", "failed")], clean=True)

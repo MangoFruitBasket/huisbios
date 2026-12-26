@@ -359,7 +359,7 @@ function torrent(t) {
   const part = t.size ? 100 * t.done / t.size : 0, item = a => act(async () => { await api("POST", `torrents/${t.hash}/${a}`); show(); });
   const stopped = ["paused", "done", "error"].includes(t.state), files = h("input", { type: "checkbox" });
   return h("li", {}, h(".grow", {}, h("strong", {}, t.name), h(".bar", { role: "progressbar", "aria-valuenow": Math.round(part), "aria-label": "Progress" }, h("i", { width: part + "%", class: part >= 100 ? "go" : "" })),
-      h("p.dim.small.num", {}, [`${Math.floor(part)}% of ${size(t.size)}`, t.state, t.down > 0 && `${size(t.down)}/s down`, t.up > 0 && `${size(t.up)}/s up`, `${one(t.seeds, "seed")}, ${one(t.peers, "peer")}`, `ratio ${t.ratio}`, t.folder && `in ${t.folder}`].filter(Boolean).join(", ")), t.error && h("p.small.bad", {}, t.error)),
+      h("p.dim.small.num", {}, [`${Math.floor(part)}% of ${size(t.size)}`, t.state, t.down > 0 && `${size(t.down)}/s down`, t.up > 0 && `${size(t.up)}/s up`, `${one(t.seeds, "seed")}, ${one(t.peers, "peer")}`, `ratio ${t.ratio}`, t.moving ? "moving to your folder for manual downloads" : t.kept ? "in your folder for manual downloads" : t.folder && `in ${t.folder}`].filter(Boolean).join(", ")), t.error && h("p.small.bad", {}, t.error)),
     h(".row", {}, h("button", { onclick: item(stopped ? "resume" : "pause") }, stopped ? (t.state === "done" ? "Share again" : "Resume") : "Pause"), t.state === "queued" && h("button", { onclick: item("top") }, "Move to top"),
       t.details && h("button", { onclick: () => pickFiles(t) }, "Files"),
       h("button.danger", { onclick: () => { const d = modal(h(".stack", {}, h("h2", {}, "Remove this torrent?"), h("p", {}, t.name), h("label.tick", {}, files, "Also delete the files. This can't be undone."),
@@ -422,7 +422,7 @@ function nzbJob(j) {
   const busy = ["checking", "verifying", "repairing", "unpacking"].includes(j.state), ended = ["done", "failed"].includes(j.state) && !j.filing, part = busy ? j.stage : j.size ? 100 * j.done / j.size : 0;
   const item = a => act(async () => { await api("POST", `nzb/${j.id}/${a}`); show(); });
   return h("li", {}, h(".grow", {}, h("strong", {}, j.name), !ended && !j.filing && h(".bar", { role: "progressbar", "aria-valuenow": Math.round(part), "aria-label": "Progress" }, h("i", { width: part + "%", class: ["verifying", "repairing", "unpacking"].includes(j.state) ? "go" : "" })),
-      h("p.dim.small.num", {}, j.filing ? "downloaded, not in your series folder yet" : j.state === "done" ? `${size(j.size)}, saved in ${j.result}` : [`${Math.floor(part)}%${busy ? "" : ` of ${size(j.size)}`}`, JOB[j.state], j.lost > 0 && `${one(j.lost, "part")} damaged or missing`].filter(Boolean).join(", ")),
+      h("p.dim.small.num", {}, j.filing ? "downloaded, not in your series folder yet" : j.state === "done" ? `${size(j.size)}, saved in ${j.result.startsWith("/") ? "your folder for manual downloads: " + j.result.split("/").pop() : j.result}` : [`${Math.floor(part)}%${busy ? "" : ` of ${size(j.size)}`}`, JOB[j.state], j.lost > 0 && `${one(j.lost, "part")} damaged or missing`].filter(Boolean).join(", ")),
       j.message && h("p.small", { class: j.state === "failed" ? "bad" : "" }, j.message),
       j.state === "failed" && j.place === "Manual downloads" && h("p.dim.small", {}, "You started this one yourself, so nothing else is tried.")),
     h(".row", {}, j.state === "failed" ? [h("button", { onclick: item("retry") }, "Try again"), j.verdict?.state === "broken" && h("button", { onclick: item("force") }, "Download anyway")]

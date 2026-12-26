@@ -63,7 +63,22 @@ not the VPN.
 
 Finished downloads go to `NzbDownloads` in the `Downloads` folder, with the same three folders as torrents.
 Series that Huisbios downloads itself are unpacked in the hidden folder `.huisbios-incoming` of the series folder instead, so filing them doesn't mean copying them. Torrents of series are kept in `.huisbios-torrents` there: the library and the torrent client then use the same file.
-Unfinished ones are kept in its hidden `.huisbios` folder and continue after a restart.
+Manual downloads can get a folder of their own, see below. Unfinished ones are kept in its hidden `.huisbios` folder and continue after a restart.
+
+## A fast disk for downloading
+
+On Unraid, put the `Downloads` share on a pool with an SSD: downloading, checking and unpacking at the same time is
+too much for one hard disk. Series are then written to the hard disk once, when they are unpacked.
+
+What you download by hand often stays longer. To keep that on the hard disk as well, make a share for it, for example
+`ManualDownloads` with the array as primary storage, and add it to the compose file:
+
+```
+      - /mnt/user/ManualDownloads:/manual
+```
+
+NZBs you add yourself are then unpacked there. Torrents you add yourself move there once they are complete, and are shared
+from there. Nothing that is already in the folder is replaced, and Huisbios never clears it. Without this line everything stays in `Downloads`.
 
 ## Indexers
 

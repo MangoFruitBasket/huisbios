@@ -33,6 +33,10 @@ PLACES = {"film": "Movie Downloads", "series": "TV Downloads", "manual": "Manual
 # Series are kept on the disk of the series folder when that's possible: then the library can use the very same file
 SERIES = Path(os.environ.get("SERIES_DIR", "/series"))
 SHARED = ".huisbios-torrents"
+# What you add yourself moves here when it is complete, if this folder is mapped, and is shared from there
+MANUAL = Path(os.environ.get("MANUAL_DIR", "/manual"))
+ARRIVING = MANUAL / ".huisbios-torrents"        # on the way: only what is complete appears in the folder itself
+RETRY = 1800            # seconds before a move that failed is tried again
 HASH = r"^[0-9a-f]{40}$"
 MAX_FETCH = 20 * 1024 * 1024
 
@@ -84,12 +88,19 @@ class Client:
         for name in PLACES:
             self.place(name)
         self.saving = 0
+        self.moving = ""            # one at a time, because they all go to the same disk
+        self.not_before: dict[str, float] = {}
         for f in STATE.glob("*.resume"):
             try:
                 p = lt.read_resume_data(f.read_bytes())
+                self.recover(p, f.stem)
                 self.session.add_torrent(p)
             except (RuntimeError, OSError) as e:
                 print(f"Can't reopen {f.name}: {e}", flush=True)
+        if ARRIVING.is_dir() and not ARRIVING.is_symlink():     # left by a torrent that was removed on the way
+            for p in ARRIVING.iterdir():
+                if not (STATE / f"{p.name}.resume").exists():
+                    shutil.rmtree(p, ignore_errors=True)
         try:
             self.apply(Settings(**json.loads((STATE / "settings.json").read_text())))
         except (OSError, ValueError):
@@ -123,6 +134,80 @@ class Client:
             except OSError:
                 pass
         return self.place(name)
+
+    # finished manual downloads go to their own disk
+    @staticmethod
+    def recover(p, h: str) -> None:
+        """After a stop halfway a move, the files are where they were, on the way, or already there."""
+        stage = ARRIVING / h
+        if not MANUAL.is_dir() or ARRIVING.is_symlink() or not p.ti:
+            return
+        fs = p.ti.files()
+        paths = [fs.file_path(i) for i in range(fs.num_files())]
+        there = lambda folder: sum((Path(folder) / x).exists() for x in paths)
+        if Path(p.save_path) == stage and not there(stage):
+            number = 1
+            while (MANUAL / f"{p.ti.name()} ({number + 1})").is_dir():
+                number += 1
+            p.save_path = str(MANUAL if number == 1 else MANUAL / f"{p.ti.name()} ({number})")
+            shutil.rmtree(stage, ignore_errors=True)
+        elif Path(p.save_path) != stage and stage.is_dir():
+            if there(stage) > there(p.save_path):       # copied, and the old ones were being removed
+                p.save_path = str(stage)
+            else:
+                shutil.rmtree(stage, ignore_errors=True)
+
+    def move_next(self) -> None:
+        if self.moving or not MANUAL.is_dir():
+            return
+        now = time.monotonic()
+        for t in self.session.get_torrents():
+            s, h = t.status(), str(t.info_hash())
+            if (not s.has_metadata or not s.is_finished or not s.total_wanted or s.errc.value() or now < self.not_before.get(h, 0)
+                    or str(s.state) not in ("finished", "seeding") or Path(s.save_path) not in (ROOT / PLACES["manual"], ARRIVING / h)):
+                continue
+            try:
+                if ARRIVING.is_symlink() or shutil.disk_usage(MANUAL).free < s.total_wanted + 2 * 1024**3:
+                    raise OSError("not enough space")
+                (ARRIVING / h).mkdir(mode=0o775, parents=True, exist_ok=True)
+            except OSError as e:
+                print(f"A torrent can't be moved to the folder for manual downloads: {e}", flush=True)
+                self.not_before[h] = now + RETRY
+                continue
+            self.moving = h
+            if Path(s.save_path) == ARRIVING / h:
+                self.moved(t)
+            else:
+                t.move_storage(str(ARRIVING / h))
+            return
+
+    def arrive(self, t) -> None:
+        """The last step is only a new name. Nothing that is already there gets replaced."""
+        name = t.torrent_file().name()
+        target, number = MANUAL, 1
+        while (target / name).exists():
+            number += 1
+            target = MANUAL / f"{name} ({number})"
+        if target != MANUAL:
+            target.mkdir(mode=0o775, exist_ok=True)
+        t.move_storage(str(target))
+
+    def moved(self, t, error: str = "") -> None:
+        if not t.is_valid() or (h := str(t.info_hash())) != self.moving:
+            return
+        if error:
+            print(f"A torrent can't be moved to the folder for manual downloads: {error}", flush=True)
+            self.not_before[h], self.moving = time.monotonic() + RETRY, ""
+        elif Path(t.status().save_path) == ARRIVING / h:
+            self.save(t)
+            try:
+                self.arrive(t)
+            except OSError as e:
+                self.moved(t, str(e))
+        else:
+            self.save(t)
+            self.moving = ""
+            shutil.rmtree(ARRIVING / h, ignore_errors=True)
 
     def port(self, port: int):
         self.session.apply_settings({"listen_interfaces": f"{ADDRESS}:{port}"})
@@ -166,6 +251,10 @@ class Client:
                 self.write(STATE / f"{a.handle.info_hash()}.resume", lt.write_resume_data_buf(a.params))
             elif isinstance(a, lt.save_resume_data_failed_alert):
                 self.saving -= 1
+            elif isinstance(a, lt.storage_moved_alert):
+                self.moved(a.handle)
+            elif isinstance(a, lt.storage_moved_failed_alert):
+                self.moved(a.handle, a.message())
             elif isinstance(a, (lt.torrent_finished_alert, lt.metadata_received_alert)):
                 self.save(a.handle)
             elif isinstance(a, lt.listen_failed_alert):
@@ -173,6 +262,7 @@ class Client:
 
     def tick(self, everything: bool):
         self.alerts()
+        self.move_next()
         for t in self.session.get_torrents():
             s = t.status()
             if self.settings.ratio and s.is_seeding and s.auto_managed and s.total_wanted and s.all_time_upload >= self.settings.ratio * s.total_wanted:
@@ -192,9 +282,9 @@ class Client:
             self.alerts()
             await asyncio.sleep(.05)
 
-    @staticmethod
-    def describe(t) -> dict:
+    def describe(self, t) -> dict:
         s = t.status()
+        kept = Path(s.save_path) in (MANUAL, *(MANUAL / f"{s.name} ({n})" for n in range(2, 20)), ARRIVING / str(t.info_hash()))
         held = bool(s.flags & lt.torrent_flags.paused)
         state = {"downloading_metadata": "finding details", "checking_files": "checking", "checking_resume_data": "checking",
                  "downloading": "downloading", "finished": "seeding", "seeding": "seeding", "allocating": "checking"}.get(str(s.state), str(s.state))
@@ -205,7 +295,7 @@ class Client:
         return {"hash": str(t.info_hash()), "name": s.name or "Waiting for the name", "state": state, "error": s.errc.message() if s.errc.value() else "",
                 "size": s.total_wanted, "done": s.total_wanted_done, "down": s.download_payload_rate, "up": s.upload_payload_rate,
                 "seeds": s.num_seeds, "peers": s.num_peers, "ratio": round(s.all_time_upload / s.total_wanted, 2) if s.total_wanted else 0,
-                "added": s.added_time, "folder": PLACES["series"] if (shared := Path(s.save_path).name == SHARED) else Path(s.save_path).name, "shared": shared, "details": s.has_metadata}
+                "added": s.added_time, "folder": PLACES["series"] if (shared := Path(s.save_path).name == SHARED) else PLACES["manual"] if kept else Path(s.save_path).name, "shared": shared, "moving": str(t.info_hash()) == self.moving, "kept": kept, "details": s.has_metadata}
 
 
 def build(c: Client) -> FastAPI:
@@ -245,9 +335,20 @@ def build(c: Client) -> FastAPI:
 
     @app.delete("/torrents/{h}")
     async def remove(h: str, files: bool = False):
-        c.session.remove_torrent(c.find(h), lt.options_t.delete_files if files else 0)
+        t = c.find(h)
+        if c.moving == h and not files:
+            raise HTTPException(409, "This torrent is being moved to your folder for manual downloads. Try again when that is done.")
+        own = Path(t.status().save_path)
+        c.session.remove_torrent(t, lt.options_t.delete_files if files else 0)
         await asyncio.sleep(.2)
         c.alerts()
+        if c.moving == h:
+            c.moving = ""
+        if files and own.parent == MANUAL and own != ARRIVING:      # its folder with a number
+            try:
+                own.rmdir()
+            except OSError:
+                pass            # something else is in it
         (STATE / f"{h}.resume").unlink(missing_ok=True)
 
     @app.get("/torrents/{h}/files")

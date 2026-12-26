@@ -1,5 +1,6 @@
 """The NZB engine against a news server of its own, with everything that goes wrong in real life."""
 import itertools
+import json
 import os
 import random
 import shutil
@@ -7,6 +8,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import zlib
 from pathlib import Path
 
 import pytest
@@ -279,7 +281,7 @@ def test_whole_files_are_not_read_again(world, tmp_path, monkeypatch):
 
 def test_checking_goes_up_once(world, tmp_path, monkeypatch):
     """Two sets, one with a missing file: the percentage never starts again within one step."""
-    monkeypatch.setattr(Engine, "vouch", staticmethod(lambda job, r: None))
+    monkeypatch.setattr(Engine, "vouch", staticmethod(lambda job, r, share: None))
     seen, files = [], []
     for name in ("one", "two"):
         d = tmp_path / name
@@ -341,6 +343,33 @@ def test_series_are_unpacked_where_they_stay(world, tmp_path, monkeypatch, rar):
         shutil.rmtree(far)
 
 
+@pytest.mark.parametrize("rar", (None, ("-v700k",)))
+def test_manual_downloads_have_their_own_disk(world, tmp_path, monkeypatch, rar):
+    from server.usenet import engine as module
+    root, manual, up = tmp_path / "root", Path(tempfile.mkdtemp(dir="/dev/shm")), tmp_path / "up"
+    root.mkdir(), up.mkdir()
+    (manual / "Mine").mkdir()
+    (manual / "Mine/film.mkv").write_text("already here")
+    e = Engine(root, tmp_path / "no series", manual)
+    try:
+        e.set_servers([LOGIN])
+        data = post([world.main], upload(world, up, rar=rar))
+        j = finish(e, e.add(data, "Mine", "manual"))
+        assert j["state"] == "done" and j["result"] == str(manual / "Mine (2)") and result(e, j) == {"film.mkv": world.video}, j
+        assert (manual / "Mine/film.mkv").read_text() == "already here"
+        time.sleep(.3)
+        assert not list((manual / module.INCOMING).iterdir()) and not list((root / "Manual downloads").iterdir())
+        assert finish(e, e.add(data, "Film", "film"))["result"] == "Movie Downloads/Film"
+        e.remove(j["id"])                               # clearing the list keeps the files
+        assert (manual / "Mine (2)/film.mkv").exists()
+        k = finish(e, e.add(data, "Other", "manual"))
+        e.remove(k["id"], files=True)
+        assert not (manual / "Other").exists() and (manual / "Mine").exists()
+    finally:
+        e.close()
+        shutil.rmtree(manual)
+
+
 def test_connections_are_kept_after_giving_up(world, tmp_path):
     """The provider allows exactly as many as are set, and still counts closed ones for a while."""
     server = News(world.folder, 25571, most=4)
@@ -380,11 +409,11 @@ def test_only_around_a_gap_is_read(world, tmp_path, monkeypatch):
     """A part missing from every file, which used to mean that everything was read again."""
     seen, real = [], Engine.vouch
 
-    def vouch(job, r):
-        text = real(job, r)
+    def vouch(self, job, r, share):
+        text = real(self, job, r, share)
         seen.append((text, r.quick_verified_files))
         return text
-    monkeypatch.setattr(Engine, "vouch", staticmethod(vouch))
+    monkeypatch.setattr(Engine, "vouch", vouch)
     files = upload(world, tmp_path, rar=("-v700k",), par2=("-r60", "-s20000"))
     rars = [f.name for f in files if f.suffix == ".rar"]
     e = world.engine
@@ -394,7 +423,7 @@ def test_only_around_a_gap_is_read(world, tmp_path, monkeypatch):
         text, quick = seen.pop()
         assert "0 to be read" in text and quick == len(rars), (text, quick)
     # a part that is damaged but says it isn't: then the files are read after all
-    monkeypatch.setattr(Engine, "vouch", staticmethod(real))
+    monkeypatch.setattr(Engine, "vouch", real)
     data = post([world.main], files, damaged=[(rars[1], 2)])
     j = finish(e, e.add(data, "Damaged", "manual"))
     assert j["state"] == "done" and result(e, j) == {"film.mkv": world.video}
@@ -436,53 +465,115 @@ def test_waiting_for_its_turn(world, tmp_path, monkeypatch):
     assert finish(e, one)["state"] == finish(e, two)["state"] == "done"
 
 
-def test_restart_keeps_what_was_checked(world, tmp_path, monkeypatch):
-    """After a normal stop nothing has to be read again; after a crash everything has."""
-    quick = []
-    real = sabctools.Par2Repairer
+def watch_reading(monkeypatch):
+    """How many blocks are read from the disk, and whether par2 has to read files itself."""
+    read, whole, real, verify = [], [], Engine.read_blocks, Engine.vouch
 
-    class Watch:
-        def __init__(self, *a, **k):
-            self.__dict__["r"] = real(*a, **k)
+    def blocks(self, *a):
+        read.append(real(self, *a))
+        return read[-1]
 
-        def __getattr__(self, name):
-            return getattr(self.r, name)
+    def vouch(self, job, r, share):
+        text = verify(self, job, r, share)
+        whole.append(r.recoverable_file_count - r.quick_verified_files)
+        return text
+    monkeypatch.setattr(Engine, "read_blocks", blocks)
+    monkeypatch.setattr(Engine, "vouch", vouch)
+    return read, whole
 
-        def __setattr__(self, name, value):
-            setattr(self.r, name, value)
 
-        def verify(self):
-            out = self.r.verify()
-            quick.append(self.r.quick_verified_files)
-            return out
-    monkeypatch.setattr(sabctools, "Par2Repairer", Watch)
+@pytest.mark.parametrize("hidden", (False, True))
+@pytest.mark.parametrize("end", ("stopped", "killed", "power cut", "old version"))
+def test_restart_keeps_what_was_checked(world, tmp_path, monkeypatch, end, hidden):
+    """After a stop, or when Huisbios is killed, nothing has to be read again. After a power cut everything has."""
+    from server.usenet import engine as module
+    read, whole = watch_reading(monkeypatch)
     (tmp_path / "up").mkdir()
     files = upload(world, tmp_path / "up", rar=("-v400k",))
-    data = post([world.main], files)
-    count = sum(f.suffix == ".rar" for f in files)
-    for crash in (False, True):
-        root = tmp_path / f"root{crash}"
-        root.mkdir()
-        world.main.delay = .05
-        first = Engine(root)
-        first.set_servers([LOGIN | {"connections": 2}])
-        id = first.add(data, "Again", "series")
-        while first.listing()[0]["done"] < 1_500_000:
-            time.sleep(.02)
-        first.close()
-        time.sleep(.5)
-        sums = first.store / id / "sums.json"
-        assert sums.exists()
-        if crash:
-            sums.unlink()
-        world.main.delay = 0
-        quick.clear()
-        second = Engine(root)
-        second.set_servers([LOGIN])
-        j = finish(second, id)
-        assert result(second, j) == {"film.mkv": world.video} and not sums.exists()
-        assert (quick[0] == count) is not crash, (crash, quick, count)
-        second.close()
+    names = {f.name: random.Random(f.name).randbytes(16).hex() for f in files} if hidden else None
+    data = post([world.main], files, names=names, subjects=not hidden)
+    root = tmp_path / "root"
+    root.mkdir()
+    world.main.delay = .05
+    first = Engine(root)
+    first.set_servers([LOGIN | {"connections": 2}])
+    id = first.add(data, "Again", "series")
+    while first.listing()[0]["done"] < 1_500_000:
+        time.sleep(.02)
+    sums = first.store / id / "sums.json"
+    first.close()
+    time.sleep(.5)
+    body = json.loads(sums.read_text())
+    assert body["clean"]
+    if end in ("killed", "power cut"):
+        sums.write_text(json.dumps(body | {"clean": False}))
+    elif end == "old version":
+        sums.write_text(json.dumps([row[:2] for row in body["files"]]))
+    if end == "power cut":
+        monkeypatch.setattr(module, "boot", lambda: "another")
+    world.main.delay = 0
+    second = Engine(root)
+    second.set_servers([LOGIN])
+    j = finish(second, id)
+    assert result(second, j) == {"film.mkv": world.video}
+    assert bool(sum(read)) is (end == "power cut") and whole == [0], (read, whole)
+    second.close()
+
+
+def test_reading_goes_on_after_a_restart(world, tmp_path, monkeypatch):
+    """One large disguised file about which nothing is known any more: the update that stopped the check doesn't undo it."""
+    from server.usenet import engine as module
+    read, whole = watch_reading(monkeypatch)
+    (tmp_path / "up").mkdir()
+    files = upload(world, tmp_path / "up", name="TKil2OoPWOF7GQPFG9j0OTqPP6w3Bmys.mkv", rar=None)
+    data = post([world.main], files, names={f.name: random.Random(f.name).randbytes(16).hex() for f in files}, subjects=False)
+    root = tmp_path / "root"
+    root.mkdir()
+    first = Engine(root)
+    real, seen = Engine.keep_sums, threading.Event()
+
+    def forget(self, jobs, clean=False):
+        if self is first and not clean:
+            for w in jobs[0].files:             # as in a job from before this was kept
+                w.start, w.sums = None, {}
+        real(self, jobs, clean)
+    monkeypatch.setattr(Engine, "keep_sums", forget)
+    crc = module.zlib.crc32
+
+    class Slow:
+        crc32 = staticmethod(lambda piece, start=0: (seen.set() if first.jobs[0].stage > 40 else None, time.sleep(.01), crc(piece, start))[2])
+    monkeypatch.setattr(module, "zlib", Slow)
+    first.set_servers([LOGIN])
+    id = first.add(data, "Again", "series")
+    assert seen.wait(20)
+    first.close()
+    assert first.jobs[0].state == "verifying"           # stopping isn't failing
+    monkeypatch.setattr(module, "zlib", zlib)
+    second = Engine(root)
+    second.set_servers([LOGIN])
+    j = finish(second, id)
+    assert result(second, j) == {"Again.mkv": world.video}, j
+    assert whole == [0] and 0 < read[0] < 100, (read, whole)          # 150 blocks in all
+    second.close()
+
+
+@pytest.mark.parametrize("missing", (False, True))
+def test_damage_on_the_disk_is_found_when_reading(world, tmp_path, monkeypatch, missing):
+    files = upload(world, tmp_path, name="film.mkv", rar=None)
+    real = Engine.vouch
+
+    def vouch(self, job, r, share):
+        for w in job.files:
+            w.start, w.sums = None, {}
+            if w.source.size > 2_500_000:
+                with (job.data / w.real_name).open("r+b") as f:
+                    f.seek(1_000_000)
+                    f.write(b"wrong")
+        return real(self, job, r, share)
+    monkeypatch.setattr(Engine, "vouch", vouch)
+    data = post([world.main], files, missing=[("film.mkv", 25)] if missing else [])
+    j = finish(world.engine, world.engine.add(data, "Disk", "manual"))
+    assert j["state"] == "done" and result(world.engine, j) == {"film.mkv": world.video}, j
 
 
 def test_check(world, tmp_path):

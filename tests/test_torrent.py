@@ -3,9 +3,13 @@ import asyncio
 import base64
 import http.server
 import json
+import shutil
 import ssl
 import subprocess
+import tempfile
 import threading
+import time
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -149,3 +153,112 @@ def test_where_series_are_kept(tmp_path, monkeypatch):
     series.mkdir()
     assert add("two", "series") == (str(series / ".huisbios-torrents"), "TV Downloads", True)
     assert add("three", "manual") == (str(agent.ROOT / "Manual downloads"), "Manual downloads", False)
+
+
+@pytest.fixture
+def manual(tmp_path, monkeypatch):
+    """The torrent client with a folder for manual downloads on another disk, and a way to add torrents that are complete."""
+    monkeypatch.setenv("DOWNLOADS", str(tmp_path))
+    monkeypatch.setenv("VPN_ADDRESS", "127.0.0.1")
+    lt = pytest.importorskip("libtorrent")
+    from server.torrent import agent
+    other = Path(tempfile.mkdtemp(dir="/dev/shm"))
+    for name, value in {"ROOT": tmp_path / "T", "STATE": tmp_path / "T/.huisbios", "MANUAL": other, "ARRIVING": other / ".huisbios-torrents"}.items():
+        monkeypatch.setattr(agent, name, value)
+    agent.ROOT.mkdir()
+    old = agent.ROOT / "Manual downloads"
+
+    class World:
+        folder, start = other, staticmethod(agent.Client)
+
+        @staticmethod
+        def add(c, name="Holiday", place="manual"):
+            home = agent.ROOT / agent.PLACES[place] / name
+            (home / "sub").mkdir(parents=True)
+            (home / "a.bin").write_bytes(name.encode() * 50_000)
+            (home / "sub/b.bin").write_bytes(b"b" * 70_000)
+            fs = lt.file_storage()
+            lt.add_files(fs, str(home))
+            t = lt.create_torrent(fs)
+            lt.set_piece_hashes(t, str(home.parent))
+            return c.add(agent.Add(file=base64.b64encode(lt.bencode(t.generate())).decode(), place=place))
+
+        @staticmethod
+        def until(c, true, seconds=15):
+            end = time.monotonic() + seconds
+            while not true():
+                assert time.monotonic() < end, [c.describe(t) for t in c.session.get_torrents()]
+                c.tick(False)
+                time.sleep(.05)
+
+        @staticmethod
+        def whole(folder, name="Holiday"):
+            return (folder / name / "a.bin").read_bytes() == name.encode() * 50_000 and (folder / name / "sub/b.bin").stat().st_size == 70_000
+    w = World()
+    w.old, w.agent, w.lt = old, agent, lt
+    yield w
+    shutil.rmtree(other)
+
+
+def test_manual_torrents_move_when_complete(manual):
+    c = manual.start()
+    film, h = manual.add(c, "Film", "film"), manual.add(c)
+    where = lambda h: c.describe(c.find(h))
+    assert not where(h)["kept"]
+    manual.until(c, lambda: where(h)["kept"] and not c.moving)
+    d = where(h)
+    assert manual.whole(manual.folder) and not (manual.old / "Holiday").exists()
+    assert (d["state"], d["folder"], d["error"]) == ("seeding", "Manual downloads", "")       # goes on sharing
+    assert not list(manual.agent.ARRIVING.iterdir()) and manual.whole(manual.agent.ROOT / "Movie Downloads", "Film") and not where(film)["kept"]
+    asyncio.run(c.close())
+    again = manual.start()
+    manual.until(again, lambda: again.describe(again.find(h))["state"] == "seeding")
+    assert Path(again.find(h).status().save_path) == manual.folder
+
+
+def test_moving_replaces_nothing(manual):
+    (manual.folder / "Holiday").mkdir()
+    (manual.folder / "Holiday/a.bin").write_text("mine")
+    c = manual.start()
+    h = manual.add(c)
+    manual.until(c, lambda: c.describe(c.find(h))["kept"] and not c.moving)
+    assert manual.whole(manual.folder / "Holiday (2)") and (manual.folder / "Holiday/a.bin").read_text() == "mine"
+    app = manual.agent.build(c)
+
+    async def remove():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://agent") as web:
+            await web.delete(f"/torrents/{h}?files=true")
+    asyncio.run(remove())
+    manual.until(c, lambda: not (manual.folder / "Holiday (2)/Holiday/a.bin").exists())
+    assert (manual.folder / "Holiday/a.bin").read_text() == "mine"
+
+
+@pytest.mark.parametrize("stopped", ("copying", "copied", "renamed"))
+def test_stopped_while_moving(manual, monkeypatch, stopped):
+    """Killed at a bad moment: nothing is lost or downloaded again."""
+    monkeypatch.setattr(manual.agent.Client, "move_next", lambda self: None)
+    c = manual.start()
+    h = manual.add(c)
+    manual.until(c, lambda: c.describe(c.find(h))["state"] == "seeding" and not c.saving)
+    c.save(c.find(h))
+    manual.until(c, lambda: not c.saving)
+    c.session.pause()
+    stage = manual.agent.ARRIVING / h
+    stage.mkdir(parents=True)
+    if stopped == "copying":
+        (stage / "Holiday").mkdir()
+        (stage / "Holiday/a.bin").write_bytes(b"half")
+    elif stopped == "copied":
+        shutil.move(manual.old / "Holiday", stage)
+    else:
+        resume = manual.agent.STATE / f"{h}.resume"
+        p = manual.lt.read_resume_data(resume.read_bytes())
+        p.save_path = str(stage)
+        resume.write_bytes(manual.lt.write_resume_data_buf(p))
+        shutil.move(manual.old / "Holiday", manual.folder)
+    monkeypatch.undo()
+    for name, value in {"ROOT": manual.old.parent, "STATE": manual.old.parent / ".huisbios", "MANUAL": manual.folder, "ARRIVING": stage.parent}.items():
+        monkeypatch.setattr(manual.agent, name, value)
+    again = manual.start()
+    manual.until(again, lambda: Path(again.find(h).status().save_path) == manual.folder and not again.moving and again.describe(again.find(h))["state"] == "seeding")
+    assert manual.whole(manual.folder) and not stage.exists() and Path(again.find(h).status().save_path) == manual.folder
