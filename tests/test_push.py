@@ -1,0 +1,124 @@
+"""Notifications: encrypted the way phones expect, to the right people, once."""
+import asyncio
+import json
+import time
+
+import httpx
+import pytest
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+from cryptography.hazmat.primitives import hashes
+
+from server import push
+from server.push import Push, b64, encrypt, point, private, unb64
+from server.requests import Requests
+from server.store import Store, digest
+
+
+def test_example_from_the_standard():
+    """RFC 8291, appendix A."""
+    own = ec.derive_private_key(int.from_bytes(unb64("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw")), push.CURVE)
+    out = encrypt(b"When I grow up, I want to be a watermelon",
+                  "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", "BTBZMqHH6r4Tts7J_aSIgg",
+                  own, unb64("DGv6ra1nlYgDCS1FRnbzlw"))
+    assert b64(out) == ("DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6Tlz"
+                        "AC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN")
+
+
+@pytest.mark.parametrize("url,ok", [
+    ("http://192.168.1.10:8700", True), ("http://100.101.102.103:8700", True), ("http://tower:8700", True), ("https://nas.tail1234.ts.net", True),
+    ("http://172.32.0.1", False), ("http://8.8.8.8", False), ("https://example.com", False), ("http://100.128.0.1", False), ("ftp://10.0.0.1", False),
+    ("http://10.0.0.1:99999", False), ("http://[::1]", False), ("http://evil.ts.net.example.com", False), ("http://192.168.1.10@example.com", False)])
+def test_only_private_addresses(url, ok):
+    assert private(url) is ok
+
+
+@pytest.fixture
+def w(tmp_path, monkeypatch):
+    w = type("World", (), {"sent": [], "answers": [], "progress": {}})()
+
+    def answer(r):
+        w.sent.append(r)
+        return httpx.Response(w.answers.pop(0) if w.answers else 201)
+    real = httpx.AsyncClient
+    monkeypatch.setattr(push.httpx, "AsyncClient", lambda **k: real(transport=httpx.MockTransport(answer)))
+    monkeypatch.setattr(push, "WAIT", (0, 0, 0))
+    w.store = Store(tmp_path)
+    w.requests = Requests(w.store, None)
+
+    async def listing():
+        return [r | {"progress": w.progress.get(r["id"], r["status"])} for r in w.store.all("SELECT * FROM requests")]
+    w.requests.listing = listing
+    w.push = Push(w.store, w.requests)
+    key = ec.generate_private_key(push.CURVE)
+
+    def person(name):
+        uid = w.store.add_user(name, "x" * 10, "friend")
+        token = w.store.open_session(uid, 1)
+        w.push.add(digest(token), push.SERVICE + name, b64(point(key.public_key())), b64(b"a" * 16))
+        return uid, token
+
+    def request(title, *people):
+        rid = w.store.run("INSERT INTO requests (kind,ref,title,status,created) VALUES ('film',?,?,'approved',?)", title, title, time.time()).lastrowid
+        for p in people:
+            w.store.run("INSERT INTO request_people VALUES (?,?,?)", rid, p, time.time())
+        return rid
+
+    def go(work=None):
+        async def run():
+            r = work() if work else w.push.look()
+            if asyncio.iscoroutine(r):
+                await r
+            await asyncio.gather(*w.push.busy)
+        asyncio.run(run())
+        out = [str(r.url).removeprefix(push.SERVICE) for r in w.sent]
+        w.last = w.sent[-1] if w.sent else None
+        w.sent.clear()
+        return sorted(out)
+    w.person, w.request, w.go = person, request, go
+    return w
+
+
+def test_right_people_once(w):
+    (anna, _), (ben, _), (cas, _) = map(w.person, ("anna", "ben", "cas"))
+    old = w.request("Old", anna)
+    w.progress[old] = "available"
+    assert w.go() == []                     # was ready before the app existed
+    rid = w.request("Tide", anna, ben)
+    assert w.go(lambda: w.push.accepted(rid, by=ben)) == ["anna"]
+    w.progress[rid] = "downloading"
+    assert w.go() == []
+    w.progress[rid] = "available"
+    assert w.go() == ["anna", "ben"]
+    assert w.go() == []
+
+
+def test_library_that_does_not_answer(w):
+    anna, _ = w.person("anna")
+    rid = w.request("Tide", anna)
+    assert w.go() == []                     # says "approved": nothing is known, so nothing is written down
+    w.progress[rid] = "available"
+    assert w.go() == []
+
+
+def test_ends_with_the_login(w):
+    anna, token = w.person("anna")
+    rid = w.request("Tide", anna)
+    w.store.close_session(token)
+    assert w.go(lambda: w.push.tell(rid, "ready")) == [] and w.store.all("SELECT * FROM phones") == []
+
+
+def test_service_answers(w):
+    anna, _ = w.person("anna")
+    rid = w.request("Tide", anna)
+    w.answers = [503, 429, 201]
+    assert w.go(lambda: w.push.tell(rid, "ready")) == ["anna"] * 3
+    head = dict(p.strip().split("=", 1) for p in w.last.headers["authorization"].removeprefix("vapid ").split(","))
+    text, sig = head["t"].rsplit(".", 1)
+    raw = unb64(sig)
+    ec.EllipticCurvePublicKey.from_encoded_point(push.CURVE, unb64(head["k"])).verify(
+        encode_dss_signature(int.from_bytes(raw[:32]), int.from_bytes(raw[32:])), text.encode(), ec.ECDSA(hashes.SHA256()))
+    assert json.loads(unb64(text.split(".")[1]))["aud"] == "https://fcm.googleapis.com"
+    assert Push(w.store, w.requests).public == head["k"]        # the same after a restart
+    w.answers = [410]
+    assert w.go(lambda: w.push.tell(rid, "ready")) == ["anna"] and w.store.all("SELECT * FROM phones") == []

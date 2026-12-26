@@ -12,6 +12,7 @@ from . import friends, owner
 from .address import HomeAddress
 from .diary import Machine, note
 from .hub import Hub
+from .push import Push
 from .requests import Requests
 from .connectors.torrents import BuiltinTorrents
 from .connectors.usenet import BuiltinUsenet
@@ -60,6 +61,7 @@ async def main():
     note("started", version=os.environ.get("HUISBIOS_VERSION", "unknown"))
     hub = Hub(store)
     requests = Requests(store, hub)
+    push = Push(store, requests)
     vpn = Vpn(store)
     usenet = Usenet(store)
     browser = Browser(hub, vpn, usenet)
@@ -69,8 +71,8 @@ async def main():
     home = HomeAddress(store)
     # the friends app is not given the torrent part at all
     servers = [Server(uvicorn.Config(app, host="0.0.0.0", port=port, access_log=False, server_header=False, log_level="info"))
-               for app, port in ((owner.build(store, hub, requests, vpn, browser, usenet, home), int(os.environ.get("OWNER_PORT", 8700))),
-                                 (friends.build(store, hub, requests), int(os.environ.get("FRIENDS_PORT", 8701))))]
+               for app, port in ((owner.build(store, hub, requests, vpn, browser, usenet, home, push), int(os.environ.get("OWNER_PORT", 8700))),
+                                 (friends.build(store, hub, requests, push), int(os.environ.get("FRIENDS_PORT", 8701))))]
 
     def stop():
         for s in servers:
@@ -78,7 +80,7 @@ async def main():
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop)
-    keepers = [asyncio.create_task(x.keep()) for x in (vpn, usenet, series, home)] + [asyncio.create_task(watch(series))]
+    keepers = [asyncio.create_task(x.keep()) for x in (vpn, usenet, series, home, push)] + [asyncio.create_task(watch(series))]
     await asyncio.gather(*(s._serve() for s in servers))
     for k in keepers:
         k.cancel()

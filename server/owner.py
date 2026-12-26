@@ -18,6 +18,7 @@ from .address import HomeAddress
 from .connectors import ENGINES, ConnectorError
 from .diary import about, measure, note, scrub, secrets_of
 from .hub import KINDS, Hub, outcome
+from .push import Push, private
 from .requests import Requests
 from .series.choose import CHOICES
 from .series.engine import SHARE_DAYS, STALLED
@@ -116,11 +117,16 @@ class Friend(BaseModel):
     active: bool | None = None
     auto_approve: bool | None = None
     weekly_limit: int | None = Field(None, ge=0, le=100)
+    admin: bool | None = None       # your own account: the Android app shows the admin part
     password: Password | None = None
 
 
 class Address(BaseModel):
     url: str = Field(max_length=300)
+
+
+class Addresses(BaseModel):
+    urls: list[Annotated[str, Field(max_length=300)]] = Field(max_length=4)
 
 
 JobId = Annotated[str, PathParam(pattern=r"^[0-9a-f]{12}$")]
@@ -228,7 +234,7 @@ def clean_url(url: str) -> str:
     return url
 
 
-def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser, usenet: Usenet, home: HomeAddress):
+def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser, usenet: Usenet, home: HomeAddress, push: Push):
     testing = asyncio.Lock()
     app = base_app("owner")
     door = Door(store, "owner", days=30)
@@ -603,10 +609,10 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     @app.get("/api/friends", dependencies=[me])
     async def friends():
         store.run("DELETE FROM invites WHERE expires<?", time.time())
-        people = store.all("SELECT id,name,active,auto_approve,weekly_limit FROM users WHERE role='friend' ORDER BY name")
+        people = store.all("SELECT id,name,active,auto_approve,weekly_limit,id IN (SELECT user_id FROM admins) admin FROM users WHERE role='friend' ORDER BY name")
         return {"people": [p | {"used": requests.used(p["id"])} for p in people],
                 "invites": store.all("SELECT * FROM invites ORDER BY expires DESC"),
-                "url": store.get("friends_url", "")}
+                "url": store.get("friends_url", ""), "admin_addresses": store.get("admin_addresses", [])}
 
     @app.post("/api/friends/invite", dependencies=[me])
     async def invite(body: Invite):
@@ -623,9 +629,25 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     async def address(body: Address):
         store.put("friends_url", clean_url(body.url) if body.url.strip() else "")
 
+    @app.put("/api/friends/admin", dependencies=[me])
+    async def admin_addresses(body: Addresses):
+        urls = [clean_url(u) for u in body.urls if u.strip()]
+        if not all(map(private, urls)):
+            raise HTTPException(422, "Enter an address inside your home or of Tailscale, like http://192.168.1.10:8700. The admin part must not be on the internet.")
+        store.put("admin_addresses", urls)
+
+    @app.get("/api/here/{nonce}")
+    async def here(nonce: Annotated[str, PathParam(pattern=r"^[0-9a-f]{32}$")]):
+        return {"proof": push.prove(nonce)}
+
     @app.put("/api/friends/{id}", dependencies=[me])
     def friend(id: int, body: Friend):
         changes = body.model_dump(exclude_none=True)
+        admin = changes.pop("admin", None)
+        if admin:
+            store.run("INSERT OR IGNORE INTO admins SELECT id FROM users WHERE id=? AND role='friend'", id)
+        elif admin is False:
+            store.run("DELETE FROM admins WHERE user_id=?", id)
         if "password" in changes:
             changes["password"] = hash_password(changes["password"])
         for key, value in changes.items():      # keys come from the model above

@@ -1,5 +1,6 @@
 """End to end: the real app, on real ports, against the stand-ins."""
 import base64
+import hmac
 import http.server
 import json
 import os
@@ -215,6 +216,32 @@ def test_separation(owner):
     owner.put(f"/api/friends/{pid}", json={"active": False})
     assert dave.get("/api/new").status_code == 401
     assert client(FRIENDS).post("/api/login", json={"name": "Dave", "password": PW}).status_code == 401
+
+
+def test_phone(owner):
+    """The Android app: notifications, and the admin part for an account of the owner only."""
+    eve = friend(owner, "Eve")
+    assert client(FRIENDS).get("/api/phone").status_code == 401
+    got = eve.get("/api/phone").json()
+    assert got["admin"] is None
+    good = {"endpoint": "https://fcm.googleapis.com/fcm/send/abc:123", "p256dh": got["key"], "auth": "BTBZMqHH6r4Tts7J_aSIgg"}
+    assert eve.post("/api/phone", json=good).status_code == 200
+    for bad in ({"endpoint": "http://192.168.1.1/"}, {"endpoint": "https://fcm.googleapis.com@example.com/x"}, {"p256dh": "AAAA"}, {"auth": "AA"}):
+        assert eve.post("/api/phone", json=good | bad).status_code == 422
+    assert owner.put("/api/friends/admin", json={"urls": ["https://example.com"]}).status_code == 422
+    assert owner.put("/api/friends/admin", json={"urls": ["192.168.1.10:8700", " "]}).status_code == 200
+    assert eve.get("/api/phone").json()["admin"] is None
+    pid = next(p["id"] for p in owner.get("/api/friends").json()["people"] if p["name"] == "Eve")
+    assert owner.put(f"/api/friends/{pid}", json={"admin": True}).status_code == 200
+    admin = eve.get("/api/phone").json()["admin"]
+    assert admin["addresses"] == ["http://192.168.1.10:8700"]
+    nonce = "0123456789abcdef" * 2
+    proof = hmac.new(bytes.fromhex(admin["key"]), nonce.encode(), "sha256").hexdigest()
+    assert client(OWNER).get("/api/here/" + nonce).json() == {"proof": proof}
+    assert client(FRIENDS).get("/api/here/" + nonce).status_code == 404
+    assert [p["name"] for p in owner.get("/api/friends").json()["people"] if p["admin"]] == ["Eve"]
+    owner.put(f"/api/friends/{pid}", json={"admin": False})
+    assert eve.get("/api/phone").json()["admin"] is None
 
 
 def test_guessing_is_slowed(owner):

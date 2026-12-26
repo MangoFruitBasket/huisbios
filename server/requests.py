@@ -22,6 +22,7 @@ class RequestError(Exception):
 class Requests:
     def __init__(self, store: Store, hub: Hub):
         self.store, self.hub = store, hub
+        self.push = None        # sends the notifications, set at the start
 
     def used(self, user_id: int) -> int:
         return self.store.one("SELECT COUNT(*) n FROM request_people p JOIN requests r ON r.id=p.request_id "
@@ -67,13 +68,13 @@ class Requests:
             raise RequestError("already_asked", "You already asked for this.") from None
         if user["auto_approve"]:
             try:
-                await self.approve(rid)
+                await self.approve(rid, by=user["id"])
             except (ConnectorError, RequestError):
                 pass          # stays in line for the owner
         return self.store.one("SELECT * FROM requests WHERE id=?", rid)
 
     async def approve(self, rid: int, scope: str | None = None, profile: int | None = None,
-                      folder: str | None = None) -> None:
+                      folder: str | None = None, by: int | None = None) -> None:
         # claims the request first, so a double tap can't add it twice
         if not self.store.run("UPDATE requests SET status='working' WHERE id=? AND status='pending'", rid).rowcount:
             raise RequestError("decided", "This request was already handled.")
@@ -92,6 +93,8 @@ class Requests:
             self.hub.forget(r["kind"])
             if done:
                 self.store.run("UPDATE requests SET status='approved', decided=? WHERE id=?", time.time(), rid)
+                if self.push:
+                    self.push.accepted(rid, by)
             else:
                 self.store.run("UPDATE requests SET status='pending' WHERE id=?", rid)
 

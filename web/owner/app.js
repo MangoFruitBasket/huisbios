@@ -247,6 +247,7 @@ const views = {
           h("li", {}, h(".grow", {}, h("strong", {}, "NZBGeek"), h("p.dim.small", {}, "Searches for NZB files. Needs your API key.")), h("span", { class: geek ? "good" : "dim" }, geek ? "Connected" : "Not connected"), h("button", { onclick: () => editIndexer("usenet", { geek: true, id: geek?.id }) }, geek ? "Change key" : "Add key")))),
       h("section", {}, h("h2", {}, "Friends app"), h("p.dim", {}, "The address your friends use. It goes into invitation links."),
         h("form.row", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "friends/address", { url: url.value }); toast("Address saved."); } catch (x) { lost(x); } } }, h("label.grow", {}, "Address", url), h("button", {}, "Save address"))),
+      adminPart(f),
       homeName(home),
       logBox(),
       h("section", {}, h("h2", {}, "Your account"), h(".row", {}, h("button", { onclick: changePassword }, "Change password"), h("button", { onclick: async () => { await api("POST", "logout").catch(() => {}); start(); } }, `Log out (${me.user})`)))];
@@ -573,13 +574,20 @@ async function releases(kind, id, where, name) {
     box.replaceChildren(...errors(wrong).filter(Boolean), rows.length ? h(".row.filters", {}, both && type, order) : "", list); draw();
   } catch (e) { box.replaceChildren(h("p.note", {}, e.message)); }
 }
+function adminPart(f) {
+  const [near, far] = f.admin_addresses.concat("", ""), home = h("input", { value: near || location.origin, inputMode: "url" }), away = h("input", { value: far, inputMode: "url", placeholder: "http://100.101.102.103:8700" });
+  return h("section", {}, h("h2", {}, "Admin part in the Android app"), h("p.dim", {}, "The app shows it only when it can reach one of these addresses, so at home or over your VPN. Mark your own account under Requests, Friends, Edit."),
+    h("form.row", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "friends/admin", { urls: [home.value, away.value] }); toast("Addresses saved."); show(); } catch (x) { lost(x); } } },
+      h("label.grow", {}, "Address at home", home), h("label.grow", {}, "Tailscale address (optional)", away), h("button", {}, "Save addresses")),
+    !near && h("p.small", {}, "Not saved yet."));
+}
 function friend(p) {
   const put = (body, text) => act(async () => { await api("PUT", "friends/" + p.id, body); show(); }, text);
-  return h("li", {}, h(".grow", {}, h("strong", {}, p.name), h("p.dim.small", {}, [p.active ? null : "Blocked", p.weekly_limit ? `${p.used} of ${p.weekly_limit} used this week` : `${p.used} this week, no limit`, p.auto_approve ? "approved automatically" : null].filter(Boolean).join(", "))),
+  return h("li", {}, h(".grow", {}, h("strong", {}, p.name), h("p.dim.small", {}, [p.active ? null : "Blocked", p.weekly_limit ? `${p.used} of ${p.weekly_limit} used this week` : `${p.used} this week, no limit`, p.auto_approve ? "approved automatically" : null, p.admin ? "sees the admin part in the app" : null].filter(Boolean).join(", "))),
     h("button", { onclick: () => {
-      const auto = h("input", { type: "checkbox", checked: !!p.auto_approve }), limit = h("input", { type: "number", min: 0, max: 100, value: p.weekly_limit }), pass = h("input", { type: "password", autocomplete: "new-password", minLength: 10 });
-      const d = modal(h("form.stack", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "friends/" + p.id, { auto_approve: auto.checked, weekly_limit: +limit.value, ...(pass.value && { password: pass.value }) }); d.close(); toast("Changes saved."); show(); } catch (x) { lost(x); } } },
-        h("h2", {}, p.name), h("label.tick", {}, auto, "Approve requests automatically"), h("label", {}, "Requests per week (0 means no limit)", limit), h("label", {}, "New password (leave empty to keep the current one)", pass),
+      const auto = h("input", { type: "checkbox", checked: !!p.auto_approve }), limit = h("input", { type: "number", min: 0, max: 100, value: p.weekly_limit }), own = h("input", { type: "checkbox", checked: !!p.admin }), pass = h("input", { type: "password", autocomplete: "new-password", minLength: 10 });
+      const d = modal(h("form.stack", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "friends/" + p.id, { auto_approve: auto.checked, weekly_limit: +limit.value, admin: own.checked, ...(pass.value && { password: pass.value }) }); d.close(); toast("Changes saved."); show(); } catch (x) { lost(x); } } },
+        h("h2", {}, p.name), h("label.tick", {}, auto, "Approve requests automatically"), h("label", {}, "Requests per week (0 means no limit)", limit), h("label.tick", {}, own, "This is my own account: show the admin part in the Android app"), h("label", {}, "New password (leave empty to keep the current one)", pass),
         h(".row", {}, h("button.main", {}, "Save changes"), h("button", { type: "button", onclick: () => d.close() }, "Cancel"),
           h("button.danger", { type: "button", onclick: () => { d.close(); sure(`Remove ${p.name}?`, "This removes the account and any requests that are still waiting.", "Remove friend", async () => { await api("DELETE", "friends/" + p.id); show(); }); } }, "Remove friend"))));
     } }, "Edit"), h("button", { onclick: put({ active: !p.active }, p.active ? `${p.name} is blocked.` : `${p.name} can log in again.`) }, p.active ? "Block" : "Unblock"));
