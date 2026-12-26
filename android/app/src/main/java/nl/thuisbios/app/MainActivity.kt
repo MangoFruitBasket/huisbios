@@ -91,6 +91,7 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33)
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { back() }
         open(intent, true)
+        if (state == null) ask()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -141,7 +142,6 @@ class MainActivity : Activity() {
                 login = now
                 if (now == null) { Home.forget(this@MainActivity); home = null; misses = 9; settle() }
                 else {
-                    ask()
                     work.execute { Home.refresh(applicationContext, now); main.post { look() } }
                 }
             } else if (beat++ % 5 == 0 || home == null && onAdmin) look()
@@ -149,6 +149,7 @@ class MainActivity : Activity() {
         }
     }
 
+    /** At the first launch, before logging in. After two refusals Android doesn't show it any more. */
     private fun ask() {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)

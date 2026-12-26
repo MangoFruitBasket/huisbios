@@ -137,9 +137,13 @@ def run(folder):
     # a computer that is busy starting up gives "isn't responding" windows of Android itself, which catch the taps
     shell("settings put global hide_error_dialogs 1; settings put global show_first_crash_dialog 0; am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS")
     print(adb("install", "-r", sys.argv[1]).decode())
-    shell(f"pm grant {APP} android.permission.POST_NOTIFICATIONS")
     start = f"am start -W -n {APP}/.MainActivity"
     shell(start)
+
+    until("asks for notifications before the login", lambda: "GrantPermissionsActivity" in shell("dumpsys window | grep mCurrentFocus"))
+    shot("0-first")
+    until("allowed", lambda: tap("Allow") or True)
+    until("the app is in front", lambda: APP + "/" in shell("dumpsys window | grep mCurrentFocus"))
 
     # a friend: only the friends part
     login(28701, "Anna")

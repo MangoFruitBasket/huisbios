@@ -13,8 +13,8 @@ android {
         applicationId = "nl.thuisbios.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
         buildConfigField("String", "SERVER", "\"$server\"")
         manifestPlaceholders["host"] = server.substringAfter("://").substringBefore("/").substringBefore(":")
     }
