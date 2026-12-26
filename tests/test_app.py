@@ -72,6 +72,10 @@ def owner(world):
         assert r.status_code == 200, r.text
     r = c.put("/api/connections/downloader", json={"engine": "nzbget", "url": at("nzbget"), "username": "nzbget", "password": "secret"})
     assert r.json() == {"version": "25.0-test"}
+    for _ in range(150):            # the NZB downloader is a process of its own, that starts a little later
+        if c.get("/api/nzb").status_code == 200:
+            break
+        time.sleep(.1)
     return c
 
 
