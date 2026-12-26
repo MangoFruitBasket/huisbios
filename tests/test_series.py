@@ -447,6 +447,16 @@ async def test_lost_downloads_are_found_again(w):
 
 
 @run
+async def test_unpacked_in_the_series_folder(w):
+    w.browser.rows = [row("Signal.Box.S01E01.1080p.WEB-DL-ONE")]
+    id = await add(w, 1006)
+    video(w.root / ".huisbios-incoming/job0/Signal.Box.S01E01.1080p.WEB-DL-ONE", "Signal.Box.S01E01.1080p.WEB-DL-ONE.mkv")
+    w.nzb.jobs["job0"].update(state="done", result=".huisbios-incoming/job0/Signal.Box.S01E01.1080p.WEB-DL-ONE")
+    await round_(w)
+    assert list(have(w, id)) == [(1, 1)] and not grabbed(w) and len(list(w.root.rglob("*.mkv"))) == 1
+
+
+@run
 async def test_unknown_videos_go_too(w):
     w.browser.rows = [row("Signal.Box.S01E01-E02.1080p.WEB-DL-GRP", 4000)]
     id = await add(w, 1006)

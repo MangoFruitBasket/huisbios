@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS refused_releases (release TEXT NOT NULL, source TEXT 
 CREATE TABLE IF NOT EXISTS leftovers (protocol TEXT NOT NULL, job TEXT NOT NULL, PRIMARY KEY (protocol, job));
 CREATE TABLE IF NOT EXISTS series_log (id INTEGER PRIMARY KEY, created REAL NOT NULL, series TEXT NOT NULL, what TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', trial INTEGER NOT NULL DEFAULT 0);
 """
+INCOMING = ".huisbios-incoming"     # in the series folder: what the NZB downloader unpacked there
 QUARTER, HALF_DAY, RETRY = 900, 43200, 1800
 STALLED = 12          # hours, until the owner chooses another number
 STRAY = 40                  # seconds before a download without a series counts as lost
@@ -624,7 +625,7 @@ class BuiltinSeries(Library):
             if j["state"] == "failed" or j["state"] == "error":
                 await self.failed(g, j.get("message") or j.get("error") or "The download failed.")
             elif g["protocol"] == "usenet" and j["state"] == "done":
-                self.file_later(g, self.downloads / "NzbDownloads" / j["result"], move=True)
+                self.file_later(g, (self.root if j["result"].startswith(INCOMING + "/") else self.downloads / "NzbDownloads") / j["result"], move=True)
             elif g["protocol"] == "torrent" and j["state"] in ("seeding", "done") and j["size"]:
                 self.file_later(g, self.downloads / "Torrent downloads" / j["folder"] / j["name"], move=False)      # keeps sharing
 

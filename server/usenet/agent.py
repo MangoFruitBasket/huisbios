@@ -128,7 +128,7 @@ async def main():
     os.umask(0o002)
     try:
         ROOT.mkdir(mode=0o775, exist_ok=True)
-        engine = Engine(ROOT)
+        engine = Engine(ROOT, Path(os.environ.get("SERIES_DIR", "/series")))
     except OSError as e:
         print(f"NZB downloads are off: {e}", flush=True)
         engine = None

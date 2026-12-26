@@ -62,6 +62,7 @@ not the VPN.
 - **Unpack:** RAR, 7z and ZIP, also with a password. Archives and repair files are removed afterwards.
 
 Finished downloads go to `NzbDownloads` in the `Downloads` folder, with the same three folders as torrents.
+Series that Huisbios downloads itself are unpacked in the hidden folder `.huisbios-incoming` of the series folder instead, so filing them doesn't mean copying them.
 Unfinished ones are kept in its hidden `.huisbios` folder and continue after a restart.
 
 ## Indexers

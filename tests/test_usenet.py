@@ -4,7 +4,9 @@ import os
 import random
 import shutil
 import subprocess
+import tempfile
 import time
+from pathlib import Path
 
 import pytest
 
@@ -295,6 +297,43 @@ def test_checking_goes_up_once(world, tmp_path, monkeypatch):
     assert j["state"] == "done" and len(result(e, j)) == 6, j
     steps = [[v for _, v in g] for _, g in itertools.groupby(seen, key=lambda x: x[0])]
     assert len(steps) >= 2 and all(g == sorted(g) and g[-1] <= 100.01 for g in steps), steps
+
+
+@pytest.mark.parametrize("rar", [("-v700k",), None])
+def test_series_are_unpacked_where_they_stay(world, tmp_path, monkeypatch, rar):
+    """The series folder is another disk. Filing afterwards may not copy anything."""
+    from server.series import files
+    far = Path(tempfile.mkdtemp(dir="/dev/shm"))
+    (tmp_path / "up").mkdir()
+    (tmp_path / "down").mkdir()
+    e = Engine(tmp_path / "down", far)
+    try:
+        assert far.stat().st_dev != tmp_path.stat().st_dev
+        (far / ".huisbios-incoming/old").mkdir(parents=True)
+        e.set_servers([LOGIN])
+        data = post([world.main], upload(world, tmp_path / "up", rar=rar))
+        j = finish(e, e.add(data, "Show.S01E01", "series"))
+        assert j["state"] == "done" and j["result"] == f".huisbios-incoming/{j['id']}/Show.S01E01", j
+        assert [p.name for p in (far / j["result"]).iterdir()] == ["film.mkv"] and not list((tmp_path / "down/TV Downloads").iterdir())
+        monkeypatch.setattr(files.disk, "copy", lambda *a: pytest.fail("copied"))
+        files.bring_in(far / j["result"] / "film.mkv", far / "Show/Season 1/one.mkv", far, True)
+        assert (far / "Show/Season 1/one.mkv").read_bytes() == world.video
+        e.remove(j["id"], True)
+        assert not list((far / ".huisbios-incoming/").glob(j["id"]))
+        # a download chosen by hand stays in the downloads folder, and so does everything when the series folder is closed
+        j = finish(e, e.add(data, "By hand", "manual"))
+        assert j["result"] == "Manual downloads/By hand"
+        shutil.rmtree(far / ".huisbios-incoming")
+        (far / ".huisbios-incoming").write_text("in the way")
+        j = finish(e, e.add(data, "Show.S01E02", "series"))
+        assert j["result"] == "TV Downloads/Show.S01E02" and result(e, j) == {"film.mkv": world.video}
+        (far / ".huisbios-incoming").unlink()
+        (far / ".huisbios-incoming/lost").mkdir(parents=True)
+        Engine(tmp_path / "down", far).close()
+        assert not (far / ".huisbios-incoming/lost").exists()
+    finally:
+        e.close()
+        shutil.rmtree(far)
 
 
 def test_restart_keeps_what_was_checked(world, tmp_path, monkeypatch):

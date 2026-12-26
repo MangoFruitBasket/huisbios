@@ -9,6 +9,7 @@ from __future__ import annotations
 import errno
 import json
 import random
+import os
 import re
 import shutil
 import socket
@@ -23,10 +24,12 @@ from pathlib import Path
 
 import sabctools
 
+from .. import disk
 from . import nzb as nzbfile
 from .nzb import safe_name
 
 STUCK = 1800            # seconds in which unpacking does nothing at all
+INCOMING = ".huisbios-incoming"
 PLACES = {"film": "Movie Downloads", "series": "TV Downloads", "manual": "Manual downloads"}
 AHEAD, AHEAD_STAT = 4, 60           # requests under way per connection
 SAMPLE = 300                        # parts asked for before downloading; all of them only when one of these is gone
@@ -294,8 +297,8 @@ class Server:
 
 
 class Engine:
-    def __init__(self, root: Path):
-        self.root, self.store = root, root / ".huisbios"
+    def __init__(self, root: Path, series: Path | None = None):
+        self.root, self.store, self.series = root, root / ".huisbios", series
         self.store.mkdir(mode=0o770, exist_ok=True)
         for name in PLACES.values():
             (root / name).mkdir(mode=0o775, exist_ok=True)
@@ -321,6 +324,11 @@ class Engine:
                 self.jobs.append(Job.load(self.store, id))
             except (OSError, ValueError, KeyError, nzbfile.BadNzb) as e:
                 print(f"Can't reopen NZB job {id}: {e}", flush=True)
+        home = series / INCOMING if series else None
+        if home and home.is_dir() and not home.is_symlink():        # left by a crash
+            for p in home.iterdir():
+                if p.name not in {j.id for j in self.jobs}:
+                    shutil.rmtree(p, ignore_errors=True)
         for target in (self.ticker, self.manager):
             threading.Thread(target=target, daemon=True).start()
 
@@ -418,7 +426,8 @@ class Engine:
             if w.writer:
                 w.writer.close()
         shutil.rmtree(job.folder, ignore_errors=True)
-        if files and job.result:
+        self.clear_incoming(job)
+        if files and job.result and not job.result.startswith(INCOMING):
             home, made = (self.root / PLACES[job.place]).resolve(), self.root / job.result
             # only its own folder, directly inside the folder for its kind
             if made.name not in ("", ".", "..") and not made.is_symlink() and made.parent.resolve() == home:
@@ -776,6 +785,8 @@ class Engine:
         finally:
             self.repairer = self.child = None
             job.changed = True
+            if job.state != "done":
+                self.clear_incoming(job)
             if job in self.jobs:
                 self.save()
             with self.work:
@@ -948,10 +959,34 @@ class Engine:
         self.name_files(job, works)
         return [str(job.data / w.real_name) for w in works if w.real_name and self.magic(job.data / w.real_name) == PAR2_MAGIC]
 
+    def incoming(self, job: Job) -> Path | None:
+        """Series are unpacked on the disk they'll stay on, so filing them is only a new name and not a second copy."""
+        if job.place != "series" or not self.series or not self.series.is_dir():
+            return None
+        home = self.series / INCOMING
+        try:
+            if home.is_symlink() or shutil.disk_usage(self.series).free < job.size * 1.1 + 1024**3:
+                return None
+            shutil.rmtree(home / job.id, ignore_errors=True)
+            out = home / job.id / job.name
+            out.mkdir(parents=True)
+            for p in (home, out.parent, out):
+                if p.stat().st_uid == os.getuid():
+                    p.chmod(0o775)              # the web app takes the files out
+            return out
+        except OSError:                         # not allowed to write there: then the old way
+            return None
+
+    def clear_incoming(self, job: Job) -> None:
+        if self.series and job.place == "series" and not (self.series / INCOMING).is_symlink():
+            shutil.rmtree(self.series / INCOMING / job.id, ignore_errors=True)
+
     def unpack(self, job: Job) -> None:
-        out = job.folder / "out"
-        shutil.rmtree(out, ignore_errors=True)
-        out.mkdir()
+        direct = self.incoming(job)
+        out = direct or job.folder / "out"
+        if not direct:
+            shutil.rmtree(out, ignore_errors=True)
+            out.mkdir()
         job.state, job.stage = "unpacking", 0
         used = self.extract(job, job.data, out)
         for _ in range(3):              # archives inside archives
@@ -960,19 +995,37 @@ class Engine:
                 break
             for p in inner:
                 p.unlink(missing_ok=True)
-        for p in sorted(job.data.iterdir()):
-            if p.is_file() and p not in used and not LEFTOVER.search(p.name) and self.magic(p) != PAR2_MAGIC:
-                shutil.move(p, self.unused(out / p.name))
+        loose = [p for p in sorted(job.data.iterdir()) if p.is_file() and p not in used and not LEFTOVER.search(p.name) and self.magic(p) != PAR2_MAGIC]
+        total, moved = sum(p.stat().st_size for p in loose) or 1, 0
+
+        def progress(n: int) -> None:
+            nonlocal moved
+            moved += n
+            job.stage = min(99, 100 * moved / total)
+            if job not in self.jobs:
+                raise Trouble("Stopped.")
+        for p in loose:
+            target = self.unused(out / p.name)
+            try:
+                p.rename(target)
+            except OSError as e:
+                if e.errno != errno.EXDEV:
+                    raise
+                disk.copy(p, target, progress)
+                p.unlink()
         self.tidy(job, out)
         if not any(p.is_file() for p in out.rglob("*")):
             raise Trouble("There was nothing useful inside.")
         with self.lock:
             if job not in self.jobs:
                 return
-            target = self.unused(self.root / PLACES[job.place] / job.name)
-            out.rename(target)
+            if direct:
+                target, where = out, f"{INCOMING}/{job.id}"
+            else:
+                target, where = self.unused(self.root / PLACES[job.place] / job.name), PLACES[job.place]
+                out.rename(target)
             target.chmod(0o775)
-            job.state, job.message, job.ended, job.result = "done", "", time.time(), f"{PLACES[job.place]}/{target.name}"
+            job.state, job.message, job.ended, job.result = "done", "", time.time(), f"{where}/{target.name}"
             job.changed = True
         shutil.rmtree(job.data, ignore_errors=True)
 
