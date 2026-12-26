@@ -14,4 +14,11 @@
     <string name="no_app">Geen app kan dit openen.</string>
     <string name="saved">Opgeslagen.</string>
     <string name="not_saved">Opslaan is niet gelukt.</string>
+    <string name="missing">Beheer is niet bereikbaar</string>
+    <string name="missing_why">Beheer is niet bereikbaar. Tik om te zien waarom.</string>
+    <string name="close">Sluiten</string>
+    <string name="why_silent">Geen antwoord.</string>
+    <string name="why_refused">De server is er, maar Thuisbios antwoordt niet op deze poort.</string>
+    <string name="why_name">Deze naam is onbekend op dit netwerk. Gebruik het adres met cijfers.</string>
+    <string name="why_other">Hier antwoordt iets anders, niet jouw Thuisbios.</string>
 </resources>

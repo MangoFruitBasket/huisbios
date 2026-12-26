@@ -195,6 +195,10 @@ def run(folder):
     with other:
         other.execute("UPDATE settings SET value=? WHERE key='home_key'", (json.dumps("00" * 32),))
     until("a server that can't prove itself is refused", lambda: not tabs())
+    until("and the owner can see why", lambda: tap("Admin can't be reached. Tap to see why.") or True)
+    until("another server is named as the reason", lambda: "Something else answers here" in screen())
+    shot("7-why")
+    tap("(?i:close)")
     assert js(28700, "fetch('/api/state').then(r => r.status)") == 503
     with other:
         other.execute("UPDATE settings SET value=? WHERE key='home_key'", (key,))
@@ -206,7 +210,7 @@ def run(folder):
     shot("5-requests")
 
     # an address that doesn't answer in front of the one that does, as when you're out with Tailscale on
-    ok(owner.put("/api/friends/admin", json={"urls": ["http://10.255.255.1:8700", "http://10.0.2.2:28700"]}))
+    ok(owner.put("/api/friends/admin", json={"urls": ["http://10.255.255.1", "http://10.0.2.2:28700/#home"]}))
     shell("input keyevent HOME")
     time.sleep(3)
     shell(start)

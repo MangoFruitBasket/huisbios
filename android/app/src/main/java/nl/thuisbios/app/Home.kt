@@ -7,13 +7,17 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.unifiedpush.android.connector.UnifiedPush
 import java.io.IOException
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URL
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
+import kotlin.concurrent.thread
 
 /** What the app asks the server itself, next to the pages. Everything here waits for the network: never on the main thread. */
 object Home {
@@ -27,7 +31,7 @@ object Home {
 
     /** Addresses of the admin part. Empty for everyone but the owner. */
     fun addresses(c: Context): List<String> = prefs(c).getString("addresses", null)
-        ?.let { JSONArray(it) }?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty().filter(::isPrivate)
+        ?.let { JSONArray(it) }?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty().map(::tidy).filter(::isPrivate).distinct()
 
     fun forget(c: Context) = prefs(c).edit().clear().apply()
 
@@ -58,22 +62,47 @@ object Home {
         call("${BuildConfig.SERVER}/api/phone", login, JSONObject().put("endpoint", endpoint).put("p256dh", key).put("auth", auth))
     }
 
+    /** Where your own server answered, or per address why not (a text in strings.xml). */
+    class Found(val address: String?, val problems: List<Pair<String, Int>>)
+
     /**
-     * The first address where your own server answers, or null.
      * Another network can have a device at the same address, so the server has to prove itself before
-     * the app opens the page or sends the login.
+     * the app opens the page or sends the login. Asks all addresses at once, because one that doesn't exist
+     * on this network takes seconds. When more than one answers, `last` wins: your login belongs to that address.
      */
-    fun find(c: Context): String? {
-        val key = prefs(c).getString("key", null) ?: return null
-        return addresses(c).firstOrNull { address ->
-            val nonce = ByteArray(16).also { SecureRandom().nextBytes(it) }.hex()
-            try {
-                val proof = call("$address/api/here/$nonce", null).getString("proof")
-                MessageDigest.isEqual(proof.toByteArray(), prove(key, nonce).toByteArray())
-            } catch (e: Exception) {
-                false
+    fun find(c: Context, last: String?): Found {
+        val key = prefs(c).getString("key", null)
+        val all = addresses(c).sortedBy { it != last }
+        if (key == null || all.isEmpty()) return Found(null, emptyList())
+        val answers = arrayOfNulls<Int>(all.size)
+        val lock = Object()
+        all.forEachIndexed { i, address -> thread { val r = probe(address, key); synchronized(lock) { answers[i] = r; lock.notifyAll() } } }
+        synchronized(lock) {
+            var grace = 0L          // how long an address in front still gets once a later one has answered
+            while (true) {
+                val good = answers.indexOf(OK)
+                val now = System.nanoTime() / 1_000_000
+                if (good >= 0) {
+                    if (grace == 0L) grace = now + 700
+                    if (now >= grace || answers.take(good).none { it == null }) return Found(all[good], emptyList())
+                } else if (answers.none { it == null }) return Found(null, all.zip(answers.map { it!! }))
+                lock.wait(if (grace > now) grace - now else 1000)
             }
         }
+    }
+
+    private const val OK = 0
+
+    private fun probe(address: String, key: String): Int {
+        val nonce = ByteArray(16).also { SecureRandom().nextBytes(it) }.hex()
+        return try {
+            val proof = call("$address/api/here/$nonce", null).optString("proof")
+            if (MessageDigest.isEqual(proof.toByteArray(), prove(key, nonce).toByteArray())) OK else R.string.why_other
+        } catch (e: UnknownHostException) { R.string.why_name
+        } catch (e: SocketTimeoutException) { R.string.why_silent
+        } catch (e: Refused) { R.string.why_other
+        } catch (e: ConnectException) { if (e.message.orEmpty().contains("ECONNREFUSED")) R.string.why_refused else R.string.why_silent
+        } catch (e: Exception) { R.string.why_silent }
     }
 
     fun prove(key: String, nonce: String): String = Mac.getInstance("HmacSHA256").run {
@@ -82,6 +111,13 @@ object Home {
     }
 
     private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
+
+    /** Only the server itself, and port 8700 when there is none: without it you'd get another page, such as the one of Unraid. */
+    fun tidy(address: String): String = try {
+        val u = URI(address.trim())
+        if (u.host == null || u.userInfo != null) address
+        else "${u.scheme}://${u.host}" + if (u.port > 0) ":${u.port}" else if (u.scheme == "http") ":8700" else ""
+    } catch (e: Exception) { address }
 
     /** Inside your home or your own VPN. The server checks this as well. */
     fun isPrivate(address: String): Boolean {
@@ -105,7 +141,7 @@ object Home {
     private fun call(url: String, login: String?, body: JSONObject? = null): JSONObject {
         val web = URL(url).openConnection() as HttpURLConnection
         try {
-            web.connectTimeout = 4000
+            web.connectTimeout = 7000        // the first connection over Tailscale can take a while
             web.readTimeout = 8000
             web.instanceFollowRedirects = false
             web.setRequestProperty("x-app", "huisbios")
@@ -117,7 +153,7 @@ object Home {
             }
             if (web.responseCode != 200) throw Refused(web.responseCode)
             val text = web.inputStream.use { it.readBytes().decodeToString() }
-            return if (text.startsWith("{")) JSONObject(text) else JSONObject()
+            return if (text.startsWith("{")) JSONObject(text) else JSONObject()          // a page of something else
         } finally {
             web.disconnect()
         }

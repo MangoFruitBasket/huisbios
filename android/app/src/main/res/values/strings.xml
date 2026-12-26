@@ -15,4 +15,11 @@
     <string name="no_app">No app can open this.</string>
     <string name="saved">Saved.</string>
     <string name="not_saved">Saving didn\'t work.</string>
+    <string name="missing">Admin can\'t be reached</string>
+    <string name="missing_why">Admin can\'t be reached. Tap to see why.</string>
+    <string name="close">Close</string>
+    <string name="why_silent">No answer.</string>
+    <string name="why_refused">The server is there, but Thuisbios doesn\'t answer on this port.</string>
+    <string name="why_name">This name is unknown on this network. Use the number address instead.</string>
+    <string name="why_other">Something else answers here, not your Thuisbios.</string>
 </resources>

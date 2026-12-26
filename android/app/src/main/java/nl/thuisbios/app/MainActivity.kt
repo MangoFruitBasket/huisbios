@@ -49,6 +49,8 @@ class MainActivity : Activity() {
     private lateinit var pages: FrameLayout
     private lateinit var bar: LinearLayout
     private lateinit var problem: View
+    private lateinit var missing: TextView      // for the owner, in place of the switch
+    private var problems = emptyList<Pair<String, Int>>()
     private lateinit var tabs: List<TextView>
     private var admin: WebView? = null
     @Volatile private var adminLoaded: String? = null
@@ -140,7 +142,7 @@ class MainActivity : Activity() {
             val now = Home.login()
             if (now != login) {
                 login = now
-                if (now == null) { Home.forget(this@MainActivity); home = null; misses = 9; settle() }
+                if (now == null) { Home.forget(this@MainActivity); home = null; problems = emptyList(); misses = 9; settle() }
                 else {
                     work.execute { Home.refresh(applicationContext, now); main.post { look() } }
                 }
@@ -163,12 +165,14 @@ class MainActivity : Activity() {
         lookAgain = false
         val here = networks
         scout.execute {
-            val found = Home.find(applicationContext)
+            val search = Home.find(applicationContext, adminLoaded)
+            val found = search.address
             main.post {
                 looking = false
                 if (isDestroyed) return@post
                 if (here != networks) { look(); return@post }
                 home = found
+                problems = search.problems
                 if (found == null && lookAgain) look()
                 misses = if (found != null) 0 else misses + 1
                 settle()
@@ -181,6 +185,7 @@ class MainActivity : Activity() {
         val there = home
         if (there != null) {
             bar.visibility = View.VISIBLE
+            missing.visibility = View.GONE
             if (wantAdmin) {
                 wantAdmin = false
                 adminPage(there, "#requests")
@@ -189,6 +194,7 @@ class MainActivity : Activity() {
             if (onAdmin) adminPage(there)
         } else if (misses >= 2) {           // one miss can be a hiccup
             bar.visibility = View.GONE
+            missing.visibility = if (problems.isEmpty()) View.GONE else View.VISIBLE
             if (wantAdmin) toast(R.string.away) else if (onAdmin) toast(R.string.admin_gone)
             wantAdmin = false
             show(false)
@@ -219,6 +225,13 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Which address was tried, and what happened there. */
+    private fun explain() {
+        val text = problems.joinToString("\n\n") { (address, why) -> address + "\n" + getString(why) }
+        android.app.AlertDialog.Builder(this).setTitle(R.string.missing).setMessage(text + "\n\n" + getString(R.string.away))
+            .setPositiveButton(R.string.retry) { _, _ -> login = null; look() }.setNegativeButton(R.string.close, null).show()
+    }
+
     // the screen
     private val failed = HashMap<WebView?, Boolean>()
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
@@ -247,6 +260,16 @@ class MainActivity : Activity() {
             visibility = View.GONE
             tabs.forEach { addView(it, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)) }
         }
+        missing = TextView(this).apply {
+            setText(R.string.missing_why)
+            visibility = View.GONE
+            gravity = Gravity.CENTER
+            textSize = 13f
+            minHeight = dp(48)
+            setTextColor(getColor(R.color.dim))
+            setBackgroundColor(getColor(R.color.wall))
+            setOnClickListener { explain() }
+        }
         friends = web(true)
         problem = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -268,6 +291,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(getColor(R.color.night))
             addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(missing, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(pages, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         }
         if (Build.VERSION.SDK_INT >= 30) {

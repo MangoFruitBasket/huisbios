@@ -12,6 +12,12 @@ class HomeTest {
             assertEquals(no, false, Home.isPrivate(no))
     }
 
+    @Test fun tidy() {
+        for ((given, want) in listOf("http://100.101.102.103" to "http://100.101.102.103:8700", "http://100.101.102.103:8700/#settings" to "http://100.101.102.103:8700",
+            "http://media:9000/" to "http://media:9000", "https://nas.tail1234.ts.net" to "https://nas.tail1234.ts.net", "http://192.168.1.10@example.com" to "http://192.168.1.10@example.com"))
+            assertEquals(want, Home.tidy(given))
+    }
+
     @Test fun sameSite() {
         assertEquals(true, Home.sameSite("https://a.example/x#y", "https://A.example:443"))
         for (other in listOf("http://a.example", "https://a.example:444", "https://a.example.evil.example", "https://a.example@evil.example"))
