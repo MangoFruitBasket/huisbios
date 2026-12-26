@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- A dashed line along the bottom, as on the web -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:height="2dp" android:gravity="bottom">
+    <item android:height="2dp" android:gravity="bottom|fill_horizontal">
         <shape android:shape="line"><stroke android:width="2dp" android:color="@color/seat" android:dashWidth="6dp" android:dashGap="5dp" /></shape>
     </item>
 </layer-list>
