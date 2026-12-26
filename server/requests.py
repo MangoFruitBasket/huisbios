@@ -71,6 +71,8 @@ class Requests:
                 await self.approve(rid, by=user["id"])
             except (ConnectorError, RequestError):
                 pass          # stays in line for the owner
+        if self.push:
+            self.push.asked(rid, user)
         return self.store.one("SELECT * FROM requests WHERE id=?", rid)
 
     async def approve(self, rid: int, scope: str | None = None, profile: int | None = None,

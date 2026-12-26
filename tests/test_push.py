@@ -122,3 +122,14 @@ def test_service_answers(w):
     assert Push(w.store, w.requests).public == head["k"]        # the same after a restart
     w.answers = [410]
     assert w.go(lambda: w.push.tell(rid, "ready")) == ["anna"] and w.store.all("SELECT * FROM phones") == []
+
+
+def test_owner_hears_about_new_requests(w):
+    (sieb, _), (anna, _) = map(w.person, ("sieb", "anna"))
+    w.store.run("INSERT INTO admins VALUES (?)", sieb)
+    rid = w.request("Tide", anna)
+    by = {"id": anna, "name": "anna"}
+    assert w.go(lambda: w.push.asked(rid, by)) == []            # approved automatically
+    w.store.run("UPDATE requests SET status='pending' WHERE id=?", rid)
+    assert w.go(lambda: w.push.asked(rid, by)) == ["sieb"]
+    assert w.go(lambda: w.push.asked(rid, {"id": sieb, "name": "sieb"})) == []      # your own request

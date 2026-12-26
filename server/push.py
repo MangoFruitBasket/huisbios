@@ -1,4 +1,4 @@
-"""Notifications for the Android app: a request was accepted, or is ready to watch.
+"""Notifications for the Android app: a request was accepted or is ready to watch, and for the owner: a new one came in.
 
 They go straight from here to Google's push service, encrypted for one phone (web push, RFC 8291 and 8292),
 so Google can't read them and no account with Google is needed.
@@ -118,8 +118,11 @@ class Push:
         r = self.store.one("SELECT title FROM requests WHERE id=?", request_id)
         phones = self.store.all("SELECT f.* FROM phones f JOIN sessions s ON s.token=f.session JOIN request_people p ON p.user_id=s.user_id "
                                 "WHERE p.request_id=? AND s.expires>? AND s.user_id IS NOT ?", request_id, time.time(), but)
+        self.spread(phones, {"what": what, "title": r["title"], "id": request_id})
+
+    def spread(self, phones: list[dict], message: dict) -> None:
         for phone in phones:
-            task = asyncio.create_task(self.send(phone, {"what": what, "title": r["title"], "id": request_id}))
+            task = asyncio.create_task(self.send(phone, message))
             self.busy.add(task)
             task.add_done_callback(self.busy.discard)
 
@@ -155,6 +158,14 @@ class Push:
             await asyncio.sleep(wait)
 
     # when to send
+    def asked(self, request_id: int, by: dict) -> None:
+        """For the owner: someone asks for something. Also reaches the phone when it can't open the admin part right now."""
+        r = self.store.one("SELECT title FROM requests WHERE id=? AND status='pending'", request_id)
+        if r:           # otherwise it was approved automatically
+            self.spread(self.store.all("SELECT f.* FROM phones f JOIN sessions s ON s.token=f.session JOIN admins a ON a.user_id=s.user_id "
+                                       "WHERE s.expires>? AND s.user_id!=?", time.time(), by["id"]),
+                        {"what": "asked", "title": r["title"], "id": request_id, "who": by["name"]})
+
     def accepted(self, request_id: int, by: int | None = None) -> None:
         """by: whoever asked just now and was approved automatically, who doesn't need to hear it."""
         self.store.run("INSERT OR REPLACE INTO told VALUES (?,'accepted')", request_id)
