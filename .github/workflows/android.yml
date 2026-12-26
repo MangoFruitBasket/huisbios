@@ -48,7 +48,7 @@ jobs:
       - name: On a phone
         run: |
           timeout 240 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
-          adb shell settings put global hide_error_dialogs 1
+          until adb shell settings put global hide_error_dialogs 1; do sleep 3; done
           sleep 30
           which convert || sudo apt-get install -y -q imagemagick > /dev/null
           SHOW_SCREENS=1 python android/test/phone.py android/app/build/outputs/apk/tryout/app-tryout.apk

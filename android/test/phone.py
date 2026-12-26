@@ -76,7 +76,7 @@ def screen():
 
 def on_admin():
     """Which of the two pages the app shows."""
-    return ":id/admin_page" in screen()
+    return bool(re.search(r"WebView\{\w+ V\S* .*:id/admin_page", shell(f"dumpsys activity {APP}")))
 
 
 def tap(text):
