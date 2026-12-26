@@ -28,6 +28,7 @@ class News:
         self.articles: dict[str, bytes] = {}
         self.login, self.most, self.now, self.asked = login, most, 0, []
         self.delay = self.search = 0.0         # for a part that is there, and for one that isn't
+        self.linger, self.refused, self.opened = 0.0, 0, 0      # how long a closed connection still counts
         self.ctx = None
         if secure:
             self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -41,15 +42,22 @@ class News:
             threading.Thread(target=self.talk, args=(c,), daemon=True).start()
 
     def talk(self, c):
+        said = welcome = False
         try:
             c = self.ctx.wrap_socket(c, server_side=True) if self.ctx else c
             self.now += 1
+            self.opened += 1
             if self.now > self.most:
-                return c.sendall(b"502 Too many connections\r\n")
+                self.refused += 1
+                return c.sendall(b"502 Maximum connections reached\r\n")
+            welcome = True
             c.sendall(b"200 Welcome\r\n")
             user, ok = "", False
             for line in c.makefile("rb"):
                 word, _, rest = line.decode().strip().partition(" ")
+                if word == "QUIT":
+                    said = True
+                    return
                 if word == "AUTHINFO":
                     if rest.startswith("USER "):
                         user = rest[5:]
@@ -74,8 +82,10 @@ class News:
         except (OSError, UnicodeDecodeError):
             pass
         finally:
-            self.now -= 1
             c.close()
+            if welcome and not said:
+                threading.Event().wait(self.linger)
+            self.now -= 1
 
 
 def post(servers: list[News], files: list[Path], *, missing=(), damaged=(), subjects=True, password="", names=None) -> bytes:

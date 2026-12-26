@@ -49,6 +49,11 @@ class Trouble(Exception):
     """Ends a job, in words for the owner."""
 
 
+FULL = re.compile(r"connections?\b.*(limit|reached|exceeded|maximum|in use)|(too many|max(imum)?|limit)\b.*connections?", re.I)
+DRAIN = 5               # seconds to wait for answers nobody needs any more, before giving up the connection
+CROWDED = 60            # seconds a provider may say that all connections are taken, before it is called a problem
+
+
 class NoLongerNeeded(Exception):
     """What this connection was still waiting for has been given up."""
 
@@ -239,6 +244,17 @@ class Server:
         self.host, self.port, self.username, self.password, self.connections = c["host"], c["port"], c["username"], c["password"], c["connections"]
         self.level, self.problem, self.retry_at = level, "", 0.0
         self.open = 0
+        self.full_since = self.full_until = 0.0         # the provider says there are too many connections
+
+    @staticmethod
+    def goodbye(sock: ssl.SSLSocket) -> None:
+        """Said properly, so the provider stops counting this one right away."""
+        try:
+            sock.settimeout(2)
+            sock.sendall(b"QUIT\r\n")
+        except (OSError, ValueError):
+            pass
+        sock.close()
 
     def connect(self) -> ssl.SSLSocket:
         """SSL with a checked certificate, or nothing. There is no unencrypted way in."""
@@ -257,6 +273,8 @@ class Server:
                 code, text = self.line(s, "AUTHINFO USER " + self.username)
                 if code == 381:
                     code, text = self.line(s, "AUTHINFO PASS " + self.password)
+                if FULL.search(text):
+                    raise ConnectionError(text)
                 if code in (481, 482, 452) or code == 502 and "connect" not in text.lower():
                     raise LoginRefused(text)
                 if code != 281:
@@ -469,7 +487,7 @@ class Engine:
         sock, last = None, 0.0
         while not self.stopping and server in self.servers:
             with self.work:
-                if time.monotonic() < server.retry_at:
+                if time.monotonic() < server.retry_at or not sock and time.monotonic() < server.full_until:
                     first = None
                 else:
                     first = self.next(server.level, None)
@@ -477,7 +495,7 @@ class Engine:
                     self.work.wait(1)
             if not first:
                 if sock and time.monotonic() - last > IDLE:
-                    sock.close()
+                    server.goodbye(sock)
                     sock = None
                     server.open -= 1
                 continue
@@ -491,7 +509,7 @@ class Engine:
                             self.work.notify_all()
                         raise
                     server.open += 1
-                    server.problem = ""
+                    server.problem, server.full_since = "", 0.0
                 self.converse(server, sock, first)
                 last = time.monotonic()
             except NoLongerNeeded:
@@ -506,14 +524,21 @@ class Engine:
                 if server in self.servers:
                     with self.work:
                         # one connection too many is normal; trouble is when none are left
-                        if not server.open:
+                        now = time.monotonic()
+                        if full := bool(FULL.search(str(e))):        # often still counting ones that were just closed
+                            server.full_since = server.full_since or now
+                            server.full_until = now + 4
+                        if not server.open and full:
+                            if now - server.full_since > CROWDED:
+                                server.problem = "Your provider says all connections are in use. Is another program using the same account? Otherwise choose fewer connections."
+                        elif not server.open:
                             server.problem = server.explain(e)
                             server.retry_at = time.monotonic() + (120 if isinstance(e, LoginRefused) else 10)
                             if server.level:
                                 self.skip(server.level)
                 time.sleep(3)
         if sock:
-            sock.close()
+            server.goodbye(sock)
 
     def skip(self, level: int) -> None:
         """A spare server that can't be reached must not hold everything up."""
@@ -526,7 +551,8 @@ class Engine:
         under_way: dict[int, tuple[Segment, Check | None]] = {}
         stat = first[1] is not None
         ahead = first[1].ahead if stat else AHEAD
-        item = first
+        item, leaving = first, 0.0
+        sock.settimeout(40)
         try:
             while item or under_way:
                 commands = []
@@ -546,7 +572,12 @@ class Engine:
                 if commands:
                     sock.sendall("".join(commands).encode())
                 with memoryview(decoder) as room:
-                    n = sock.recv_into(room)
+                    try:
+                        n = sock.recv_into(room)
+                    except TimeoutError:
+                        if leaving:
+                            raise NoLongerNeeded from None
+                        raise
                 if not n:
                     raise ConnectionError("The news server closed the connection.")
                 decoder.process(n)
@@ -561,9 +592,19 @@ class Engine:
                     if not item and len(under_way) < ahead // 2 + 1 and server in self.servers and not self.stopping:
                         with self.work:
                             item = self.next(server.level, stat)
-                # nobody needs these answers any more. Waiting for them can take long, a new connection doesn't
+                # Nobody needs these answers any more. The connection is worth keeping: providers go on counting
+                # a closed one for a while. So the next download asks behind them, unless they take too long.
                 if under_way and not item and all(self.useless(seg, c) for seg, c in under_way.values()):
-                    raise NoLongerNeeded
+                    leaving = leaving or time.monotonic() + DRAIN
+                    if (wait := leaving - time.monotonic()) <= 0:
+                        raise NoLongerNeeded
+                    sock.settimeout(wait)
+                    if len(under_way) <= AHEAD and server in self.servers and not self.stopping:
+                        with self.work:
+                            item = self.next(server.level, stat)
+                if leaving and item:
+                    leaving = 0.0
+                    sock.settimeout(40)
         finally:
             # whatever wasn't answered goes back to the front
             with self.work:

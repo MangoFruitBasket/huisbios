@@ -336,6 +336,41 @@ def test_series_are_unpacked_where_they_stay(world, tmp_path, monkeypatch, rar):
         shutil.rmtree(far)
 
 
+def test_connections_are_kept_after_giving_up(world, tmp_path):
+    """The provider allows exactly as many as are set, and still counts closed ones for a while."""
+    server = News(world.folder, 25571, most=4)
+    server.linger, server.delay = 3, .02
+    for n in ("a", "b"):
+        (tmp_path / n).mkdir()
+    bad = upload(world, tmp_path / "a", par2=None)
+    bad = post([server], bad, missing=[(f.name, n) for f in bad for n in range(1, 8, 2)])
+    good = post([server], upload(world, tmp_path / "b"))
+    (tmp_path / "root").mkdir()
+    e = Engine(tmp_path / "root")
+    try:
+        e.set_servers([LOGIN | {"port": 25571, "connections": 4}])
+        problems = []
+        for n in range(4):
+            assert finish(e, e.add(bad, f"Bad {n}", "series"))["state"] == "failed"
+            problems.append(e.status()["servers"][0]["problem"])
+            start = time.monotonic()
+            assert finish(e, e.add(good, f"Good {n}", "series"))["state"] == "done"
+            assert time.monotonic() - start < 3
+        assert not any(problems) and server.refused == 0 and server.opened == 4, (problems, server.refused, server.opened)
+        # when the connections really are taken for a moment, it just waits
+        e.set_servers([])
+        time.sleep(1.5)
+        server.now += 4
+        e.set_servers([LOGIN | {"port": 25571, "connections": 4}])
+        id = e.add(good, "Later", "series")
+        time.sleep(2)
+        assert server.refused and not e.status()["servers"][0]["problem"]
+        server.now -= 4
+        assert finish(e, id)["state"] == "done"
+    finally:
+        e.close()
+
+
 def test_restart_keeps_what_was_checked(world, tmp_path, monkeypatch):
     """After a normal stop nothing has to be read again; after a crash everything has."""
     quick = []
