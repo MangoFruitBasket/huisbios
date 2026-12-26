@@ -5,10 +5,12 @@ import os
 import time
 from collections import defaultdict, deque
 from pathlib import Path
+from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
 from .connectors import ConnectorError
 from .requests import RequestError
@@ -18,6 +20,10 @@ WEB = Path(__file__).parent.parent / "web"
 NAME = os.environ.get("APP_NAME", "Thuisbios")
 CSP = ("default-src 'self'; img-src 'self' https: data:; object-src 'none'; base-uri 'none'; "
        "form-action 'self'; frame-ancestors 'none'")
+
+
+class Language(BaseModel):
+    lang: Literal["", "en", "nl"]           # empty: the same as the device
 
 
 class Limiter:
@@ -82,6 +88,12 @@ class Door:
     def leave(self, request: Request, response: Response) -> None:
         self.store.close_session(request.cookies.get(self.cookie))
         response.delete_cookie(self.cookie)
+
+    def language(self, app: FastAPI) -> None:
+        """Everyone chooses their own. The pages have the texts, see web/."""
+        @app.put("/api/language")
+        async def choose(body: Language, user: dict = Depends(self.user)):
+            self.store.run("UPDATE users SET lang=? WHERE id=?", body.lang, user["id"])
 
 
 def base_app(folder: str) -> FastAPI:

@@ -1,4 +1,4 @@
-import { h, $, api, toast, poster, modal, shell, logo, inApp } from "/shared/ui.js";
+import { h, $, api, toast, poster, modal, shell, logo, inApp, lang, follow, chooser } from "/shared/ui.js";
 
 const TEXT = {
   en: {
@@ -7,7 +7,7 @@ const TEXT = {
     openApp: "Open in the app", haveApp: "Do you have the Android app?", inAlready: n => `You're logged in as ${n}. To use this invitation, log out and open the link again.`,
     find: "What do you want to watch?", hint: "Search for a film or series", none: "Nothing found. Check the spelling or try the original title.",
     failed: "Part of the search isn't working right now, so results may be missing.", mine: "Your requests", fresh: "New on the server", results: "Search results",
-    noRequests: "You haven't asked for anything yet. Search for a title to start.", ask: "Request", askRest: "Request the rest", withdraw: "Withdraw", close: "Close",
+    noRequests: "You haven't asked for anything yet. Search for a title to start.", ask: "Request", askRest: "Request the rest", withdraw: "Withdraw", language: "Language", device: "Same as this device", close: "Close",
     asked: "Requested", film: "Film", series: "Series", seasons: n => n === 1 ? "1 season" : `${n} seasons`, which: "Which seasons?",
     all: "All seasons", first: "Only the first season", last: "Only the latest season", reason: "Reason",
     quota: (u, l) => l ? `${Math.max(l - u, 0)} of ${l} requests left this week` : "",
@@ -24,7 +24,7 @@ const TEXT = {
     openApp: "Openen in de app", haveApp: "Heb je de Android-app?", inAlready: n => `Je bent ingelogd als ${n}. Log uit en open de link opnieuw om deze uitnodiging te gebruiken.`,
     find: "Wat wil je kijken?", hint: "Zoek een film of serie", none: "Niets gevonden. Controleer de spelling of probeer de originele titel.",
     failed: "Een deel van het zoeken werkt nu niet, dus er kunnen resultaten ontbreken.", mine: "Jouw aanvragen", fresh: "Nieuw op de server", results: "Zoekresultaten",
-    noRequests: "Je hebt nog niets aangevraagd. Zoek een titel om te beginnen.", ask: "Aanvragen", askRest: "Vraag de rest aan", withdraw: "Intrekken", close: "Sluiten",
+    noRequests: "Je hebt nog niets aangevraagd. Zoek een titel om te beginnen.", ask: "Aanvragen", askRest: "Vraag de rest aan", withdraw: "Intrekken", language: "Taal", device: "Zoals dit apparaat", close: "Sluiten",
     asked: "Aangevraagd", film: "Film", series: "Serie", seasons: n => n === 1 ? "1 seizoen" : `${n} seizoenen`, which: "Welke seizoenen?",
     all: "Alle seizoenen", first: "Alleen het eerste seizoen", last: "Alleen het nieuwste seizoen", reason: "Reden",
     quota: (u, l) => l ? `Nog ${Math.max(l - u, 0)} van ${l} aanvragen deze week` : "",
@@ -36,9 +36,7 @@ const TEXT = {
       422: "Gebruik een naam van 2 tot 40 tekens en een wachtwoord van minstens 10.", 502: "De server kan nu niet zoeken. Probeer het later opnieuw.", other: "Er ging iets mis. Probeer het opnieuw." },
   },
 };
-const lang = navigator.language?.startsWith("nl") ? "nl" : "en";
 const t = TEXT[lang];
-document.documentElement.lang = lang;
 const say = e => t.error[e.code] ?? t.error[e.status] ?? t.error.other;
 const root = $("#root");
 const stateOf = s => h("span.state", { class: s }, t.state[s] ?? s);
@@ -49,7 +47,7 @@ async function start() {
   catch (e) { return root.replaceChildren(h("main.gate", {}, h("p", {}, say(e)))); }
   document.title = me.name;
   const code = new URLSearchParams(location.hash.slice(1)).get("invite");
-  if (me.user) { if (code) history.replaceState(null, "", "/"); home(); if (code) toast(t.inAlready(me.user), true); } else gate(code);
+  if (me.user) { await follow(me); if (code) history.replaceState(null, "", "/"); home(); if (code) toast(t.inAlready(me.user), true); } else gate(code);
 }
 
 // An invitation normally opens in the app by itself. For when it opened in the browser anyway; the app's own pages say "wv".
@@ -80,7 +78,8 @@ function home() {
   h(".wrap", {}, h("div", {},
       h("form.find", { role: "search", onsubmit: e => { e.preventDefault(); clearTimeout(timer); find(); input.blur(); } }, h("label", {}, t.find, input)),
       h("p.dim.small", { id: "quota" })),
-    h("main", { id: "main" }, h("div", { id: "results" }), h("div", { id: "home" }))));
+    h("main", { id: "main" }, h("div", { id: "results" }), h("div", { id: "home" })),
+    h("footer", {}, h("label.tick.small", {}, t.language, chooser(me, t.device, lost)))));
   showQuota(me.quota); fill();
 }
 const showQuota = q => { me.quota = q; $("#quota").textContent = t.quota(q.used, q.limit); };

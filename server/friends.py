@@ -64,7 +64,9 @@ def build(store: Store, hub: Hub, requests: Requests, push: Push):
     @app.get("/api/state")
     async def state(request: Request):
         u = store.session_user(request.cookies.get(door.cookie), "friend")
-        return {"name": NAME, "user": u and u["name"], "quota": u and quota(u)}
+        return {"name": NAME, "user": u and u["name"], "quota": u and quota(u), "lang": u["lang"] if u else ""}
+
+    door.language(app)
 
     @app.post("/api/login")
     def login(body: Login, request: Request, response: Response):

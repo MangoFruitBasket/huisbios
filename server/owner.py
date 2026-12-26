@@ -254,7 +254,9 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     @app.get("/api/state")
     async def state(request: Request):
         u = store.session_user(request.cookies.get(door.cookie), "owner")
-        return {"name": NAME, "setup": not has_owner(), "user": u and u["name"]} | ({"version": os.environ.get("HUISBIOS_VERSION", "unknown")} if u else {})
+        return {"name": NAME, "setup": not has_owner(), "user": u and u["name"], "lang": u["lang"] if u else ""} | ({"version": os.environ.get("HUISBIOS_VERSION", "unknown")} if u else {})
+
+    door.language(app)
 
     @app.post("/api/setup")
     async def setup(body: Setup, request: Request, response: Response):

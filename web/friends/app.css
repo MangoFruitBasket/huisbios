@@ -6,3 +6,6 @@
 .find input::placeholder { color: #4b6366; }
 .find label { color: var(--screen); font: 700 1.6rem/1.2 var(--display); gap: .75rem; }
 #quota { margin-top: .75rem; }
+footer { margin-top: 3.5rem; }
+footer .tick { color: var(--dim); }
+footer select { width: auto; }

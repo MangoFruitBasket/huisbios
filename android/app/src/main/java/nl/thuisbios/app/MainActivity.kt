@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -88,6 +89,8 @@ class MainActivity : Activity() {
             main.post { look() }
         }
     }
+
+    override fun attachBaseContext(base: Context) = super.attachBaseContext(Home.local(base))
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -342,6 +345,7 @@ class MainActivity : Activity() {
         settings.allowFileAccess = false
         settings.allowContentAccess = false
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+        addJavascriptInterface(Language(!forFriends), "ThuisbiosApp")
         if (!forFriends) {
             addJavascriptInterface(Saver(), "ThuisbiosSave")
             setDownloadListener { url, _, _, _, _ ->
@@ -391,6 +395,26 @@ class MainActivity : Activity() {
                 return try { startActivityForResult(pick, CHOOSE); true } catch (e: ActivityNotFoundException) { choosing = null; false }
             }
         }
+    }
+
+    /** One choice for both parts of the app, its own texts and the notifications. See follow() in ui.js. */
+    inner class Language(private val forAdmin: Boolean) {
+        @JavascriptInterface
+        fun lang(): String = Home.language(applicationContext)
+
+        @JavascriptInterface
+        fun use(code: String) {
+            if (code !in listOf("", "en", "nl") || code == lang()) return
+            Home.choose(applicationContext, code, forAdmin)
+            main.post { recreate() }
+        }
+
+        /** What was chosen in the other part and this account doesn't have yet. */
+        @JavascriptInterface
+        fun other(): String? = Home.owed(applicationContext, forAdmin)
+
+        @JavascriptInterface
+        fun done() = Home.paid(applicationContext, forAdmin)
     }
 
     /** What the admin page asks of the app. */

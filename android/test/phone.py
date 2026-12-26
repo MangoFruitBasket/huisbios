@@ -331,5 +331,18 @@ def run(folder):
         until("still logged in", lambda: on_admin() and js(28700, "!!document.querySelector('nav')"), 60)
         assert "Tap to update" not in screen()
 
+    # one choice of language for both parts, the app itself and its notifications
+    js(28700, "location.hash = 'settings'")
+    choice = "document.querySelector('select:has(option[value=nl])')"
+    until("the language can be chosen", lambda: js(28700, f"!!{choice}"))
+    js(28700, f"(() => {{ const s = {choice}; s.value = 'nl'; s.dispatchEvent(new Event('change')); }})()")
+    until("the admin part is Dutch", lambda: on_admin() and js(28700, "document.querySelector('.side a').hash && document.documentElement.lang") == "nl", 60)
+    until("the friends part as well", lambda: js(28701, "fetch('/api/state').then(r => r.json()).then(s => s.lang + document.documentElement.lang)") == "nlnl", 60)
+    shot("10-dutch")
+    # Anna is logged in on the phone, so someone else has to ask
+    ref = next(i for i in ok(people["Sieb"].get("/api/search?q=tidewater"))["items"] if not i["state"] and not i["asked"])
+    ok(people["Sieb"].post("/api/requests", json={"kind": ref["kind"], "ref": ref["ref"], "scope": "all"}))
+    until("a notification in Dutch", notified("Nieuwe aanvraag"), 60)
+
 
 main()

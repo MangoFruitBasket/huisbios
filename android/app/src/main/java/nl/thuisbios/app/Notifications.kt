@@ -41,9 +41,10 @@ class Notifications : PushService() {
         private const val CHANNEL = "requests"
 
         fun prepare(c: Context) = c.getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL, c.getString(R.string.channel), NotificationManager.IMPORTANCE_DEFAULT))
+            NotificationChannel(CHANNEL, Home.local(c).getString(R.string.channel), NotificationManager.IMPORTANCE_DEFAULT))
 
-        fun show(c: Context, what: String, title: String, who: String, reason: String, id: Int, seasons: List<Int>) {
+        fun show(service: Context, what: String, title: String, who: String, reason: String, id: Int, seasons: List<Int>) {
+            val c = Home.local(service)
             val (head, text) = when (what) {
                 "accepted" -> c.getString(R.string.accepted) to title
                 // the reason is on the first line, so it can be read without opening anything
@@ -53,15 +54,15 @@ class Notifications : PushService() {
                 "asked" -> c.getString(R.string.asked) to c.getString(R.string.asked_text, who, title)
                 else -> return
             }
-            prepare(c)
-            val open = Intent(c, MainActivity::class.java).putExtra(ADMIN, what == "asked")
+            prepare(service)
+            val open = Intent(service, MainActivity::class.java).putExtra(ADMIN, what == "asked")
             // one per request and side, so "ready" replaces "accepted"
             // what an admin added has a number below zero, and each season its own
             val slot = if (id < 0) id * 1000 - (seasons.firstOrNull() ?: 0) else id * 2 + if (what == "asked") 1 else 0
-            c.getSystemService(NotificationManager::class.java).notify(slot, Notification.Builder(c, CHANNEL)
+            service.getSystemService(NotificationManager::class.java).notify(slot, Notification.Builder(service, CHANNEL)
                 .setSmallIcon(R.drawable.note).setColor(c.getColor(R.color.ticket)).setContentTitle(head).setContentText(text)
                 .setStyle(Notification.BigTextStyle().bigText(text)).setAutoCancel(true)
-                .setContentIntent(PendingIntent.getActivity(c, slot, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+                .setContentIntent(PendingIntent.getActivity(service, slot, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
                 .build())
         }
     }

@@ -18,6 +18,7 @@ form.row { align-items: end; } form.row > .grow { flex-basis: 14rem; }
 /* The week as a cinema programme: day on the left, what plays on the right */
 .programme { display: grid; grid-template-columns: minmax(6rem, max-content) 1fr; margin: 0; }
 .programme dt { font: 650 1.15rem/1.3 var(--display); padding: .9rem 1.5rem .9rem 0; border-top: 1px solid var(--seat); }
+.programme dt::first-letter { text-transform: uppercase; }
 .programme dt span { display: block; font: 400 .875rem/1.4 Atkinson, sans-serif; color: var(--dim); }
 .programme dd { margin: 0; padding: .9rem 0; border-top: 1px solid var(--seat); display: grid; gap: .6rem; }
 .programme .now { color: var(--ticket); }
@@ -44,7 +45,7 @@ code.link { display: block; background: var(--night); padding: .75rem; border-ra
   .mast, .in-app .mast { padding-inline: 1rem; grid-template-columns: minmax(0, 1fr); row-gap: 1.4rem; padding-bottom: 1.25rem; }
   .in-app .mast { padding-bottom: 0; }
   .mast > button { display: none; }
-  .side nav { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0; }
+  .side nav { grid-template-columns: repeat(6, auto); gap: 0; }
   .side nav .extra { display: none; }
   .side nav.open { grid-auto-flow: row; }
   .side nav.open .extra { display: flex; grid-column: 1 / -1; justify-content: start; order: -1; font-size: 1rem; padding: .8rem 1rem; }

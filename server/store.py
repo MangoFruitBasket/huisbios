@@ -76,6 +76,8 @@ class Store:
         self.db.executescript("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;" + SCHEMA)
         if "door" not in {c["name"] for c in self.all("PRAGMA table_info(sessions)")}:       # from before friends could be admin
             self.db.execute("ALTER TABLE sessions ADD COLUMN door TEXT NOT NULL DEFAULT ''")
+        if "lang" not in {c["name"] for c in self.all("PRAGMA table_info(users)")}:          # empty: the same as the device
+            self.db.execute("ALTER TABLE users ADD COLUMN lang TEXT NOT NULL DEFAULT ''")
         # a restart in the middle of an approval puts the request back in line
         self.db.execute("UPDATE requests SET status='pending' WHERE status='working'")
 

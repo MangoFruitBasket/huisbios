@@ -131,7 +131,9 @@ If the address of your home can change, use a fixed name for it: under Settings,
 Huisbios keeps that name up to date, over your normal connection. It works with DuckDNS; `server/address.py`
 is made so other providers can be added. Give your own subdomain a CNAME record to that name.
 
-The app follows the phone's language: Dutch or English.
+Everyone chooses English or Dutch at the bottom of the page, and in the admin part under Settings. Without a choice it follows
+the device. The Dutch texts of the admin part are in `web/owner/nl.js`, also those for what the server says: change an English
+sentence and `tests/test_language.py` tells you which Dutch one has to follow.
 
 ## Android app
 

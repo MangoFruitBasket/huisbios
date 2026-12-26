@@ -276,6 +276,17 @@ def test_friend_as_admin(owner):
     assert fay.get("/api/requests").status_code == 200
 
 
+def test_language(owner):
+    gus = friend(owner, "Gus")
+    assert gus.get("/api/state").json()["lang"] == "" == owner.get("/api/state").json()["lang"] == client(OWNER).get("/api/state").json()["lang"]
+    assert gus.put("/api/language", json={"lang": "nl"}).status_code == 200
+    assert gus.put("/api/language", json={"lang": "xx"}).status_code == 422
+    assert client(FRIENDS).put("/api/language", json={"lang": "nl"}).status_code == 401
+    assert gus.get("/api/state").json()["lang"] == "nl" and owner.get("/api/state").json()["lang"] == ""       # only your own
+    assert owner.put("/api/language", json={"lang": "en"}).status_code == 200 and owner.get("/api/state").json()["lang"] == "en"
+    owner.put("/api/language", json={"lang": ""})
+
+
 def test_app_update(owner, world):
     file, code, other = Path(world["APP_FILE"]), *(urlsafe_b64encode(bytes([n]) * 32).decode().rstrip("=") for n in (1, 2))
     gil = friend(owner, "Gil")

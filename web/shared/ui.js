@@ -21,11 +21,38 @@ export const inApp = / Thuisbios\//.test(navigator.userAgent);
 document.documentElement.classList.toggle("in-app", inApp);
 export const logo = name => h("span.logo", {}, h("span.name", {}, name));
 
+// The language: what this person chose, otherwise that of the device. A page has one language from start to end, so a change loads it again.
+// In the Android app both parts share one choice, see Language in MainActivity.kt.
+const both = window.ThuisbiosApp;
+const kept = () => { try { return (both ? both.lang() : localStorage.getItem("lang")) ?? ""; } catch { return ""; } };
+export const lang = kept() || (navigator.language?.startsWith("nl") ? "nl" : "en");
+export const locale = { en: "en-GB", nl: "nl-NL" }[lang];
+document.documentElement.lang = lang;
+function use(code) {
+  if (both) return both.use(code);            // the app opens both parts again
+  try { localStorage.setItem("lang", code); } catch { return; }
+  if (kept() === code) location.reload();
+}
+// After logging in: the choice of this account, perhaps made on another device
+export async function follow(me) {
+  const other = both?.other();                // chosen in the other part of the app
+  if (other != null) {
+    await api("PUT", "language", { lang: other }).then(() => { both.done(); me.lang = other; }, () => {});
+  } else if (me.lang !== kept()) use(me.lang);
+}
+export const chooser = (me, device, lost) => h("select", { onchange: async e => {
+  try { await api("PUT", "language", { lang: e.target.value }); use(e.target.value); } catch (x) { lost(x); }
+} }, [["", device], ["en", "English"], ["nl", "Nederlands"]].map(([k, v]) => h("option", { value: k, selected: k === me.lang, lang: k || null }, v)));
+
+let translate = x => x;                       // for what the server says; the admin part has a list for it
+export const translator = f => translate = f;
+
 export class ApiError extends Error {
   constructor(status, body) {
     const d = body?.detail;
-    super(typeof d === "string" ? d : Array.isArray(d) ? d.map(x => x.msg).join(". ") : "Something went wrong.");
-    this.status = status; this.code = body?.code; this.fields = Array.isArray(d) ? d.map(x => x.loc?.at(-1)) : [];
+    const text = typeof d === "string" ? d : Array.isArray(d) ? d.map(x => x.msg).join(". ") : "Something went wrong.";
+    super(translate(text));
+    this.status = status; this.text = text; this.code = body?.code; this.fields = Array.isArray(d) ? d.map(x => x.loc?.at(-1)) : [];
   }
 }
 export async function api(method, path, body) {

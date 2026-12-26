@@ -1,6 +1,7 @@
 package nl.thuisbios.app
 
 import android.content.Context
+import android.content.res.Configuration
 import android.util.Log
 import android.webkit.CookieManager
 import org.json.JSONArray
@@ -16,6 +17,7 @@ import java.net.URL
 import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.Locale
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import kotlin.concurrent.thread
@@ -45,6 +47,22 @@ object Home {
         val jar = CookieManager.getInstance()
         val login = jar.getCookie(from)?.split(";")?.map { it.trim() }?.firstOrNull { it.startsWith("huisbios_owner=") } ?: return
         jar.setCookie(to, "$login; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax" + if (to.startsWith("https")) "; Secure" else "")
+    }
+
+    /** The chosen language, "en" or "nl". Empty: the same as the phone. */
+    fun language(c: Context): String = prefs(c).getString("lang", "").orEmpty()
+
+    /** Chosen in one part of the app. The account of the other part follows when its page opens, see other() in ui.js. */
+    fun choose(c: Context, code: String, onAdmin: Boolean) = prefs(c).edit().putString("lang", code)
+        .remove("owed_$onAdmin").putString("owed_${!onAdmin}", code).commit()          // at once: everything is opened again after this
+
+    fun owed(c: Context, admin: Boolean): String? = prefs(c).getString("owed_$admin", null)
+    fun paid(c: Context, admin: Boolean) = prefs(c).edit().remove("owed_$admin").apply()
+
+    /** The same, but with texts in the chosen language. */
+    fun local(c: Context): Context {
+        val code = language(c).ifEmpty { return c }
+        return c.createConfigurationContext(Configuration(c.resources.configuration).apply { setLocale(Locale.forLanguageTag(code)) })
     }
 
     fun forget(c: Context) = prefs(c).edit().clear().apply()
