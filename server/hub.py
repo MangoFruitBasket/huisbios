@@ -121,7 +121,7 @@ class Hub:
         async def client():
             d = self.use("downloader")
             status, rows = await asyncio.gather(d.status(), d.downloads())
-            return {"status": status, "rows": rows}
+            return {"status": status, "rows": rows, "client": d.label}
         down, *queues = await asyncio.gather(outcome(client), *(outcome(lambda k=k: self.queue(k)) for k in KINDS))
         groups: dict[str, dict] = {}
         for kind, q in zip(KINDS, queues):
@@ -136,12 +136,22 @@ class Hub:
         for d in (down.get("data") or {}).get("rows", []):
             g = groups.pop((d.link or "").lower(), None) or {}
             rows.append({"id": d.id, "release": d.name, "size": d.size, "left": d.left, "state": d.state,
-                         "detail": d.detail, "labels": g.get("labels", []), "problems": g.get("problems", []),
+                         "client": down["data"]["client"], "detail": d.detail, "labels": g.get("labels", []), "problems": g.get("problems", []),
                          "kind": g.get("kind"), "queue_id": g.get("queue_id")})
         rows += [{"id": None, "detail": g["client"] or "", **g} for g in groups.values()]
         return {"ok": down["ok"], "error": down.get("error"), "connected": down.get("connected", True),
                 "status": (down.get("data") or {}).get("status"), "rows": rows,
                 "errors": [q["error"] for q in queues if not q["ok"] and q["connected"]]}
+
+    async def elsewhere(self) -> dict | None:
+        """What a downloader of your own is busy with. The NZB page only has what Thuisbios downloads itself."""
+        async def look():
+            d = self.use("downloader")
+            return {"client": d.label, "count": len(await d.downloads())}
+        async def safe():
+            found = await outcome(look)
+            return found["data"] if found["ok"] and found["data"]["count"] else None
+        return await self.cached("elsewhere", 10, safe)
 
     async def calendar(self, days: int, back: int = 0) -> dict:
         now = datetime.now(timezone.utc)

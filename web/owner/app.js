@@ -177,7 +177,8 @@ const views = {
       !ready ? h("section.empty", {}, h("h2", {}, "Add your Usenet provider"), h("p", {}, "Downloads always use SSL, with a checked certificate."), h("button.main", { onclick: () => editServer() }, "Add provider")) : h("section", {},
         s.problem && h("p.note", {}, s.problem), s.servers.filter(x => x.problem).map(x => h("p.note", {}, `${x.host}: ${x.problem}`)),
         h("p.dim.num", {}, s.paused ? `Paused, ${size(s.left)} to go` : `${size(s.speed)}/s, ${size(s.left)} to go, ${size(s.free)} free`),
-        d.rows.length ? h("ul.list", {}, d.rows.map(nzbJob)) : h("p.dim", {}, "Nothing here yet. Find something below, or add an NZB file.")),
+        d.rows.length ? h("ul.list", {}, d.rows.map(nzbJob)) : h("p.dim", {}, "Nothing here yet. Find something below, or add an NZB file."),
+        d.elsewhere && h("p.dim.small", {}, `${one(d.elsewhere.count, "other download")} in ${d.elsewhere.client}. See `, h("a", { href: "#downloads" }, "Downloads"), ".")),
       browser.usenet];
   },
   async indexers(which) {
@@ -496,7 +497,7 @@ function download(r, tools) {
   const label = r.labels.length > 1 ? `${r.labels[0]} and ${r.labels.length - 1} more` : r.labels[0];
   return h("li", {}, h(".grow", {}, h("strong", {}, label ?? r.release), label && h("p.dim.small", {}, r.release),
       h(".bar", { role: "progressbar", "aria-valuenow": Math.round(part), "aria-label": "Progress" }, h("i", { width: part + "%", class: r.state === "unpacking" ? "go" : "" })),
-      h("p.dim.small.num", {}, `${Math.round(part)}% of ${size(r.size)}, ${r.state}`, r.detail && ` (${r.detail})`), r.problems.map(p => h("p.small.bad", {}, p))),
+      h("p.dim.small.num", {}, `${Math.round(part)}% of ${size(r.size)}, ${r.state}${r.id != null && r.client ? ` in ${r.client}` : ""}`, r.detail && ` (${r.detail})`), r.problems.map(p => h("p.small.bad", {}, p))),
     tools && h(".row", {}, r.id != null && r.state !== "unpacking" && [h("button", { onclick: item(r.state === "paused" ? "resume" : "pause") }, r.state === "paused" ? "Resume" : "Pause"), h("button", { onclick: item("top") }, "Move to top")],
       r.queue_id != null && h("button", { onclick: () => sure("Find a different release?", `This removes “${r.release}”, blocks it and searches again.`, "Remove and search again", drop(true)) }, "Try another"),
       h("button.danger", { onclick: () => sure("Remove this download?", r.release, "Remove", r.queue_id != null ? drop(false) : async () => { await api("POST", `downloads/item/${r.id}/delete`); show(); }) }, "Remove")));

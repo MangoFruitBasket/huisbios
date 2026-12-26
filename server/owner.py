@@ -473,9 +473,9 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
 
     @app.get("/api/nzb", dependencies=[me])
     async def nzb_list():
-        rows, status = await asyncio.gather(usenet.ask("GET", "/jobs"), usenet.ask("GET", "/status"))
+        rows, status, elsewhere = await asyncio.gather(usenet.ask("GET", "/jobs"), usenet.ask("GET", "/status"), hub.elsewhere())
         filing = hub.own_series.filing() if hub.own_series else set()
-        return {"rows": [r | {"filing": r["id"] in filing} for r in rows], "status": status}
+        return {"rows": [r | {"filing": r["id"] in filing} for r in rows], "status": status, "elsewhere": elsewhere}
 
     @app.post("/api/nzb", dependencies=[me])
     async def nzb_add(body: NewNzb):
