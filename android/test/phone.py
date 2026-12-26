@@ -4,6 +4,7 @@
 
 Leaves screenshots in the folder `screens`. Notifications really go through Google, so the emulator needs an image with Google's services.
 """
+import base64
 import json
 import os
 import re
@@ -48,7 +49,8 @@ def until(what, check, seconds=40):
         time.sleep(1)
     shot("failed")
     print(shell("logcat -d | grep -E 'Thuisbios|UP-|AndroidRuntime|chromium' | tail -40"))
-    print(screen()[:3000])
+    print(shell("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp|mInputShown'; dumpsys input_method | grep mInputShown"))
+    print(re.findall(r'(?:text|content-desc)="([^"]+)"', screen())[:60])
     sys.exit(f"FAILED: {what}")
 
 
@@ -100,6 +102,10 @@ def main():
     finally:
         for p in procs:
             p.terminate()
+        if os.environ.get("SHOW_SCREENS"):          # small, in the log
+            for f in sorted(screens.glob("*.png")):
+                small = subprocess.run(["convert", str(f), "-resize", "400x", "-quality", "55", "jpg:-"], capture_output=True).stdout
+                print("SCREEN", f.stem, base64.b64encode(small).decode())
 
 
 def run(folder):

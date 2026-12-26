@@ -26,6 +26,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
       - name: Emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
@@ -47,7 +48,8 @@ jobs:
       - name: On a phone
         run: |
           timeout 240 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
-          python android/test/phone.py android/app/build/outputs/apk/tryout/app-tryout.apk
+          which convert || sudo apt-get install -y -q imagemagick > /dev/null
+          SHOW_SCREENS=1 python android/test/phone.py android/app/build/outputs/apk/tryout/app-tryout.apk
       - uses: actions/upload-artifact@v7
         if: always()
         with:
