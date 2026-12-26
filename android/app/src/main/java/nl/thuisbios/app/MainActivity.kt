@@ -228,7 +228,7 @@ class MainActivity : Activity() {
     }
 
     private fun adminPage(address: String, part: String? = null) {
-        val page = admin ?: web(false).also { admin = it; pages.addView(it, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
+        val page = admin ?: web(false).also { admin = it; it.id = R.id.admin_page; pages.addView(it, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
         if (adminLoaded != address || part != null) {
             val spot = part ?: page.url?.let { Uri.parse(it).encodedFragment }?.let { "#$it" } ?: ""
             Home.carry(this, address)

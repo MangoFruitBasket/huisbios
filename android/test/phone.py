@@ -76,10 +76,7 @@ def screen():
 
 def on_admin():
     """Which of the two pages the app shows."""
-    try:
-        return js(28700, "document.visibilityState") == "visible"
-    except IndexError:              # that page doesn't exist
-        return False
+    return ":id/admin_page" in screen()
 
 
 def tap(text):
@@ -236,7 +233,7 @@ def run(folder):
 
     # tapping the notification about a new request
     shell(f"{start} --ez admin true")
-    until("it opens the requests in the admin part", lambda: js(28700, "location.hash === '#requests' && document.visibilityState === 'visible'"))
+    until("it opens the requests in the admin part", lambda: js(28700, "location.hash === '#requests'") and on_admin())
     shot("5-requests")
 
     # what was added in the admin part, by the login without a phone
