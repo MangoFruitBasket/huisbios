@@ -248,6 +248,7 @@ const views = {
       h("section", {}, h("h2", {}, "Friends app"), h("p.dim", {}, "The address your friends use. It goes into invitation links."),
         h("form.row", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "friends/address", { url: url.value }); toast("Address saved."); } catch (x) { lost(x); } } }, h("label.grow", {}, "Address", url), h("button", {}, "Save address"))),
       homeName(home),
+      logBox(),
       h("section", {}, h("h2", {}, "Your account"), h(".row", {}, h("button", { onclick: changePassword }, "Change password"), h("button", { onclick: async () => { await api("POST", "logout").catch(() => {}); start(); } }, `Log out (${me.user})`)))];
   },
 };
@@ -394,7 +395,29 @@ function limits(s) {
     h("h2", {}, "Limits"), h("label", {}, "Download speed in MB/s (0 means no limit)", down), h("label", {}, "Upload speed in MB/s (0 means no limit)", up), h("label", {}, "Stop sharing at this ratio (0 means keep sharing)", ratio), h("label", {}, "Downloads at the same time", active),
     h(".row", {}, h("button.main", {}, "Save limits"), h("button", { type: "button", onclick: () => d.close() }, "Cancel"))));
 }
-const JOB = { queued: "waiting", checking: "checking if it's complete", downloading: "downloading", paused: "paused", verifying: "checking the files", repairing: "repairing", unpacking: "unpacking", done: "finished", failed: "failed" };
+let logFile = null;
+function logBox() {
+  const test = h("input", { type: "checkbox", checked: true }), said = h("p.small", { role: "status" }), out = h(".row", {});
+  const ready = () => {
+    if (!logFile) return;
+    const url = URL.createObjectURL(logFile);
+    said.className = "small"; said.textContent = `Ready: ${size(logFile.size)}.`;
+    out.replaceChildren(h("a.button", { href: url, download: "huisbios-log.txt" }, "Save the log"),
+      navigator.canShare?.({ files: [logFile] }) ? h("button", { onclick: () => navigator.share({ files: [logFile] }).catch(() => {}) }, "Share") : "");
+  };
+  const go = h("button", { onclick: async () => {
+    go.disabled = true; said.className = "dim small"; said.textContent = test.checked ? "Testing the disks. This can take a minute." : "Making the log."; out.replaceChildren();
+    try {
+      const r = await fetch("/api/log?test=" + test.checked);
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail ?? "The log could not be made.");
+      logFile = new File([await r.blob()], "huisbios-log.txt", { type: "text/plain" }); ready();
+    } catch (x) { said.className = "bad small"; said.textContent = x.message; } finally { go.disabled = false; }
+  } }, "Make log");
+  ready();
+  return h("section", {}, h("h2", {}, "Log"), h("p.dim", {}, `Shows what happened and how fast. It holds names of releases, but no passwords, keys or addresses. Version ${me.version ?? "unknown"}.`),
+    h("label.tick", {}, test, "Test the speed of the disks too"), h(".row", {}, go), said, out);
+}
+const JOB = { queued: "waiting", checking: "checking if it's complete", downloading: "downloading", waiting: "downloaded, waiting until another one is checked and unpacked", paused: "paused", verifying: "checking the files", repairing: "repairing", unpacking: "unpacking", done: "finished", failed: "failed" };
 function nzbJob(j) {
   const busy = ["checking", "verifying", "repairing", "unpacking"].includes(j.state), ended = ["done", "failed"].includes(j.state) && !j.filing, part = busy ? j.stage : j.size ? 100 * j.done / j.size : 0;
   const item = a => act(async () => { await api("POST", `nzb/${j.id}/${a}`); show(); });

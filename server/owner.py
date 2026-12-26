@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 import secrets
 import time
+from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
@@ -12,7 +15,8 @@ from fastapi import Path as PathParam
 from pydantic import BaseModel, Field
 
 from .address import HomeAddress
-from .connectors import ENGINES
+from .connectors import ENGINES, ConnectorError
+from .diary import about, measure, note, scrub, secrets_of
 from .hub import KINDS, Hub, outcome
 from .requests import Requests
 from .series.choose import CHOICES
@@ -225,6 +229,7 @@ def clean_url(url: str) -> str:
 
 
 def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser, usenet: Usenet, home: HomeAddress):
+    testing = asyncio.Lock()
     app = base_app("owner")
     door = Door(store, "owner", days=30)
     me = Depends(door.user)
@@ -235,7 +240,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     @app.get("/api/state")
     async def state(request: Request):
         u = store.session_user(request.cookies.get(door.cookie), "owner")
-        return {"name": NAME, "setup": not has_owner(), "user": u and u["name"]}
+        return {"name": NAME, "setup": not has_owner(), "user": u and u["name"]} | ({"version": os.environ.get("HUISBIOS_VERSION", "unknown")} if u else {})
 
     @app.post("/api/setup")
     async def setup(body: Setup, request: Request, response: Response):
@@ -504,6 +509,46 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     async def nzb_remove(id: JobId):
         series = hub.own_series.removed("usenet", id) if hub.own_series else False
         await usenet.ask("DELETE", f"/jobs/{id}", params={"files": series})
+
+    @app.get("/api/log", dependencies=[me])
+    async def log(test: bool = False):
+        """Everything that is needed to find out why something is slow or goes wrong. Without keys, logins or addresses."""
+        own = hub.own_series
+        lines = [f"Huisbios log, version {os.environ.get('HUISBIOS_VERSION', 'unknown')}, made {time.strftime('%Y-%m-%d %H:%M:%S %Z')}", "", "== This computer"]
+        folders = {"settings": Path(os.environ.get("CONFIG_DIR", "/config")), "downloads": own.downloads, "series": own.root} if own else {}
+        lines += await asyncio.to_thread(about, folders)
+        if test and own:
+            if testing.locked():
+                raise ConnectorError("A disk test is already running.")
+            async with testing:
+                lines += ["", "== Disk test, while everything else went on", *await asyncio.to_thread(measure, {k: folders[k] for k in ("downloads", "series")})]
+        async def part(title: str, ask):
+            try:
+                got = await ask
+            except ConnectorError as e:
+                got = str(e)
+            rows = got if isinstance(got, list) else [got]
+            lines.extend(["", f"== {title}", *(json.dumps(r, ensure_ascii=False, default=str) for r in rows)])
+        await part("NZB downloader", usenet.ask("GET", "/status"))
+        await part("NZB downloads", usenet.ask("GET", "/jobs"))
+        if (await vpn.status())["state"] == "on":
+            await part("Torrent client", vpn.ask("GET", "/status"))
+            await part("Torrents", vpn.ask("GET", "/torrents"))
+        lines += ["", "== Settings", f"NZB servers: {[{'connections': s['connections'], 'port': s['port']} for s in usenet.servers()]}, series: {own.mode if own else 'off'}, stand-still hours: {store.get('series_stalled', STALLED)}, share days: {store.get('series_share_days', SHARE_DAYS)}"]
+        lines += ["", "== Series downloads", *(json.dumps(g, ensure_ascii=False) for g in store.all("SELECT * FROM grabs WHERE state NOT IN ('cleared','trial') ORDER BY id DESC LIMIT 100"))]
+        lines += [json.dumps(g) for g in store.all("SELECT * FROM leftovers")]
+        try:
+            other = (await usenet.ask("GET", "/log"))["text"]
+        except ConnectorError as e:
+            other = f"(no log from the NZB downloader: {e})"
+        # one story, in order of time
+        story = sorted((x for x in (note.read() + other).splitlines() if x.strip()), key=lambda x: x[:23])
+        text = "\n".join(story)
+        if len(text) > 1_500_000:
+            text = "(older lines left out)\n" + text[-1_500_000:].split("\n", 1)[-1]
+        hide = secrets_of({r["key"]: json.loads(r["value"]) for r in store.all("SELECT * FROM settings")}) | {u["name"] for u in store.all("SELECT name FROM users") if len(u["name"]) > 2}
+        whole = await asyncio.to_thread(scrub, "\n".join([*lines, "", "== What happened", text, ""]), hide)
+        return Response(whole, media_type="text/plain; charset=utf-8", headers={"Content-Disposition": "attachment; filename=huisbios-log.txt"})
 
     # indexers
     @app.get("/api/indexers", dependencies=[me])

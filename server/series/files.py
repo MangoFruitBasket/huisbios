@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 from .. import disk
+from ..diary import note, speed
 from . import names
 
 VIDEO = {".mkv", ".mp4", ".m4v", ".avi", ".ts", ".m2ts", ".wmv", ".mpg", ".mpeg", ".mov", ".webm", ".divx", ".ogm", ".flv", ".wtv"}
@@ -143,6 +144,7 @@ def bring_in(source: Path, target: Path, root: Path, move: bool, going=lambda n=
         raise ImportProblem("There is not enough space in the series folder.")
     make_dirs(target.parent, root)
     temp = target.with_name(f".{target.stem[:60]}.partial")
+    size, start = source.stat().st_size, time.monotonic()
     try:
         try:
             temp.unlink(missing_ok=True)
@@ -150,8 +152,12 @@ def bring_in(source: Path, target: Path, root: Path, move: bool, going=lambda n=
                 source.rename(temp)
             else:
                 os.link(source, temp)       # one file in two places: a torrent goes on sharing it, and nothing is copied
-        except OSError:             # another disk or mapping
+            note("filed without copying", how="rename" if move else "hard link", size=f"{size // 1048576}MB")
+        except OSError as e:        # another disk or mapping
+            note("copying", size=f"{size // 1048576}MB", because=repr(e), source=source, target=target.parent)
+            start = time.monotonic()
             disk.copy(source, temp, going)
+            note("copied", size=f"{size // 1048576}MB", seconds=round(time.monotonic() - start, 1), speed=speed(size, time.monotonic() - start))
             if temp.stat().st_size != source.stat().st_size:
                 raise ImportProblem("The copy was not complete.") from None
             if move:

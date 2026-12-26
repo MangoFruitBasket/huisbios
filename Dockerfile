@@ -19,5 +19,7 @@ RUN mkdir /config /downloads && chown 99:100 /config /downloads && chmod 700 /co
 USER 99:100
 VOLUME /config
 EXPOSE 8700 8701
+ARG VERSION=unknown
+ENV HUISBIOS_VERSION=$VERSION
 HEALTHCHECK --interval=60s --timeout=5s --start-period=20s CMD ["python", "-c", "import os,urllib.request as u; [u.urlopen(f'http://127.0.0.1:{os.environ.get(k, d)}/healthz', timeout=4) for k, d in (('OWNER_PORT', 8700), ('FRIENDS_PORT', 8701))]"]
 CMD ["python", "-m", "server.torrent.boot"]

@@ -28,6 +28,7 @@ class News:
         self.articles: dict[str, bytes] = {}
         self.login, self.most, self.now, self.asked = login, most, 0, []
         self.delay = self.search = 0.0         # for a part that is there, and for one that isn't
+        self.trap = ""         # the server hangs up when it is asked for this one
         self.linger, self.refused, self.opened = 0.0, 0, 0      # how long a closed connection still counts
         self.ctx = None
         if secure:
@@ -70,6 +71,8 @@ class News:
                 else:
                     mid = rest.strip("<>")
                     self.asked.append((word, mid))
+                    if mid == self.trap:
+                        return
                     body = self.articles.get(mid)
                     if body is None:
                         threading.Event().wait(self.search)

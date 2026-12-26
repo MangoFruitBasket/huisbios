@@ -3,11 +3,14 @@ import os
 import signal
 import sqlite3
 import sys
+import time
+from pathlib import Path
 
 import uvicorn
 
 from . import friends, owner
 from .address import HomeAddress
+from .diary import Machine, note
 from .hub import Hub
 from .requests import Requests
 from .connectors.torrents import BuiltinTorrents
@@ -24,6 +27,24 @@ class Server(uvicorn.Server):
         pass
 
 
+async def watch(series: BuiltinSeries):
+    """In the log: what the whole computer is doing. Often while something is going on, otherwise now and then."""
+    machine, quiet = Machine(), 0
+    while True:
+        start = time.monotonic()
+        await asyncio.sleep(15)
+        late = time.monotonic() - start - 15
+        try:
+            seen = machine.look()
+        except Exception as e:
+            note.failed("log", e)
+            continue
+        quiet += 1
+        if seen and (seen.get("disks") != "[]" or series.copied or late > 1 or quiet >= 40):
+            quiet = 0
+            note("computer", **seen, load=os.getloadavg()[0], web_app_late=f"{late:.1f}s")
+
+
 async def main():
     folder = os.environ.get("CONFIG_DIR", "/config")
     try:
@@ -31,6 +52,12 @@ async def main():
     except (OSError, sqlite3.OperationalError) as e:
         sys.exit(f"Can't write to the settings folder {folder} ({e}). On Unraid, run: "
                  "chown -R 99:100 /mnt/user/appdata/huisbios/config")
+    try:
+        (logs := Path(folder) / "log").mkdir(exist_ok=True)
+        note.open(logs)
+    except OSError:
+        pass
+    note("started", version=os.environ.get("HUISBIOS_VERSION", "unknown"))
     hub = Hub(store)
     requests = Requests(store, hub)
     vpn = Vpn(store)
@@ -51,12 +78,13 @@ async def main():
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop)
-    keepers = [asyncio.create_task(x.keep()) for x in (vpn, usenet, series, home)]
+    keepers = [asyncio.create_task(x.keep()) for x in (vpn, usenet, series, home)] + [asyncio.create_task(watch(series))]
     await asyncio.gather(*(s._serve() for s in servers))
     for k in keepers:
         k.cancel()
     await asyncio.gather(*keepers, return_exceptions=True)
     await hub.close()
+    note("stopped")
 
 
 asyncio.run(main())

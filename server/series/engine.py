@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from ..connectors.base import ConnectorError, Library, QueueItem, Title
+from ..diary import note, speed
 from ..store import Store
 from . import choose, files, names
 from .guide import Guide, number_scene
@@ -71,7 +72,7 @@ class BuiltinSeries(Library):
         self.searching: set[int] = set()
         self.again: dict[int, set] = {}
         self.stopped: set[int] = set()
-        self.copied: dict[int, list[int]] = {}         # download → bytes done and total, while it is being filed
+        self.copied: dict[int, list] = {}     # download → bytes done, total, and three for the speed, while it is being filed
         self.strays: dict[tuple, float] = {}
         self.watched: dict[int, float] = {}         # when each download was last seen
 
@@ -89,6 +90,7 @@ class BuiltinSeries(Library):
         self.store.put("series_mode", mode)
 
     def note(self, series: str, what: str, detail: str = "") -> None:
+        note(f"series: {what}", series=series, detail=detail)
         self.store.run("INSERT INTO series_log (created,series,what,detail,trial) VALUES (?,?,?,?,?)", time.time(), series, what, detail[:600], int(self.mode != "on"))
         self.store.run("DELETE FROM series_log WHERE id < (SELECT MAX(id) FROM series_log) - 3000")
 
@@ -103,6 +105,7 @@ class BuiltinSeries(Library):
                 self.note("", "Problem", str(e))
             except Exception as e:
                 print("Series:", repr(e), flush=True)
+                note.failed("series, unexpected", e)
         t = asyncio.create_task(run())
         self.tasks.add(t)
         t.add_done_callback(self.tasks.discard)
@@ -323,9 +326,9 @@ class BuiltinSeries(Library):
             eps = [e for e in self.parts(g["series_id"]) if e["id"] in json.loads(g["episodes"])]
             size, left = j.get("size") or g["size"], max(0, (j.get("size") or g["size"]) - (j.get("done") or 0))
             if g["state"] == "importing":
-                at, total = self.copied.get(g["id"], (0, 0))
+                at, total, _, _, pace = self.copied.get(g["id"], (0, 0, 0, 0, 0))
                 size, left = total or size, max(0, (total or size) - at)
-            state = {"importing": "importing" if g["id"] in self.copied else "waiting for another import", "attention": "import waiting"}.get(g["state"], j.get("state") or "queued")
+            state = {"importing": ("importing" + (f" at {pace / 1048576:.0f} MB/s" if pace else "")) if g["id"] in self.copied else "waiting for another import", "attention": "import waiting"}.get(g["state"], j.get("state") or "queued")
             for e in eps:
                 out.append(QueueItem(g["id"], f"series-{g['id']}", g["series_id"], f"{g['title']} S{e['season']:02}E{e['number']:02}", g["release"], size, 0 if g["state"] == "attention" else left, state,
                                      "Torrents" if g["protocol"] == "torrent" else "NZB", g["protocol"], [g["problem"]] if g["problem"] else []))
@@ -501,11 +504,13 @@ class BuiltinSeries(Library):
         for protocol in ("usenet", "torrent"):
             if not any(x["on"] and x["protocol"] == protocol for x in self.browser.indexers()):
                 continue
+            t, before = time.monotonic(), len(rows)
             try:
                 r, e = await self.browser.find("all", query, "series", protocol)
                 rows, errors = rows + r, errors + e
             except ConnectorError as e:
                 errors.append(str(e))
+            note("searched", protocol=protocol, query=query or "(newest)", results=len(rows) - before, seconds=round(time.monotonic() - t, 1), errors=errors[-3:])
         return rows, errors
 
     async def look(self, s: dict, eps: list[dict], wanted: list[dict], whole: bool, by_hand: bool = False, ask: list[str] | None = None) -> tuple[list[choose.Choice], list[str]]:
@@ -656,6 +661,9 @@ class BuiltinSeries(Library):
         """Copying a season takes minutes, and a failed download shouldn't have to wait for that."""
         self.store.run("UPDATE grabs SET state='importing' WHERE id=?", g["id"])
 
+        asked = time.monotonic()
+        note("ready to be filed", release=g["release"], source=source, busy=self.disk.locked())
+
         async def work():
             try:
                 await self.bring_in(g, source, move)
@@ -665,6 +673,7 @@ class BuiltinSeries(Library):
             finally:
                 self.copied.pop(g["id"], None)
             await self.clear_up()
+            note("done with filing", release=g["release"], seconds=round(time.monotonic() - asked, 1))
         self.later(work())
 
     async def find_strays(self) -> None:
@@ -789,8 +798,13 @@ class BuiltinSeries(Library):
         def going(n: int = 0) -> None:
             if g["id"] in self.stopped:
                 raise files.Stopped
-            self.copied[g["id"]][0] += n
-        self.copied[g["id"]] = [0, sum(x[0].stat().st_size for x in plan)]
+            c = self.copied[g["id"]]
+            c[0] += n
+            now = time.monotonic()
+            if now - c[2] >= 3:                 # the speed of the last few seconds
+                c[4], c[2], c[3] = (c[0] - c[3]) / (now - c[2]), now, c[0]
+                note.seldom("copy speed", 10, "copying", done=f"{c[0] // 1048576}MB", of=f"{c[1] // 1048576}MB", speed=speed(c[4], 1))
+        self.copied[g["id"]] = [0, sum(x[0].stat().st_size for x in plan), time.monotonic(), 0, 0.0]
         for path, hit, q, group, languages in plan:
             going()
             target = files.place(path, s, hit, q, self.root, move, going)
@@ -865,6 +879,7 @@ class BuiltinSeries(Library):
                 pass
             except Exception as e:          # this loop must never end
                 print("Series:", repr(e), flush=True)
+                note.failed("series, unexpected", e)
             # while something comes in: look often, so a failed download is followed by the next one right away
             await asyncio.sleep(3 if self.under_way() else 10)
 

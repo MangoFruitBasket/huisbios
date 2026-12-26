@@ -5,6 +5,7 @@ import random
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -263,7 +264,7 @@ def test_whole_files_are_not_read_again(world, tmp_path, monkeypatch):
     files = upload(world, tmp_path)
     count = sum(f.suffix == ".rar" for f in files)
     hidden = {f.name: random.Random(f.name).randbytes(16).hex() for f in files}
-    for kw, quick in (({}, count), ({"names": hidden, "subjects": False}, count), ({"missing": [("set.part2.rar", 2)]}, count - 1), ({"damaged": [("set.part2.rar", 2)]}, count - 1)):
+    for kw, quick in (({}, count), ({"names": hidden, "subjects": False}, count), ({"missing": [("set.part2.rar", 2)]}, count), ({"damaged": [("set.part2.rar", 2)]}, count)):
         seen.clear()
         j = finish(e, e.add(post([world.main], files, **kw), "Quick", "manual"))
         assert j["state"] == "done" and result(e, j) == {"film.mkv": world.video}, j
@@ -373,6 +374,66 @@ def test_connections_are_kept_after_giving_up(world, tmp_path):
         assert finish(e, id)["state"] == "done"
     finally:
         e.close()
+
+
+def test_only_around_a_gap_is_read(world, tmp_path, monkeypatch):
+    """A part missing from every file, which used to mean that everything was read again."""
+    seen, real = [], Engine.vouch
+
+    def vouch(job, r):
+        text = real(job, r)
+        seen.append((text, r.quick_verified_files))
+        return text
+    monkeypatch.setattr(Engine, "vouch", staticmethod(vouch))
+    files = upload(world, tmp_path, rar=("-v700k",), par2=("-r60", "-s20000"))
+    rars = [f.name for f in files if f.suffix == ".rar"]
+    e = world.engine
+    for n, case in enumerate(([(f, 3) for f in rars], [(rars[0], 1), (rars[1], 7), (rars[1], 4)], [(rars[-1], 1)])):
+        j = finish(e, e.add(post([world.main], files, missing=case), f"Gaps {n}", "manual"))
+        assert j["state"] == "done" and result(e, j) == {"film.mkv": world.video}, j
+        text, quick = seen.pop()
+        assert "0 to be read" in text and quick == len(rars), (text, quick)
+    # a part that is damaged but says it isn't: then the files are read after all
+    monkeypatch.setattr(Engine, "vouch", staticmethod(real))
+    data = post([world.main], files, damaged=[(rars[1], 2)])
+    j = finish(e, e.add(data, "Damaged", "manual"))
+    assert j["state"] == "done" and result(e, j) == {"film.mkv": world.video}
+
+
+def test_one_part_never_answered(world, tmp_path, monkeypatch):
+    from server.usenet import engine as module
+    real = module.time.sleep
+    monkeypatch.setattr(module.time, "sleep", lambda s: real(min(s, .05)))
+    data = post([world.main], upload(world, tmp_path))
+    f = next(f for f in nzbfile.parse(data).files if f.name == "set.part2.rar")
+    world.main.trap = f.segments[3][0]
+    try:
+        j = finish(world.engine, world.engine.add(data, "Hangs up", "manual"))
+    finally:
+        world.main.trap = ""
+    assert j["state"] == "done" and result(world.engine, j) == {"film.mkv": world.video}
+
+
+def test_waiting_for_its_turn(world, tmp_path, monkeypatch):
+    busy, go = threading.Event(), threading.Event()
+    real = Engine.repair
+
+    def repair(self, job):
+        busy.set()
+        assert go.wait(20)
+        real(self, job)
+    monkeypatch.setattr(Engine, "repair", repair)
+    e, data = world.engine, post([world.main], upload(world, tmp_path))
+    one = e.add(data, "First", "manual")
+    assert busy.wait(20)
+    two = e.add(data, "Second", "manual")
+    state = lambda id: next(j for j in e.listing() if j["id"] == id)["state"]
+    end = time.monotonic() + 15
+    while state(two) != "waiting" and time.monotonic() < end:
+        time.sleep(.05)
+    assert (state(one), state(two)) == ("verifying", "waiting")
+    go.set()
+    assert finish(e, one)["state"] == finish(e, two)["state"] == "done"
 
 
 def test_restart_keeps_what_was_checked(world, tmp_path, monkeypatch):

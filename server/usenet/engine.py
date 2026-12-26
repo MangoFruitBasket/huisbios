@@ -18,6 +18,7 @@ import subprocess
 import threading
 import time
 import uuid
+import zlib
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,6 +26,7 @@ from pathlib import Path
 import sabctools
 
 from .. import disk
+from ..diary import note, process, speed, stacks
 from . import nzb as nzbfile
 from .nzb import safe_name
 
@@ -50,6 +52,7 @@ class Trouble(Exception):
 
 
 FULL = re.compile(r"connections?\b.*(limit|reached|exceeded|maximum|in use)|(too many|max(imum)?|limit)\b.*connections?", re.I)
+TRIES = 4               # times a connection may break on the same part
 DRAIN = 5               # seconds to wait for answers nobody needs any more, before giving up the connection
 CROWDED = 60            # seconds a provider may say that all connections are taken, before it is called a problem
 
@@ -122,6 +125,7 @@ class Job:
         self.verdict: dict | None = None
         self.files = [Work(self, n, f, bytearray(len(f.segments))) for n, f in enumerate(source.files)]
         self.pending: dict[int, deque[Segment]] = {}
+        self.began, self.had = time.monotonic(), 0
         self.stage = 0                # percentage of the present step, after downloading
         self.changed = True
         self.stat: "Check | None" = None
@@ -331,6 +335,8 @@ class Engine:
         self.busy: Job | None = None           # in repair or unpacking; one at a time
         self.child: subprocess.Popen | None = None
         self.repairer: sabctools.Par2Repairer | None = None
+        self.looked: tuple | None = None
+        self.mark, self.since = None, 0.0
         order = []
         try:
             order = json.loads((self.store / "order.json").read_text())
@@ -383,6 +389,7 @@ class Engine:
             self.jobs.append(job)
             self.save_order()
             self.work.notify_all()
+        note("added", job=job.id, name=job.name, place=place, size=f"{job.size // 1048576}MB", files=len(job.files), repair_files=sum(w.source.par2 for w in job.files), parts=sum(len(w.state) for w in job.files))
         return job.id
 
     def save_order(self) -> None:
@@ -513,10 +520,12 @@ class Engine:
                 self.converse(server, sock, first)
                 last = time.monotonic()
             except NoLongerNeeded:
+                note.seldom("drop", 5, "connection dropped: old answers took too long", open=server.open)
                 sock.close()
                 sock = None
                 server.open -= 1
             except (OSError, LoginRefused, ValueError) as e:
+                note.seldom(f"connection {type(e).__name__} {str(e)[:40]}", 10, "connection trouble", server=server.level, error=repr(e)[:300], open=server.open, was_open=bool(sock), allowed=server.connections)
                 if sock:
                     sock.close()
                     sock = None
@@ -605,6 +614,18 @@ class Engine:
                 if leaving and item:
                     leaving = 0.0
                     sock.settimeout(40)
+        except OSError as e:
+            # Answers come in order, so the first one is what the server got stuck on. One bad part may not hold up everything
+            seg, c = next(iter(under_way.values()), (None, None))
+            if seg and not FULL.search(str(e)):
+                seg.tries += 1
+                if seg.tries >= TRIES and not self.stopping and server in self.servers:
+                    del under_way[id(seg)]
+                    note("part given up: the server never answers", job=seg.file.job.id if not c else "check", tries=seg.tries)
+                    with self.work:
+                        seg.tries = 0
+                        self.miss(seg, c, damaged=False)
+            raise
         finally:
             # whatever wasn't answered goes back to the front
             with self.work:
@@ -716,8 +737,31 @@ class Engine:
                 self.budget = min(self.budget + self.limit * 1024 * (now - before), self.limit * 1024)
             before = now
             n += 1
+            if n % 10 == 0:
+                try:
+                    self.look_around()
+                except Exception as e:
+                    note.failed("log", e)
             if n % 5 == 0:
                 self.save()
+
+    def look_around(self) -> None:
+        """Every ten seconds, in the log: how fast is it, and does anything stand still?"""
+        jobs = [j for j in self.jobs if j.state in ("checking", "downloading", "verifying", "repairing", "unpacking") and not j.held]
+        now, used, child = time.monotonic(), process(), self.child
+        if jobs:
+            if self.looked and now - self.looked[0] < 30:
+                t, (cpu, read, wrote) = now - self.looked[0], self.looked[1]
+                facts = {"download": speed(self.speed, 1), "connections": "/".join(f"{s.open} of {s.connections}" for s in self.servers), "cpu": f"{100 * (used[0] - cpu) / t:.0f}%", "reads": speed(used[1] - read, t), "writes": speed(used[2] - wrote, t)}
+                if child:
+                    facts["unpacker"] = effort(child.pid)
+                note("now", **facts, jobs="[" + ", ".join(f"{j.id} {j.state} {j.stage if j.state not in ('downloading', 'checking') else 100 * j.done / max(1, j.size):.1f}%" for j in jobs[:4]) + "]")
+            mark = [(j.id, j.state, j.stage, j.done) for j in jobs], effort(child.pid) if child else None
+            if mark != self.mark:
+                self.mark, self.since = mark, now
+            elif now - self.since > 40 and not self.paused:
+                note.seldom("still", 60, f"stands still for {now - self.since:.0f} seconds", problem=self.problem, where=stacks())
+        self.looked = (now, used)
 
     def save(self) -> None:
         with self.lock:
@@ -766,6 +810,8 @@ class Engine:
                 self.checks.append(job.stat)
             else:
                 job.state = "downloading"
+            job.began, job.had = time.monotonic(), job.done
+            note("begins", job=job.id, state=job.state, already=f"{job.done // 1048576}MB", free=f"{self.free() // 1024**3}GB")
             self.work.notify_all()
         elif job.state == "checking" and job.stat.ready.is_set():
             self.checks.remove(job.stat)
@@ -805,14 +851,20 @@ class Engine:
                 self.fail(job, f"{len(gone)} part{'s are' if len(gone) > 1 else ' is'} gone or damaged so far, which is more than can be repaired. So the download was stopped.")
 
     def fail(self, job: Job, why: str) -> None:
+        note("failed", job=job.id, during=job.state, seconds=round(time.monotonic() - job.began), why=why, done=f"{job.done // 1048576}MB", bad_parts=sum(s > 1 for w in job.files for s in w.state))
         job.state, job.message, job.ended, job.changed = "failed", why, time.time(), True
 
     # after downloading
     def finish(self, job: Job) -> None:
+        start = time.monotonic()
+        note("downloaded", job=job.id, seconds=round(start - job.began), average=speed(job.done - job.had, start - job.began), bad_parts=sum(s > 1 for w in job.files for s in w.state))
         try:
             self.name_files(job)
+            named = time.monotonic()
             self.repair(job)
+            checked = time.monotonic()
             self.unpack(job)
+            note("finished", job=job.id, naming=f"{named - start:.1f}s", checking=f"{checked - named:.1f}s", unpacking=f"{time.monotonic() - checked:.1f}s", result=job.result)
         except Trouble as e:
             with self.lock:
                 self.fail(job, str(e))
@@ -821,6 +873,7 @@ class Engine:
                 self.fail(job, "The disk is full." if e.errno in (errno.ENOSPC, errno.EDQUOT) else f"A file could not be handled: {e.strerror}")
         except Exception as e:           # a strange upload must not stop the queue
             print("NZB job:", repr(e), flush=True)
+            note.failed("unexpected", e)
             with self.lock:
                 self.fail(job, "Something unexpected went wrong. See the container's log.")
         finally:
@@ -887,7 +940,7 @@ class Engine:
         OK = sabctools.Par2Result
         others = [str(p) for p in job.data.iterdir() if p.is_file() and p.name not in elsewhere and self.magic(p) != PAR2_MAGIC]
         job.state, job.stage = "verifying", share[0]
-        r = self.repairer = sabctools.Par2Repairer(index, extrafiles=others, basepath=str(job.data) + "/", skip_repaired_verification=False)
+        r = self.repairer = sabctools.Par2Repairer(index, extrafiles=others, basepath=str(job.data) + "/", skip_repaired_verification=True, file_threads=1)
         extra = {"names": set(), "on": False}
 
         def progress(stage: str, name: str, percent: int) -> None:
@@ -905,11 +958,15 @@ class Engine:
         r.file_done_callback = lambda name, found, total: used.add(Path(name).name) if found else None
         self.good(r.load(volumes=False), r)
         r.load_more([str(p) for p in job.data.iterdir() if p.is_file() and str(p) != index and self.magic(p) == PAR2_MAGIC])
-        self.vouch(job, r)
+        t = time.monotonic()
+        text = self.vouch(job, r)
+        note("quick check", job=job.id, set=Path(index).name, files=r.recoverable_file_count, data=f"{r.data_size // 1048576}MB", block=r.block_size, result=text, seconds=round(time.monotonic() - t, 1), other_files=len(others))
         targets = {Path(f["target"]) for f in r.files}
         if not all(p.exists() for p in targets):
             extra["names"] = {Path(p).name for p in others} - {p.name for p in targets}
+        t = time.monotonic()
         result = r.verify()
+        note("checked", job=job.id, seconds=round(time.monotonic() - t, 1), result=result.name, without_reading=r.quick_verified_files, missing_blocks=r.missing_block_count, have=r.recovery_block_count, damaged=r.damaged_file_count, missing_files=r.missing_file_count, renamed=r.renamed_file_count)
         while result == OK.REPAIR_NOT_POSSIBLE:
             short = r.recovery_blocks_needed - r.recovery_block_count
             spare = [w for w in job.files if w.source.par2 and not w.wanted]
@@ -925,7 +982,15 @@ class Engine:
             result = OK.REPAIR_POSSIBLE if r.repair_possible else OK.REPAIR_NOT_POSSIBLE
         if result == OK.REPAIR_POSSIBLE:
             job.state, job.stage = "repairing", 0
+            t = time.monotonic()
             result = r.repair()
+            if result not in (OK.SUCCESS, OK.CANCELLED):
+                note("repair failed, once more with everything read", job=job.id, result=result.name)
+                r.set_known_blocks({})          # what was taken for right may not have been
+                result = r.verify()
+                if result == OK.REPAIR_POSSIBLE:
+                    result = r.repair()
+            note("repaired", job=job.id, seconds=round(time.monotonic() - t, 1), result=result.name, in_place=len(r.in_place_files))
         self.good(result, r)
         self.repairer = None
         # whole files under a made-up name get their own name back
@@ -938,13 +1003,14 @@ class Engine:
                 Path(p).unlink(missing_ok=True)
 
     @staticmethod
-    def vouch(job: Job, r: sabctools.Par2Repairer) -> None:
-        """Tells par2 which files are certainly right, so it doesn't have to read them from the disk.
+    def vouch(job: Job, r: sabctools.Par2Repairer) -> str:
+        """Tells par2 what is certainly right and what is certainly gone, so it doesn't have to read the files.
 
-        Every part was checked when it came in. Together those checksums give the one of the whole file,
-        and the same goes for the blocks that par2 describes. When both are equal the file is complete.
+        Every part was checked when it came in. Together those checksums give the one of a longer stretch, and the
+        same goes for the blocks that par2 describes. Where both are equal, that stretch is right. Around a missing
+        part only the edges are read. NZBGet does it the same way.
         """
-        known = {}
+        known, whole, partly, unknown = {}, 0, 0, []
         for f in r.files:
             target = Path(f["target"])
             if target.parent != job.data or not f["blocks"]:
@@ -952,31 +1018,65 @@ class Engine:
             w = next((w for w in job.files if w.real_name == target.name), None)
             if not w and f["hash16k"]:          # a disguised name
                 w = next((w for w in job.files if w.start == f["hash16k"] and w.real_name and (job.data / w.real_name).exists()), None)
-            if not w or not w.state or any(s != 1 for s in w.state) or len(w.sums) != len(w.state):
-                continue
-            at, ours = 0, 0
-            for begin, length, crc in sorted(w.sums.values()):
-                if begin != at:
-                    break
-                ours, at = sabctools.crc32_combine(ours, crc, length), at + length
             blocks = r.block_checksums(f["name"])
-            if at != f["size"] or not blocks:
+            path = job.data / w.real_name if w and w.real_name else None
+            if not w or not w.sums or not blocks or not path or not path.exists():
+                unknown.append(f"{f['name'][:60]}: {'not matched with a download' if not w else 'no checksums'}")
                 continue
-            theirs, pad = 0, r.block_size * len(blocks) - f["size"]
-            for n, crc in enumerate(blocks):
-                last = n == len(blocks) - 1
-                theirs = sabctools.crc32_combine(theirs, sabctools.crc32_zero_unpad(crc, pad) if last and pad else crc, r.block_size - (pad if last else 0))
-            path = job.data / w.real_name
-            if ours != theirs or not path.exists() or path.stat().st_size != f["size"]:
+            size, step = f["size"], r.block_size
+            if sorted(w.sums.values())[-1][0] + sorted(w.sums.values())[-1][1] > size or path.stat().st_size > size:
+                unknown.append(f"{f['name'][:60]}: another size")
+                continue
+            # stretches without a gap
+            runs: list[list[tuple[int, int, int]]] = []
+            for part in sorted(w.sums.values()):
+                if runs and runs[-1][-1][0] + runs[-1][-1][1] == part[0]:
+                    runs[-1].append(part)
+                else:
+                    runs.append([part])
+            state: list[bool | None] = [False] * len(blocks)
+            right = True
+            with path.open("rb") as disk_file:
+                for run in runs:
+                    begin, end = run[0][0], run[-1][0] + run[-1][1]
+                    first, last = -(-begin // step), len(blocks) if end == size else end // step
+                    if last <= first:
+                        continue
+                    a, b = first * step, min(last * step, size)
+                    ours = 0
+                    for at, length, crc in run:
+                        lo, hi = max(at, a), min(at + length, b)
+                        if hi <= lo:
+                            continue
+                        if hi - lo != length:           # only a piece of this part counts, so that is read
+                            disk_file.seek(lo)
+                            crc = zlib.crc32(disk_file.read(hi - lo))
+                        ours = sabctools.crc32_combine(ours, crc, hi - lo)
+                    theirs = 0
+                    for n in range(first, last):
+                        pad = max(0, (n + 1) * step - size)
+                        theirs = sabctools.crc32_combine(theirs, sabctools.crc32_zero_unpad(blocks[n], pad) if pad else blocks[n], step - pad)
+                    if ours != theirs:
+                        right = False
+                        break
+                    state[first:last] = [True] * (last - first)
+            if not right:
+                unknown.append(f"{f['name'][:60]}: the checksums differ")
                 continue
             if path != target:
                 if target.exists():
+                    unknown.append(f"{f['name'][:60]}: its name is taken")
                     continue
                 path.rename(target)
                 w.real_name = target.name
-            known[f["name"]] = [True] * len(blocks)
+            known[f["name"]] = state
+            if all(state):
+                whole += 1
+            else:
+                partly += 1
         if known:
             r.set_known_blocks(known)
+        return f"{whole} files right, {partly} partly, {len(unknown)} to be read" + (f" ({'; '.join(unknown[:4])})" if unknown else "")
 
     @staticmethod
     def good(result, r) -> None:
@@ -997,6 +1097,7 @@ class Engine:
                 if job not in self.jobs or self.stopping:
                     raise Trouble("Stopped.")
                 self.work.wait(.5)
+        note("extra repair files", job=job.id, files=len(works), size=f"{sum(w.source.size for w in works) // 1048576}MB")
         self.name_files(job, works)
         return [str(job.data / w.real_name) for w in works if w.real_name and self.magic(job.data / w.real_name) == PAR2_MAGIC]
 
@@ -1007,6 +1108,7 @@ class Engine:
         home = self.series / INCOMING
         try:
             if home.is_symlink() or shutil.disk_usage(self.series).free < job.size * 1.1 + 1024**3:
+                note("not unpacked in the series folder: too full", job=job.id)
                 return None
             shutil.rmtree(home / job.id, ignore_errors=True)
             out = home / job.id / job.name
@@ -1015,7 +1117,8 @@ class Engine:
                 if p.stat().st_uid == os.getuid():
                     p.chmod(0o775)              # the web app takes the files out
             return out
-        except OSError:                         # not allowed to write there: then the old way
+        except OSError as e:                    # not allowed to write there: then the old way
+            note("not unpacked in the series folder", job=job.id, error=repr(e))
             return None
 
     def clear_incoming(self, job: Job) -> None:
@@ -1024,6 +1127,7 @@ class Engine:
 
     def unpack(self, job: Job) -> None:
         direct = self.incoming(job)
+        note("unpacking", job=job.id, straight_to_series=bool(direct))
         out = direct or job.folder / "out"
         if not direct:
             shutil.rmtree(out, ignore_errors=True)
@@ -1052,7 +1156,9 @@ class Engine:
             except OSError as e:
                 if e.errno != errno.EXDEV:
                     raise
+                t = time.monotonic()
                 disk.copy(p, target, progress)
+                note("copied, was not in an archive", job=job.id, speed=speed(target.stat().st_size, time.monotonic() - t))
                 p.unlink()
         self.tidy(job, out)
         if not any(p.is_file() for p in out.rglob("*")):
@@ -1118,6 +1224,7 @@ class Engine:
                 command = ["7z", "x", "-y", "-bd", "-snl-", "-p" + job.password, "-o" + str(target), "--", str(first)]
             self.child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
             before, total = written(target), sum(p.stat().st_size for p in parts) or 1
+            begin = time.monotonic()
             job.stage, mark, since = 0, None, time.monotonic()
             while True:
                 try:
@@ -1136,6 +1243,7 @@ class Engine:
                         self.child = None
                         raise Trouble(f"Unpacking stood still for {STUCK // 60} minutes, so it was stopped.") from None
             code, self.child = self.child.returncode, None
+            note("unpacked", job=job.id, archive=first.name, parts=len(parts), code=code, seconds=round(time.monotonic() - begin, 1), speed=speed(written(target) - before, time.monotonic() - begin), said=text[-300:] if code else "")
             if job not in self.jobs:
                 raise Trouble("Stopped.")
             if code not in (0, 1) or code == 1 and kind == "7z":
@@ -1170,6 +1278,8 @@ class Engine:
     def describe(self, job: Job) -> dict:
         size, done = job.size, job.done
         state = "paused" if job.held and job.state in ("queued", "checking", "downloading") else job.state
+        if state == "downloading" and all(w.finished for w in job.files if w.wanted):
+            state = "waiting"           # checking and unpacking go one at a time
         stage = 100 * (1 - job.stat.left / job.stat.total) if job.stat else job.stage
         lost = sum(1 for w in job.files if w.wanted for s in w.state if s > 1)
         return {"id": job.id, "name": job.name, "place": PLACES[job.place], "state": state, "message": job.message, "size": size, "done": done,

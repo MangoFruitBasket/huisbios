@@ -336,6 +336,16 @@ def test_nzb(owner, world, tmp_path):
     site.shutdown()
 
 
+def test_log(owner):
+    assert client(OWNER).get("/api/log").status_code == 401 and client(FRIENDS).get("/api/log").status_code == 404
+    owner.get("/api/browse", params={"q": "tide", "protocol": "usenet"})
+    r = owner.get("/api/log", params={"test": True})
+    assert r.status_code == 200 and "attachment" in r.headers["content-disposition"], r.text
+    for part in ("== This computer", "== Disk test", "== NZB downloads", "== What happened", "[web] started", "[nzb] started", "[nzb] added", "[nzb] downloaded", "[nzb] unpacking"):
+        assert part in r.text, (part, r.text[-3000:])
+    assert not any(x in r.text for x in ("test-key", "reader", "127.0.0.1", "hidden\"")), r.text
+
+
 def test_change_password(owner):
     other = client(OWNER)
     assert other.post("/api/login", json={"name": "Boss", "password": PW}).status_code == 200

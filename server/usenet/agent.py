@@ -14,6 +14,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from ..diary import note
 from .engine import Engine, LoginRefused, Server, Trouble
 from .nzb import BadNzb, parse, summary
 
@@ -81,6 +82,10 @@ def build(engine: Engine | None, key: str) -> FastAPI:
     def jobs():
         return engine.listing()
 
+    @app.get("/log")
+    def log():
+        return {"text": note.read()}
+
     @app.put("/servers")
     def servers(body: Servers):
         engine.set_servers([s.model_dump() for s in body.servers])
@@ -126,9 +131,12 @@ def build(engine: Engine | None, key: str) -> FastAPI:
 
 async def main():
     os.umask(0o002)
+    note.who = "nzb"
     try:
         ROOT.mkdir(mode=0o775, exist_ok=True)
         engine = Engine(ROOT, Path(os.environ.get("SERIES_DIR", "/series")))
+        note.open(engine.store)
+        note("started", jobs=len(engine.jobs), user=f"{os.getuid()}:{os.getgid()}")
     except OSError as e:
         print(f"NZB downloads are off: {e}", flush=True)
         engine = None
@@ -145,6 +153,7 @@ async def main():
     await task
     if engine:
         await asyncio.to_thread(engine.close)
+        note("stopped")
 
 
 if __name__ == "__main__":
