@@ -174,7 +174,7 @@ class Browser:
     def change(self, id: str, **what) -> None:
         x = self.one(id)
         if what.get("vpn") and x["kind"] == "prowlarr":
-            raise ConnectorError("Prowlarr connects to this site itself, so Huisbios can't send it through the VPN.")
+            raise ConnectorError("Prowlarr connects to this site itself, so Thuisbios can't send it through the VPN.")
         if what.get("vpn") and at_home(x["url"]):
             raise ConnectorError("This indexer is on your own network, which the VPN can't reach.")
         self.store([r | what if r["id"] == id else r for r in self.indexers()])

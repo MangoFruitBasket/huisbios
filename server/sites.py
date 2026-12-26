@@ -39,7 +39,7 @@ OPTIONAL = {"imdb", "imdbid", "tmdbid", "rageid", "tvdbid", "tvmazeid", "traktid
 # help to find other people for a torrent of which a site only gives the number; public ones Prowlarr uses too
 TRACKERS = "".join("&tr=" + quote(t, safe="") for t in ("udp://tracker.opentrackr.org:1337/announce", "udp://open.demonii.com:1337/announce", "udp://open.stealth.si:80/announce",
                                                         "udp://tracker.torrent.eu.org:451/announce", "udp://exodus.desync.com:6969/announce", "udp://explodie.org:6969/announce"))
-BLOCKED = "This site only lets people in, not programs, so Huisbios can't read it."
+BLOCKED = "This site only lets people in, not programs, so Thuisbios can't read it."
 HUMAN = (b"/cdn-cgi/challenge-platform", b"cf-turnstile", b"g-recaptcha", b"h-captcha", b"ddos-guard/js-challenge")
 warnings.filterwarnings("ignore", module="bs4")
 

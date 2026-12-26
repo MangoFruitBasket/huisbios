@@ -552,7 +552,7 @@ class Engine:
                 server.open -= 1
             except (OSError, LoginRefused, ValueError) as e:
                 note.seldom(f"connection {type(e).__name__} {str(e)[:40]}", 10, "connection trouble", server=server.level, error=repr(e)[:300], open=server.open, was_open=bool(sock), allowed=server.connections)
-                if sock:
+                if broke := bool(sock):
                     sock.close()
                     sock = None
                     server.open -= 1
@@ -568,7 +568,7 @@ class Engine:
                                 server.problem = "Your provider says all connections are in use. Is another program using the same account? Otherwise choose fewer connections."
                         elif not server.open:
                             server.problem = server.explain(e)
-                            server.retry_at = time.monotonic() + (120 if isinstance(e, LoginRefused) else 10)
+                            server.retry_at = time.monotonic() + (120 if isinstance(e, LoginRefused) else 2 if broke else 10)       # it did let us in, so there is less to wait for
                             if server.level:
                                 self.skip(server.level)
                 time.sleep(3)

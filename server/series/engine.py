@@ -53,7 +53,7 @@ def aired(e: dict, grace: float = 0) -> bool:
 
 
 class BuiltinSeries(Library):
-    label, kind, needs = "Huisbios", "series", ()
+    label, kind, needs = "Thuisbios", "series", ()
 
     def __init__(self, store: Store, browser, vpn, usenet, sonarr=lambda: None, root: str | None = None):
         super().__init__({})
@@ -200,7 +200,7 @@ class BuiltinSeries(Library):
             raise ConnectorError("This series is already in the library.")
         found = await self.guide.search(ref)
         if not found:
-            raise ConnectorError("TVmaze doesn't have this series, so Huisbios can't follow it.")
+            raise ConnectorError("TVmaze doesn't have this series, so Thuisbios can't follow it.")
         profile = profile or self.store.get("series_profile", 5)
         id = self.insert(found[0], profile if profile in choose.PROFILES else 5)
         try:
@@ -891,7 +891,7 @@ class BuiltinSeries(Library):
             raise ConnectorError("The list is being copied already.")
         shows, self._profiles = await sonarr.get("series"), {p["id"]: p for p in await sonarr.get("qualityprofile")}
         if shows and not any((self.root / self.folder_of(x)).is_dir() for x in shows):
-            raise ConnectorError("None of Sonarr's series folders are in the series folder of Huisbios. The line in your compose file points to another folder.")
+            raise ConnectorError("None of Sonarr's series folders are in the series folder of Thuisbios. The line in your compose file points to another folder.")
         self.copying = {"total": len(shows), "at": 0, "copied": 0, "skipped": [], "ended": False}
         self.later(self._copy(sonarr, shows, self.copying))
 
@@ -918,7 +918,7 @@ class BuiltinSeries(Library):
                     await self.look_at_files(id)
                     problem = self.compare_numbers(id, theirs)
                     if not problem and any(e.get("hasFile") for e in theirs) and not (self.root / self.folder_of(x)).is_dir():
-                        problem = f"Folder not found: Sonarr keeps it in {x.get('path')}, and that isn't in the series folder of Huisbios. So Huisbios doesn't follow it."
+                        problem = f"Folder not found: Sonarr keeps it in {x.get('path')}, and that isn't in the series folder of Thuisbios. So Thuisbios doesn't follow it."
                     self.leave_known(id, theirs, x["title"])
                     if problem:
                         self.store.run("UPDATE series SET warning=?, monitored=0 WHERE id=?", problem, id)
@@ -954,7 +954,7 @@ class BuiltinSeries(Library):
             if release in ours:
                 self.note(s["title"], "Same choice as Sonarr", release)
             elif ours:
-                self.note(s["title"], "Another choice than Sonarr", f"Sonarr: {release}. Huisbios: {ours[-1]}")
+                self.note(s["title"], "Another choice than Sonarr", f"Sonarr: {release}. Thuisbios: {ours[-1]}")
             else:
                 c = self.judge({"title": release, "size": 0, "protocol": "usenet", "source": ""})
                 right = {e["id"] for e in c.episodes} == ids
@@ -988,7 +988,7 @@ class BuiltinSeries(Library):
             self.store.run("UPDATE episodes SET monitored=0 WHERE id=?", e["id"])
         if lost:
             names_ = ", ".join(f"S{e['season']:02}E{e['number']:02}" for e in lost[:10])
-            self.note(title, f"{len(lost)} episodes that Sonarr has were not recognised", f"{names_}. Huisbios doesn't look for these, so they won't be downloaded again.")
+            self.note(title, f"{len(lost)} episodes that Sonarr has were not recognised", f"{names_}. Thuisbios doesn't look for these, so they won't be downloaded again.")
 
     def compare_numbers(self, id: int, theirs: list[dict]) -> str:
         """TVmaze and TheTVDB sometimes divide seasons differently. Then ours can't be trusted for this series."""
@@ -1001,5 +1001,5 @@ class BuiltinSeries(Library):
                 mine = ours.get(key)
                 wrong += not mine or abs((datetime.fromisoformat(mine) - datetime.fromisoformat(day)).days) > 3
         if checked and wrong > max(2, checked * .05):
-            return f"Numbering differs from Sonarr's for {wrong} of {checked} episodes, so Huisbios doesn't follow it. Leave this one to Sonarr."
+            return f"Numbering differs from Sonarr's for {wrong} of {checked} episodes, so Thuisbios doesn't follow it. Leave this one to Sonarr."
         return ""

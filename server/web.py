@@ -15,7 +15,7 @@ from .requests import RequestError
 from .store import Store
 
 WEB = Path(__file__).parent.parent / "web"
-NAME = os.environ.get("APP_NAME", "Huisbios")
+NAME = os.environ.get("APP_NAME", "Thuisbios")
 CSP = ("default-src 'self'; img-src 'self' https: data:; object-src 'none'; base-uri 'none'; "
        "form-action 'self'; frame-ancestors 'none'")
 

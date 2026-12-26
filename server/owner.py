@@ -514,7 +514,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     async def log(test: bool = False):
         """Everything that is needed to find out why something is slow or goes wrong. Without keys, logins or addresses."""
         own = hub.own_series
-        lines = [f"Huisbios log, version {os.environ.get('HUISBIOS_VERSION', 'unknown')}, made {time.strftime('%Y-%m-%d %H:%M:%S %Z')}", "", "== This computer"]
+        lines = [f"Thuisbios log, version {os.environ.get('HUISBIOS_VERSION', 'unknown')}, made {time.strftime('%Y-%m-%d %H:%M:%S %Z')}", "", "== This computer"]
         folders = {"settings": Path(os.environ.get("CONFIG_DIR", "/config")), "downloads": own.downloads, "series": own.root} if own else {}
         if (manual := Path(os.environ.get("MANUAL_DIR", "/manual"))).is_dir():
             folders["manual downloads"] = manual

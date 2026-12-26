@@ -205,31 +205,31 @@ const views = {
   async series() {
     const s = await api("GET", "series"), c = s.copying, busy = !!c && !c.ended, all = s.compared.same + s.compared.other + s.compared.only;
     const mode = (m, text) => act(async () => { await api("PUT", "series", { mode: m }); show(); }, text);
-    const over = () => sure("Let Huisbios do your series?", "Stop the Sonarr container right after this, otherwise both download the same episodes. Bazarr gets its series from Sonarr, so new episodes won't get subtitles from Bazarr any more. You can go back at any time.", "Switch to Huisbios", async () => { await api("PUT", "series", { mode: "on" }); show(); });
+    const over = () => sure("Let Thuisbios do your series?", "Stop the Sonarr container right after this, otherwise both download the same episodes. Bazarr gets its series from Sonarr, so new episodes won't get subtitles from Bazarr any more. You can go back at any time.", "Switch to Thuisbios", async () => { await api("PUT", "series", { mode: "on" }); show(); });
     const copy = act(async () => { await api("POST", "series/copy"); show(); });
     const quality = h("select", { onchange: async e => { try { await api("PUT", "series", { profile: +e.target.value }); toast("Quality saved."); } catch (x) { lost(x); } } }, s.profiles.map(p => h("option", { value: p.id, selected: p.id === s.profile }, p.name)));
     const hours = h("input", { type: "number", min: 1, max: 720, step: 1, required: true, value: s.stalled });
     const days = h("input", { type: "number", min: 1, max: 365, step: 1, required: true, value: s.share_days });
-    const state = { on: ["on", "Huisbios does your series", "It looks for new episodes every 15 minutes and files them in your series folder."],
-      trial: ["waiting", "Trial: Sonarr works, Huisbios watches", "Huisbios chooses what it would download and compares that with Sonarr. It doesn't download or change anything."],
-      off: ["idle", s.sonarr_known ? "Sonarr does your series" : "Not in use", s.sonarr_known ? "Copy your list first, then start a trial." : "Switch to Huisbios to follow series here."] }[s.mode];
+    const state = { on: ["on", "Thuisbios does your series", "It looks for new episodes every 15 minutes and files them in your series folder."],
+      trial: ["waiting", "Trial: Sonarr works, Thuisbios watches", "Thuisbios chooses what it would download and compares that with Sonarr. It doesn't download or change anything."],
+      off: ["idle", s.sonarr_known ? "Sonarr does your series" : "Not in use", s.sonarr_known ? "Copy your list first, then start a trial." : "Switch to Thuisbios to follow series here."] }[s.mode];
     return [h("h1", {}, TITLES.series),
       h(".vpn", { class: state[0] }, h(".row.apart", {}, h("div", {}, h("h2", {}, state[1]), h("p", {}, state[2])),
           h(".row", {}, s.mode === "off" ? s.sonarr_known && h("button", { class: s.series ? "main" : "", disabled: !s.folder || !s.series || busy, onclick: mode("trial", "The trial has started.") }, "Start trial") : h("button", { onclick: mode("off") }, s.mode === "on" ? "Go back to Sonarr" : "Stop trial"),
-            s.mode !== "on" && h("button", { class: s.mode === "trial" || !s.sonarr_known ? "main" : "", disabled: !s.folder || busy, onclick: over }, "Switch to Huisbios"))),
+            s.mode !== "on" && h("button", { class: s.mode === "trial" || !s.sonarr_known ? "main" : "", disabled: !s.folder || busy, onclick: over }, "Switch to Thuisbios"))),
         s.mode === "on" && s.sonarr && h("p.bad", {}, "Sonarr is still running. Stop its container, otherwise both download the same episodes."),
         s.mode === "trial" && h("dl.facts", {}, [["Same choice", s.compared.same], ["Another choice", s.compared.other], ["Only Sonarr took it", s.compared.only]].map(([k, v]) => h("div", {}, h("dt", {}, k), h("dd.num", {}, v)))),
         s.mode === "trial" && !all && h("p.small", {}, "This fills up as Sonarr finds new episodes. That can take a few days.")),
       !s.folder && h("section", {}, h("h2", {}, "Your series folder is missing"), h("p", {}, "Add this line under volumes in your compose file, with the folder that Sonarr uses now in front."), h("code.link", {}, "- /mnt/user/YOUR-SERIES-FOLDER:/series")),
       !s.indexers && h("section", {}, h("p.note", {}, "There is no indexer to search yet. Add one under Indexers.")),
-      s.stuck.length > 0 && h("section", {}, h("h2", {}, "Downloaded, but not filed yet"), h("p.dim", {}, "Huisbios tries again every half hour."), h("ul.list", {}, s.stuck.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.title), h("p.small", {}, x.release), h("p.small.bad", {}, x.problem)),
+      s.stuck.length > 0 && h("section", {}, h("h2", {}, "Downloaded, but not filed yet"), h("p.dim", {}, "Thuisbios tries again every half hour."), h("ul.list", {}, s.stuck.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.title), h("p.small", {}, x.release), h("p.small.bad", {}, x.problem)),
         h(".row", {}, h("button", { onclick: act(async () => { await api("POST", "series/stuck/" + x.id); show(); }) }, "Try again"), h("button", { onclick: act(async () => { await api("POST", `queue/series/${x.id}/drop`, { retry: true }); show(); }, "Looking for another one.") }, "Find another")))))),
-      h("section", {}, h(".row.apart", {}, h("h2", {}, one(s.series, "series", "series") + " in Huisbios"), s.sonarr_known && h("button", { class: s.mode === "off" && !s.series ? "main" : "", disabled: !s.folder || busy, onclick: copy }, s.series ? "Copy new ones from Sonarr" : "Copy list from Sonarr")),
+      h("section", {}, h(".row.apart", {}, h("h2", {}, one(s.series, "series", "series") + " in Thuisbios"), s.sonarr_known && h("button", { class: s.mode === "off" && !s.series ? "main" : "", disabled: !s.folder || busy, onclick: copy }, s.series ? "Copy new ones from Sonarr" : "Copy list from Sonarr")),
         busy ? h("p", { role: "status" }, `Copying ${c.at} of ${c.total}. You can leave this page.`) : s.sonarr_known && h("p.dim", {}, "Copying only reads from Sonarr. Nothing there changes."),
         c?.skipped.length > 0 && h("details", {}, h("summary", {}, `${c.skipped.length} not copied`), h("ul.list", {}, c.skipped.map(x => h("li", {}, x)))),
         s.warnings.length > 0 && h("details", {}, h("summary", {}, `${s.warnings.length} with a warning`), h("ul.list", {}, s.warnings.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.title), h("p.small.dim", {}, x.warning)))))),
         h(".row.filters", {}, h("label", {}, "Quality for new series", quality))),
-      h("section", {}, h("h2", {}, "Cleaning up torrents"), h("p.dim", {}, "Only for torrents that Huisbios chose itself. If nothing comes in for this many hours, it deletes the torrent and looks for another one. After filing, a torrent is shared until it reaches your ratio, or for at most this many days. Then its files are deleted. Your library keeps its own copy."),
+      h("section", {}, h("h2", {}, "Cleaning up torrents"), h("p.dim", {}, "Only for torrents that Thuisbios chose itself. If nothing comes in for this many hours, it deletes the torrent and looks for another one. After filing, a torrent is shared until it reaches your ratio, or for at most this many days. Then its files are deleted. Your library keeps its own copy."),
         h("form.row.filters", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "series", { stalled: +hours.value, share_days: +days.value }); toast("Limits saved."); } catch (x) { lost(x); } } }, h("label", {}, "Hours without progress", hours), h("label", {}, "Days to share at most", days), h("button", {}, "Save limits"))),
       h("section", {}, h("h2", {}, "What happened"), s.log.length ? h("ul.list", {}, s.log.map(x => h("li", {}, h(".grow", {}, h("strong", {}, [x.series, x.what].filter(Boolean).join(": ")), h("p.dim.small", {}, x.detail)), h("span.dim.small.num", {}, date(x.created * 1000, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))))) : h("p.dim", {}, "Nothing yet.")),
       h("section", {}, h("p.dim.small", {}, "Episode data comes from ", h("a", { href: "https://www.tvmaze.com", target: "_blank", rel: "noreferrer" }, "TVmaze"), " (CC BY-SA 4.0), scene numbering from ", h("a", { href: "https://thexem.info", target: "_blank", rel: "noreferrer" }, "TheXEM"), "."))];
@@ -240,7 +240,7 @@ const views = {
     const url = h("input", { value: f.url, placeholder: "https://request.example.com" });
     return [h("h1", {}, "Settings"),
       h("section", {}, h("h2", {}, "Connected apps"), h("p.dim", {}, "In Sonarr, Radarr, Prowlarr and Bazarr the API key is under Settings, General."), await Promise.all(list.map(connection))),
-      h("section", {}, h(".row.apart", {}, h("h2", {}, TITLES.series), h("button", { onclick: () => location.hash = "series" }, "Open")), h("p.dim", {}, "Let Huisbios follow, find and file your series itself. You can try it next to Sonarr first.")),
+      h("section", {}, h(".row.apart", {}, h("h2", {}, TITLES.series), h("button", { onclick: () => location.hash = "series" }, "Open")), h("p.dim", {}, "Let Thuisbios follow, find and file your series itself. You can try it next to Sonarr first.")),
       h("section", {}, h(".row.apart", {}, h("h2", {}, "Usenet"), h("button", { onclick: () => editServer() }, "Add provider")), h("p.dim", {}, "The first provider does the work. Others fill in what it doesn't have. Always over SSL."),
         h("ul.list", {}, news.map((x, i) => h("li", {}, h(".grow", {}, h("strong", {}, x.host), h("p.dim.small", {}, `SSL port ${x.port}, ${one(x.connections, "connection")}`)), h("button", { onclick: () => editServer(x, i) }, "Edit"),
             h("button.danger", { onclick: () => sure(`Remove ${x.host}?`, "Downloads that still need it will wait or fail.", "Remove", async () => { await api("DELETE", "nzb/servers/" + i); show(); }) }, "Remove"))),
@@ -303,7 +303,7 @@ function editHome(s) {
 }
 function siteList(have) {
   const box = h("div", {}, h("p.dim", { role: "status" }, "Getting the list")), find = h("input", { type: "search", placeholder: "Filter by name", "aria-label": "Filter by name" });
-  const d = modal(h(".stack", {}, h(".row.apart", {}, h("h2", {}, "Add a torrent site"), h("button", { onclick: () => d.close() }, "Close")), find, box, h("p.dim.small", {}, "The list comes from the Prowlarr project, and Huisbios renews it every day. Only public sites without a login.")));
+  const d = modal(h(".stack", {}, h(".row.apart", {}, h("h2", {}, "Add a torrent site"), h("button", { onclick: () => d.close() }, "Close")), find, box, h("p.dim.small", {}, "The list comes from the Prowlarr project, and Thuisbios renews it every day. Only public sites without a login.")));
   api("GET", "sites").then(all => {
     const names = have.filter(x => x.direct).map(x => x.name);
     const draw = () => { const q = find.value.toLowerCase(), rows = all.filter(x => (x.name + x.description).toLowerCase().includes(q));
