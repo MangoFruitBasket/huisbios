@@ -248,6 +248,20 @@ def run(folder):
     time.sleep(12)
     until("also after a new connection", lambda: tabs() and js(28700, "fetch('/api/state').then(r => r.status)") == 200, 60)
 
+    # a friend who is admin gets the same
+    anna = next(p["id"] for p in ok(owner.get("/api/friends"))["people"] if p["name"] == "Anna")
+    ok(owner.put(f"/api/friends/{anna}", json={"admin": True}))
+    js(28700, "[...document.querySelectorAll('button')].find(b => b.textContent.startsWith('Log out')).click()")
+    until("logged out of the admin part", lambda: js(28700, "!!document.querySelector('.gate form')"))
+    tap("Requests")
+    js(28701, "document.querySelector('header button').click()")
+    login(28701, "Anna")
+    until("a friend who is admin sees the switch", tabs)
+    tap("Admin")
+    login(28700, "Anna")
+    until("and gets into the admin part", lambda: js(28700, "!!document.querySelector('nav')"))
+    shot("8-friend-admin")
+
     shell("svc wifi disable; svc data disable")
     until("without a network the admin part goes", lambda: not tabs())
     assert js(28700, "fetch('/api/state').then(r => r.status)") == 503

@@ -40,7 +40,7 @@ class Limiter:
 
 
 class Door:
-    """Login for one web app. Owner and friend sessions never work on each other's port."""
+    """Login for one web app. A session never works on the other port, also not that of a friend who is admin."""
 
     def __init__(self, store: Store, role: str, days: int):
         self.store, self.role, self.days = store, role, days
@@ -55,7 +55,7 @@ class Door:
 
     def enter(self, request: Request, response: Response, user_id: int) -> None:
         secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
-        response.set_cookie(self.cookie, self.store.open_session(user_id, self.days), max_age=self.days * 86400,
+        response.set_cookie(self.cookie, self.store.open_session(user_id, self.days, self.role), max_age=self.days * 86400,
                             httponly=True, samesite="lax", secure=secure)
 
     def login(self, request: Request, response: Response, name: str, password: str) -> dict:

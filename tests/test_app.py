@@ -14,6 +14,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from server.store import Store, digest
 from tests.fakes import KEY, PORTS
 from tests.news import News, certificate, post
 
@@ -243,6 +244,41 @@ def test_phone(owner):
     assert [p["name"] for p in owner.get("/api/friends").json()["people"] if p["admin"]] == ["Eve"]
     owner.put(f"/api/friends/{pid}", json={"admin": False})
     assert eve.get("/api/phone").json()["admin"] is None
+
+
+def test_friend_as_admin(owner):
+    fay = friend(owner, "Fay")
+    pid = next(p["id"] for p in owner.get("/api/friends").json()["people"] if p["name"] == "Fay")
+    login = lambda c: c.post("/api/login", json={"name": "Fay", "password": PW}).status_code
+    c = client(OWNER)
+    assert login(c) == 401
+    owner.put(f"/api/friends/{pid}", json={"admin": True})
+    assert login(c) == 200 and c.get("/api/overview").status_code == 200 and c.get("/api/state").json()["user"] == "Fay"
+    assert fay.get("/api/requests").status_code == 200              # and still a friend
+    # each login works on its own side only
+    there, here = c.cookies["huisbios_owner"], fay.cookies["huisbios_friend"]
+    assert client(OWNER).get("/api/overview", headers=H | {"cookie": f"huisbios_owner={here}"}).status_code == 401
+    assert client(FRIENDS).get("/api/requests", headers=H | {"cookie": f"huisbios_friend={there}"}).status_code == 401
+    # the same rights, but the owner's own account can't be touched
+    boss = 1
+    assert c.put(f"/api/friends/{boss}", json={"active": False, "password": "another password"}).status_code == 200
+    assert c.delete(f"/api/friends/{boss}").status_code == 200
+    assert client(OWNER).post("/api/login", json={"name": "Boss", "password": PW}).status_code == 200
+    owner.put(f"/api/friends/{pid}", json={"admin": False})         # out at once
+    assert c.get("/api/overview").status_code == 401 and login(client(OWNER)) == 401
+    assert fay.get("/api/requests").status_code == 200
+
+
+def test_logins_from_before_admins(tmp_path):
+    """An older settings file: everyone stays logged in, on their own side."""
+    store = Store(tmp_path)
+    for name, role in (("Boss", "owner"), ("Anna", "friend")):
+        store.run("INSERT INTO sessions (token,user_id,expires) VALUES (?,?,?)", digest(name), store.add_user(name, PW, role), time.time() + 99)
+    store.run("ALTER TABLE sessions DROP COLUMN door")
+    store.db.close()
+    store = Store(tmp_path)
+    store.run("INSERT INTO admins SELECT id FROM users WHERE name='Anna'")
+    assert [bool(store.session_user(n, r)) for n, r in (("Boss", "owner"), ("Boss", "friend"), ("Anna", "friend"), ("Anna", "owner"))] == [True, False, True, False]
 
 
 def test_guessing_is_slowed(owner):

@@ -140,8 +140,11 @@ request is accepted, declined or ready to watch. An invitation link opens in the
 
 For yourself it has the admin part too, with a notification for every new request:
 
-1. Invite yourself as a friend, then tick "This is my own account" under Requests, Friends, Edit.
+1. Invite yourself as a friend, then tick "Admin" under Requests, Friends, Edit.
 2. Check the addresses under Settings, `Admin part in the Android app`. With Tailscale, add the address your server has there.
+
+A friend can be admin in the same way, and can then do everything you can. They need to be on your wifi or reach your
+server over a VPN. With Tailscale, share only the server and give shared users only port 8700.
 
 The admin part keeps its own login and port 8700 stays closed: the app shows it only when the phone can reach that address
 itself, at home or over a VPN. Your server has to prove who it is first, so another device with the same address on another

@@ -71,6 +71,8 @@ class Store:
         # one connection, shared by the event loop and the login threads
         self.lock = threading.RLock()
         self.db.executescript("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;" + SCHEMA)
+        if "door" not in {c["name"] for c in self.all("PRAGMA table_info(sessions)")}:       # from before friends could be admin
+            self.db.execute("ALTER TABLE sessions ADD COLUMN door TEXT NOT NULL DEFAULT ''")
         # a restart in the middle of an approval puts the request back in line
         self.db.execute("UPDATE requests SET status='pending' WHERE status='working'")
 
@@ -113,21 +115,26 @@ class Store:
                         name, hash_password(password), role, int(auto_approve), weekly_limit, time.time()).lastrowid
 
     def login(self, name: str, password: str, role: str) -> dict | None:
-        u = self.one("SELECT * FROM users WHERE name=? AND role=? AND active=1", name, role)
+        """role is the side someone wants in: a friend you made admin can log in to both, with the same password."""
+        u = self.one("SELECT * FROM users WHERE name=? AND active=1 AND (role=? OR ?='owner' AND id IN (SELECT user_id FROM admins))",
+                     name, role, role)
         ok = check_password(password, u["password"] if u else NOBODY)
         return u if u and ok else None
 
-    def open_session(self, user_id: int, days: int) -> str:
+    def open_session(self, user_id: int, days: int, door: str) -> str:
         self.run("DELETE FROM sessions WHERE expires<?", time.time())
         token = secrets.token_urlsafe(32)
-        self.run("INSERT INTO sessions VALUES (?,?,?)", digest(token), user_id, time.time() + days * 86400)
+        self.run("INSERT INTO sessions (token,user_id,expires,door) VALUES (?,?,?,?)", digest(token), user_id, time.time() + days * 86400, door)
         return token
 
     def session_user(self, token: str | None, role: str) -> dict | None:
         if not token:
             return None
         return self.one("SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id "
-                        "WHERE s.token=? AND s.expires>? AND u.active=1 AND u.role=?", digest(token), time.time(), role)
+                        "WHERE s.token=? AND s.expires>? AND u.active=1 AND (s.door=? OR s.door='' AND u.role=?) "
+                        # looked up every time: who isn't admin any more is out at once
+                        "AND (u.role=? OR ?='owner' AND u.id IN (SELECT user_id FROM admins))",
+                        digest(token), time.time(), role, role, role, role)
 
     def close_session(self, token: str | None) -> None:
         if token:

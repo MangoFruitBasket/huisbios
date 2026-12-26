@@ -117,7 +117,7 @@ class Friend(BaseModel):
     active: bool | None = None
     auto_approve: bool | None = None
     weekly_limit: int | None = Field(None, ge=0, le=100)
-    admin: bool | None = None       # your own account: the Android app shows the admin part
+    admin: bool | None = None       # may do here what you may, and sees the admin part in the Android app
     password: Password | None = None
 
 

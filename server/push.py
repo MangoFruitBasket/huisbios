@@ -1,4 +1,4 @@
-"""Notifications for the Android app: a request was accepted, declined or is ready to watch, and for the owner: a new one came in.
+"""Notifications for the Android app: a request was accepted, declined or is ready to watch, and for the admins: a new one came in.
 
 They go straight from here to Google's push service, encrypted for one phone (web push, RFC 8291 and 8292),
 so Google can't read them and no account with Google is needed.
@@ -97,7 +97,7 @@ class Push:
                        "p256dh=excluded.p256dh, auth=excluded.auth", endpoint, session, p256dh, auth)
 
     def admin(self, user_id: int) -> dict | None:
-        """Where the admin part is, only for an account you marked as your own."""
+        """Where the admin part is, only for an account that is admin."""
         addresses = self.store.get("admin_addresses", [])
         if not addresses or not self.store.one("SELECT 1 FROM admins WHERE user_id=?", user_id):
             return None
@@ -159,7 +159,7 @@ class Push:
 
     # when to send
     def asked(self, request_id: int, by: dict) -> None:
-        """For the owner: someone asks for something. Also reaches the phone when it can't open the admin part right now."""
+        """For the admins: someone asks for something. Also reaches the phone when it can't open the admin part right now."""
         r = self.store.one("SELECT title FROM requests WHERE id=? AND status='pending'", request_id)
         if r:           # otherwise it was approved automatically
             self.spread(self.store.all("SELECT f.* FROM phones f JOIN sessions s ON s.token=f.session JOIN admins a ON a.user_id=s.user_id "

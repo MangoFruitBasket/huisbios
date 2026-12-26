@@ -54,7 +54,7 @@ def w(tmp_path, monkeypatch):
 
     def person(name):
         uid = w.store.add_user(name, "x" * 10, "friend")
-        token = w.store.open_session(uid, 1)
+        token = w.store.open_session(uid, 1, "friend")
         w.push.add(digest(token), push.SERVICE + name, b64(point(key.public_key())), b64(b"a" * 16))
         return uid, token
 
