@@ -777,7 +777,8 @@ class BuiltinSeries(Library):
                 pass
             except Exception as e:          # this loop must never end
                 print("Series:", repr(e), flush=True)
-            await asyncio.sleep(10)
+            # while something comes in: look often, so a failed download is followed by the next one right away
+            await asyncio.sleep(3 if self.under_way() else 10)
 
     # ---- taking over from Sonarr
     async def copy_from(self, sonarr) -> None:

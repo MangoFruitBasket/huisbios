@@ -158,13 +158,53 @@ def test_without_a_check_beforehand(world, tmp_path, monkeypatch):
     world.main.delay = .02
     j = finish(e, e.add(data, "Bad", "manual"))
     world.main.delay = 0
-    assert j["state"] == "failed" and "was stopped" in j["message"] and not asked("STAT")
+    assert j["state"] == "failed" and "stopped" in j["message"]
     assert asked("BODY") < sum(len(f.segments) for f in nzbfile.parse(data).files if not f.par2)        # it didn't go on to the end
     # who had saved the old setting gets it off once, and can turn it on again
     store = type("S", (dict,), {"put": dict.__setitem__})({"usenet_settings": {"precheck": True, "limit_kb": 5}})
     assert Usenet(store).settings() == {"limit_kb": 5, "precheck": False, "paused": False}
     store.put("usenet_settings", {"precheck": True})
     assert Usenet(store).settings()["precheck"] is True
+
+
+def test_gives_up_quickly(world, tmp_path, monkeypatch):
+    """Providers are slow with parts they no longer have. A few all over the download have to be enough then."""
+    e, rnd = world.engine, random.Random(3)
+    monkeypatch.setattr(e, "precheck", False)
+    files = []
+    for i in range(24):
+        files.append(tmp_path / f"set.part{i + 1:02}.rar")
+        files[-1].write_bytes(rnd.randbytes(2_000_000))
+    files.append(tmp_path / "set.vol00+10.par2")
+    files[-1].write_bytes(rnd.randbytes(4_000_000))
+    parts = [(f.name, n) for f in files for n in range(1, 21)]
+    hidden = {"names": {f.name: rnd.randbytes(12).hex() for f in files}, "subjects": False}
+    (tmp_path / "small.mkv").write_bytes(b"x" * 300_000)
+    good = post([world.main], [tmp_path / "small.mkv"])
+    for kw in ({}, hidden):
+        data = post([world.main], files, missing=[p for p in parts if rnd.random() < .6], **kw)
+        world.main.asked.clear()
+        world.main.search = .15
+        j = finish(e, e.add(data, "Mostly gone", "manual"))
+        after = time.monotonic()
+        nxt = finish(e, e.add(good, "The next one", "manual"))              # doesn't wait for old answers
+        assert nxt["state"] == "done" and time.monotonic() - after < 1.5, time.monotonic() - after
+        world.main.search = 0
+        assert j["state"] == "failed" and "all over this download" in j["message"], (kw, j)
+        assert len(world.main.asked) < 200, len(world.main.asked)           # of 520
+    # one file completely gone is much in one place, but little of the whole: that goes on, and the repair decides
+    data = post([world.main], files, missing=[p for p in parts if p[0] == "set.part01.rar"])
+    j = finish(e, e.add(data, "One file gone", "manual"))
+    assert "all over" not in j["message"] and "was stopped" not in j["message"] and j["done"] == j["size"], j
+    # and after it nothing is left behind that holds up the next one
+    assert not e.checks
+
+
+def test_disguised_and_too_much_gone(world, tmp_path, monkeypatch):
+    from server.usenet.engine import chance
+    names = lambda n, size: type("F", (), {"name": n, "size": size, "par2": False, "blocks": None})()
+    files = [names(random.Random(i).randbytes(12).hex(), 1000) for i in range(10)]
+    assert chance(files, 0)[0] == "complete" and chance(files, 1400)[0] == "unclear" and chance(files, 1600)[0] == "broken"
 
 
 def test_sample_first(world, tmp_path, monkeypatch):

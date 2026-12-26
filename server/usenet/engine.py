@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import errno
 import json
+import random
 import re
 import shutil
 import socket
@@ -29,6 +30,8 @@ STUCK = 1800            # seconds in which unpacking does nothing at all
 PLACES = {"film": "Movie Downloads", "series": "TV Downloads", "manual": "Manual downloads"}
 AHEAD, AHEAD_STAT = 4, 60           # requests under way per connection
 SAMPLE = 300                        # parts asked for before downloading; all of them only when one of these is gone
+DISGUISED = .15                     # what repair files can make up for at most, when names don't show which those are (NZBGet uses this too)
+TROUBLE = 5                         # so many parts gone, and a sample has to show how bad it is
 IDLE = 30                           # seconds before an unused connection is closed
 PAR2_MAGIC, RAR_MAGIC = b"PAR2\0PKT", b"Rar!\x1a\x07"
 SEVEN, ZIP = b"7z\xbc\xaf\x27\x1c", b"PK\x03\x04"
@@ -41,6 +44,10 @@ RANDOM = re.compile(r"^(?:[0-9a-f]{16,}|[A-Za-z0-9]{18,}|[A-Za-z0-9_-]{24,})$")
 
 class Trouble(Exception):
     """Ends a job, in words for the owner."""
+
+
+class NoLongerNeeded(Exception):
+    """What this connection was still waiting for has been given up."""
 
 
 class LoginRefused(Exception):
@@ -110,6 +117,8 @@ class Job:
         self.stage = 0                # percentage of the present step, after downloading
         self.changed = True
         self.stat: "Check | None" = None
+        self.probe: "Check | None" = None        # the sample during a download in which parts turn out to be gone
+        self.probed = False
         self.bad = 0                  # missing and damaged parts, since the last look at whether it is still worth it
         # the index tells par2 what to expect; the repair files wait until they are needed
         index = [w for w in self.files if w.source.blocks == 0] or sorted((w for w in self.files if w.source.par2), key=lambda w: w.source.size)[:1]
@@ -166,7 +175,9 @@ def chance(files: list[nzbfile.File], lost: int, repair_lost: int = 0) -> tuple[
     repair = sum(f.size for f in files if f.par2 and f.blocks != 0) - repair_lost
     # with disguised names the repair files can't be told apart until they are downloaded
     hidden = not any(f.par2 for f in files) and sum(bool(KNOWN.search(f.name)) for f in files) * 2 < len(files)
-    return "complete" if not lost else "unclear" if hidden else "repairable" if repair * .95 >= lost else "broken", repair
+    if hidden:
+        return "complete" if not lost else "broken" if lost > DISGUISED * sum(f.size for f in files) else "unclear", repair
+    return "complete" if not lost else "repairable" if repair * .95 >= lost else "broken", repair
 
 
 class Check:
@@ -175,9 +186,11 @@ class Check:
     def __init__(self, files: list[nzbfile.File], sample: int = 0):
         self.files = files
         parts = [Segment(f, i, mid, size) for f in files for i, (mid, size) in enumerate(f.segments)]
+        self.ahead = AHEAD if sample else AHEAD_STAT           # a sample is about answers coming in soon, not about many
         self.every, self.sample = len(parts), 0 < sample < len(parts)
         if self.sample:
             parts = [parts[i * len(parts) // sample] for i in range(sample)]
+        random.shuffle(parts)           # so the first answers already say something about the whole
         self.pending = {0: deque(parts)}
         self.total = self.left = len(self.pending[0])
         self.gone = 0
@@ -188,6 +201,18 @@ class Check:
         data = sum(f.size for f in self.files if not f.par2)
         state, repair = chance(self.files, self.lost, self.repair_lost)
         return {"state": state, "parts": self.every, "missing": self.gone, "size": data, "lost": self.lost, "repair": max(repair, 0)}
+
+
+    def hopeless(self, files: list[nzbfile.File]) -> bool:
+        """Is so much of the sample gone that the whole can't be repaired? Judges as soon as the answers are clear enough."""
+        n = self.total - self.left
+        if n < 30 and self.left:
+            return False
+        data, repair = sum(f.size for f in files if not f.par2) or 1, sum(f.size for f in files if f.par2 and f.blocks != 0)
+        hidden = not any(f.par2 for f in files) and sum(bool(KNOWN.search(f.name)) for f in files) * 2 < len(files)
+        part = self.gone / n
+        # 2.6 times the usual spread: wrong in fewer than one in a hundred
+        return part - 2.6 * (part * (1 - part) / n) ** .5 > (DISGUISED if hidden else repair / data)
 
 
 class Server:
@@ -297,7 +322,8 @@ class Engine:
             self.work.notify_all()
 
     def reset(self, job: Job) -> None:
-        self.checks = [c for c in self.checks if c is not job.stat]
+        self.checks = [c for c in self.checks if c is not job.stat and c is not job.probe]
+        job.probe, job.probed = None, False
         job.state, job.stat = "queued", None
         job.fill()
 
@@ -349,6 +375,7 @@ class Engine:
                     elif not w.path.exists() and not (named and named.exists()):
                         w.state, w.real_name = bytearray(len(w.state)), ""
                 job.state, job.message, job.held, job.ended = "queued", "", False, 0.0
+                job.probe, job.probed, job.bad = None, False, 0
                 job.data.mkdir(parents=True, exist_ok=True)
                 job.fill()
             job.changed = True
@@ -361,6 +388,7 @@ class Engine:
             self.jobs.remove(job)
             self.save_order()
             job.pending, job.held = {}, True
+            self.checks = [c for c in self.checks if c is not job.stat and c is not job.probe]
             if job is self.busy:
                 if self.repairer:
                     self.repairer.cancel()
@@ -402,6 +430,8 @@ class Engine:
             for c in self.checks:
                 if c.pending.get(level):
                     return c.pending[level].popleft(), c
+        if stat is False and any(c.pending.get(level) for c in self.checks):
+            return None             # finish what is under way, because a check goes first
         if stat is not True and not self.paused and not self.problem:
             for job in self.jobs:
                 if job.held or job.state not in ("downloading", "repairing"):
@@ -439,6 +469,10 @@ class Engine:
                     server.problem = ""
                 self.converse(server, sock, first)
                 last = time.monotonic()
+            except NoLongerNeeded:
+                sock.close()
+                sock = None
+                server.open -= 1
             except (OSError, LoginRefused, ValueError) as e:
                 if sock:
                     sock.close()
@@ -466,6 +500,7 @@ class Engine:
         decoder = sabctools.Decoder(512 * 1024)
         under_way: dict[int, tuple[Segment, Check | None]] = {}
         stat = first[1] is not None
+        ahead = first[1].ahead if stat else AHEAD
         item = first
         try:
             while item or under_way:
@@ -480,7 +515,7 @@ class Engine:
                         decoder.expect(seg, self.writer(seg.file), max_end=int(seg.file.source.size * 1.2) + 1_000_000)
                         commands.append(f"BODY <{seg.mid}>\r\n")
                     item = None
-                    if len(under_way) < (AHEAD_STAT if stat else AHEAD) and server in self.servers and not self.stopping:
+                    if len(under_way) < ahead and server in self.servers and not self.stopping:
                         with self.work:
                             item = self.next(server.level, stat)
                 if commands:
@@ -498,17 +533,25 @@ class Engine:
                     except ConnectionError:
                         under_way[id(seg)] = (seg, c)
                         raise
-                    if not item and len(under_way) < (AHEAD_STAT if stat else AHEAD) // 2 + 1 and server in self.servers and not self.stopping:
+                    if not item and len(under_way) < ahead // 2 + 1 and server in self.servers and not self.stopping:
                         with self.work:
                             item = self.next(server.level, stat)
+                # nobody needs these answers any more. Waiting for them can take long, a new connection doesn't
+                if under_way and not item and all(self.useless(seg, c) for seg, c in under_way.values()):
+                    raise NoLongerNeeded
         finally:
             # whatever wasn't answered goes back to the front
             with self.work:
                 for seg, c in under_way.values():
+                    if self.useless(seg, c):
+                        continue
                     owner = c or seg.file.job
                     owner.pending.setdefault(seg.level, deque()).appendleft(seg)
                 if under_way:
                     self.work.notify_all()
+
+    def useless(self, seg: Segment, c: Check | None) -> bool:
+        return c not in self.checks if c else seg.file.job not in self.jobs or seg.file.job.state == "failed"
 
     def writer(self, w: Work) -> sabctools.FileWriter:
         with self.lock:
@@ -630,6 +673,9 @@ class Engine:
                 for j in self.jobs if not self.busy else ():
                     if j.state == "downloading" and not j.held and all(w.finished for w in j.files if w.wanted):
                         ready = self.busy = j
+                        if j.probe:             # everything is in already
+                            self.checks.remove(j.probe)
+                            j.probe = None
                         j.state, j.stage = "verifying", 0
                         break
                 if self.problem == "The disk is full." and self.free() > 2 * 1024**3:
@@ -669,8 +715,22 @@ class Engine:
             else:
                 job.state = "downloading"
                 self.work.notify_all()
+        elif job.state == "downloading" and job.probe:
+            hopeless = job.probe.hopeless([w.source for w in job.files])
+            if hopeless or job.probe.ready.is_set():
+                self.checks.remove(job.probe)
+                n, gone = job.probe.total - job.probe.left, job.probe.gone
+                job.probe = None
+                if hopeless:
+                    job.verdict, job.pending = (job.verdict or {}) | {"state": "broken"}, {}
+                    self.fail(job, f"Of {n} parts tried all over this download, {gone} are gone. That is more than can be repaired, so it was stopped.")
         elif job.state == "downloading" and job.bad and not job.force:
-            # the check before was a sample, so stop when it turns out that too much is gone
+            if not job.probed and sum(s > 1 for w in job.files for s in w.state) >= TROUBLE:
+                job.probed, job.probe = True, Check([w.source for w in job.files if not w.source.par2], SAMPLE)
+                self.checks.append(job.probe)
+                self.work.notify_all()
+                return
+            # stop when too much is gone
             job.bad = 0
             gone = [size for w in job.files if not w.source.par2 for (_, size), s in zip(w.source.segments, w.state) if s > 1]
             if chance([w.source for w in job.files], sum(gone))[0] == "broken":

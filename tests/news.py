@@ -27,7 +27,7 @@ class News:
     def __init__(self, folder: Path, port: int, login=("reader", "secret"), secure=True, most=50):
         self.articles: dict[str, bytes] = {}
         self.login, self.most, self.now, self.asked = login, most, 0, []
-        self.delay = 0.0
+        self.delay = self.search = 0.0         # for a part that is there, and for one that isn't
         self.ctx = None
         if secure:
             self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -64,6 +64,7 @@ class News:
                     self.asked.append((word, mid))
                     body = self.articles.get(mid)
                     if body is None:
+                        threading.Event().wait(self.search)
                         c.sendall(b"430 No such article\r\n")
                     elif word == "STAT":
                         c.sendall(f"223 0 <{mid}>\r\n".encode())
