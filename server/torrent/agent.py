@@ -108,6 +108,7 @@ class Client:
         self.moving = ""            # one at a time, because they all go to the same disk
         self.not_before: dict[str, float] = {}
         self.unread = False         # a torrent that can't be reopened: then it isn't known whose files are whose
+        (STATE / f"{'0' * 40}.resume").unlink(missing_ok=True)      # of a torrent that was removed already, see alerts()
         for f in STATE.glob("*.resume"):
             try:
                 p = lt.read_resume_data(f.read_bytes())
@@ -269,7 +270,8 @@ class Client:
         for a in self.session.pop_alerts():
             if isinstance(a, lt.save_resume_data_alert):
                 self.saving -= 1
-                self.write(STATE / f"{a.handle.info_hash()}.resume", lt.write_resume_data_buf(a.params))
+                if a.handle.is_valid():         # removed in the meantime: then it would be back, without its files, after a restart
+                    self.write(STATE / f"{a.handle.info_hash()}.resume", lt.write_resume_data_buf(a.params))
             elif isinstance(a, lt.save_resume_data_failed_alert):
                 self.saving -= 1
             elif isinstance(a, lt.storage_moved_alert):
@@ -277,7 +279,8 @@ class Client:
             elif isinstance(a, lt.storage_moved_failed_alert):
                 self.moved(a.handle, a.message())
             elif isinstance(a, (lt.torrent_finished_alert, lt.metadata_received_alert)):
-                self.save(a.handle)
+                if a.handle.is_valid():
+                    self.save(a.handle)
             elif isinstance(a, lt.listen_failed_alert):
                 print("Listening failed:", a.message(), flush=True)
 

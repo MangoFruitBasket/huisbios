@@ -291,3 +291,26 @@ def test_left_behind(manual, tmp_path, monkeypatch):
     # a damaged record: nothing is cleared until the start after that
     (manual.agent.STATE / f"{'a' * 40}.resume").write_bytes(b"nonsense")
     assert manual.start().unread and not manual.start().unread
+
+
+@pytest.mark.parametrize("wait", [0, 2], ids=["just finished", "being saved"])
+def test_removed_stays_removed(manual, wait):
+    c = manual.start()
+    h = manual.add(c, "Episode", "series")
+    manual.until(c, lambda: c.describe(c.find(h))["state"] == "seeding" and not c.saving)
+    end = time.monotonic() + wait
+    while time.monotonic() < end:
+        c.alerts()
+        time.sleep(.05)
+    t = c.find(h)
+    c.save(t)           # the ratio was reached, and it is removed before the answer comes
+    c.session.remove_torrent(t, manual.lt.options_t.delete_files)
+    (manual.agent.STATE / f"{h}.resume").unlink(missing_ok=True)
+    for _ in range(20):
+        time.sleep(.05)
+        c.alerts()
+    assert not list(manual.agent.STATE.glob("*.resume"))
+    # one that an earlier version left there
+    (manual.agent.STATE / f"{'0' * 40}.resume").write_bytes(b"d1:ai1ee")
+    c = manual.start()
+    assert not c.session.get_torrents() and not c.unread
