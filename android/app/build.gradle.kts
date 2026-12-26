@@ -13,8 +13,8 @@ android {
         applicationId = "nl.thuisbios.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
         buildConfigField("String", "SERVER", "\"$server\"")
         manifestPlaceholders["host"] = server.substringAfter("://").substringBefore("/").substringBefore(":")
             .let { if (it == "10.0.2.2") "thuisbios.example.com" else it }      // Android only links names to an app, not numbers

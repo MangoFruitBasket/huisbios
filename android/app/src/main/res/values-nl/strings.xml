@@ -8,6 +8,7 @@
     <string name="admin_gone">Beheer gesloten: geen verbinding met thuis meer.</string>
     <string name="channel">Aanvragen</string>
     <string name="accepted">Je aanvraag is goedgekeurd</string>
+    <string name="declined">Je aanvraag is afgewezen</string>
     <string name="ready">Klaar om te kijken</string>
     <string name="asked">Nieuwe aanvraag</string>
     <string name="asked_text">%1$s vraagt om %2$s</string>

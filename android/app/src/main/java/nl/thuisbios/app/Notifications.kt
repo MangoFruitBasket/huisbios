@@ -29,7 +29,7 @@ class Notifications : PushService() {
     override fun onMessage(message: PushMessage, instance: String) {
         if (!message.decrypted) return
         val m = try { JSONObject(message.content.decodeToString()) } catch (e: Exception) { return }
-        show(this, m.optString("what"), m.optString("title"), m.optString("who"), m.optInt("id"))
+        show(this, m.optString("what"), m.optString("title"), m.optString("who"), m.optString("reason"), m.optInt("id"))
     }
 
     override fun onRegistrationFailed(reason: FailedReason, instance: String) { Log.w("Thuisbios", "no notifications: $reason") }
@@ -42,9 +42,11 @@ class Notifications : PushService() {
         fun prepare(c: Context) = c.getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, c.getString(R.string.channel), NotificationManager.IMPORTANCE_DEFAULT))
 
-        fun show(c: Context, what: String, title: String, who: String, id: Int) {
+        fun show(c: Context, what: String, title: String, who: String, reason: String, id: Int) {
             val (head, text) = when (what) {
                 "accepted" -> c.getString(R.string.accepted) to title
+                // the reason is on the first line, so it can be read without opening anything
+                "declined" -> c.getString(R.string.declined) to if (reason.isBlank()) title else "$title: $reason"
                 "ready" -> c.getString(R.string.ready) to title
                 "asked" -> c.getString(R.string.asked) to c.getString(R.string.asked_text, who, title)
                 else -> return

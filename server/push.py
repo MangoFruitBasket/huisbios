@@ -1,4 +1,4 @@
-"""Notifications for the Android app: a request was accepted or is ready to watch, and for the owner: a new one came in.
+"""Notifications for the Android app: a request was accepted, declined or is ready to watch, and for the owner: a new one came in.
 
 They go straight from here to Google's push service, encrypted for one phone (web push, RFC 8291 and 8292),
 so Google can't read them and no account with Google is needed.
@@ -114,11 +114,11 @@ class Push:
         return hmac.new(bytes.fromhex(self.home_key()), nonce.encode(), hashlib.sha256).hexdigest()
 
     # sending
-    def tell(self, request_id: int, what: str, but: int | None = None) -> None:
+    def tell(self, request_id: int, what: str, but: int | None = None, **more) -> None:
         r = self.store.one("SELECT title FROM requests WHERE id=?", request_id)
         phones = self.store.all("SELECT f.* FROM phones f JOIN sessions s ON s.token=f.session JOIN request_people p ON p.user_id=s.user_id "
                                 "WHERE p.request_id=? AND s.expires>? AND s.user_id IS NOT ?", request_id, time.time(), but)
-        self.spread(phones, {"what": what, "title": r["title"], "id": request_id})
+        self.spread(phones, {"what": what, "title": r["title"], "id": request_id} | more)
 
     def spread(self, phones: list[dict], message: dict) -> None:
         for phone in phones:
@@ -170,6 +170,9 @@ class Push:
         """by: whoever asked just now and was approved automatically, who doesn't need to hear it."""
         self.store.run("INSERT OR REPLACE INTO told VALUES (?,'accepted')", request_id)
         self.tell(request_id, "accepted", by)
+
+    def declined(self, request_id: int, reason: str) -> None:
+        self.tell(request_id, "declined", reason=reason)
 
     async def look(self) -> None:
         """Is something that was accepted ready by now?"""

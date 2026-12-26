@@ -136,7 +136,7 @@ The app follows the phone's language: Dutch or English.
 ## Android app
 
 The folder `android` has an app for you and your friends. It shows the friends app, and sends a notification when a
-request is accepted or ready to watch. An invitation link opens in the app, if it was installed first.
+request is accepted, declined or ready to watch. An invitation link opens in the app, if it was installed first.
 
 For yourself it has the admin part too, with a notification for every new request:
 

@@ -133,3 +133,15 @@ def test_owner_hears_about_new_requests(w):
     w.store.run("UPDATE requests SET status='pending' WHERE id=?", rid)
     assert w.go(lambda: w.push.asked(rid, by)) == ["sieb"]
     assert w.go(lambda: w.push.asked(rid, {"id": sieb, "name": "sieb"})) == []      # your own request
+
+
+def test_declined_with_the_reason(w, monkeypatch):
+    (anna, _), (ben, _) = map(w.person, ("anna", "ben"))
+    rid = w.request("Tide", anna)
+    w.store.run("UPDATE requests SET status='pending' WHERE id=?", rid)
+    said = []
+    monkeypatch.setattr(push, "encrypt", lambda message, *_: said.append(json.loads(message)) or b"x")
+    assert w.go(lambda: w.requests.decline(rid, "Not tonight")) == ["anna"]
+    assert said == [{"what": "declined", "title": "Tide", "id": rid, "reason": "Not tonight"}]
+    w.progress[rid] = "declined"
+    assert w.go() == []

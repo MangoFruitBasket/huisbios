@@ -104,6 +104,8 @@ class Requests:
         if not self.store.run("UPDATE requests SET status='declined', reason=?, decided=? WHERE id=? AND "
                               "status='pending'", reason, time.time(), rid).rowcount:
             raise RequestError("decided", "This request was already handled.")
+        if self.push:
+            self.push.declined(rid, reason)
 
     def withdraw(self, rid: int, user_id: int) -> None:
         with self.store.transaction():

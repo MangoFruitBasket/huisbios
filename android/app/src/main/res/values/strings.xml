@@ -9,6 +9,7 @@
     <string name="admin_gone">Admin part closed: no connection to home any more.</string>
     <string name="channel">Requests</string>
     <string name="accepted">Your request was accepted</string>
+    <string name="declined">Your request was declined</string>
     <string name="ready">Ready to watch</string>
     <string name="asked">New request</string>
     <string name="asked_text">%1$s asks for %2$s</string>
