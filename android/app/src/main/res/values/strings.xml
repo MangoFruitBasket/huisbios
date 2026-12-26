@@ -25,6 +25,7 @@
     <string name="update_loading">Downloading version %1$s…</string>
     <string name="update_installing">Installing. The app closes when it\'s done, so open it again after that.</string>
     <string name="update_failed">Updating didn\'t work. Tap to try again.</string>
+    <string name="update_allow">Turn on \'Allow from this source\' and go back.</string>
     <plurals name="seasons">
         <item quantity="one">%1$s, season %2$s</item>
         <item quantity="other">%1$s, seasons %2$s</item>

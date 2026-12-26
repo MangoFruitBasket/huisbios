@@ -76,6 +76,13 @@ object Home {
     /** The name of a newer version of this app that the server has, such as "1.5". */
     fun newer(c: Context): String? = prefs(c).run { if (getInt("newest", 0) > BuildConfig.VERSION_CODE) getString("newest_name", null) else null }
 
+    /** Was someone sent to Android's settings for an update, less than ten minutes ago? */
+    fun asking(c: Context, now: Boolean): Boolean {
+        val before = prefs(c).getLong("asking", 0)
+        prefs(c).edit().putLong("asking", if (now) System.currentTimeMillis() else 0).commit()      // at once: the app may be closed
+        return System.currentTimeMillis() - before < 600_000
+    }
+
     fun newVersion(to: OutputStream) {
         val web = URL("${BuildConfig.SERVER}/api/app").openConnection() as HttpURLConnection
         try {

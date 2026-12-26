@@ -312,7 +312,7 @@ def run(folder):
             if f"versionName={name}" in shell(f"dumpsys package {APP}"):
                 return True
             now = screen()
-            for text in ("Allow from this source", "Settings", "Update"):
+            for text in ("Allow from this source", "Update"):
                 if f'text="{text}"' in now:
                     asked.append(text)
                     shot(f"9-update-{n}-{len(asked)}")
@@ -320,6 +320,9 @@ def run(folder):
                     if text.startswith("Allow"):
                         time.sleep(1)
                         shell("input keyevent BACK")
+                        time.sleep(3)
+                        if APP + "/" not in shell("dumpsys window | grep mCurrentFocus"):
+                            shell(start)
                     break
             time.sleep(2)
         until(f"version {name} is installed", installed, 120)

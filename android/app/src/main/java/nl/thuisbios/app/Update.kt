@@ -1,12 +1,17 @@
 package nl.thuisbios.app
 
+import android.app.Activity
 import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.util.Log
+import android.widget.Toast
 import kotlin.concurrent.thread
 
 /**
@@ -39,7 +44,25 @@ class Update : BroadcastReceiver() {
 
         private fun go(to: State) { state = to; changed?.invoke() }
 
-        fun start(context: Context) {
+        /** The first time, Android wants you to allow this app to install. It closes the app for that, so remember what it was for. */
+        fun ask(c: Activity) {
+            if (c.packageManager.canRequestPackageInstalls()) return start(c)
+            Home.asking(c, true)
+            Toast.makeText(c, R.string.update_allow, Toast.LENGTH_LONG).show()
+            try {
+                c.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + c.packageName)))
+            } catch (e: ActivityNotFoundException) {
+                Home.asking(c, false)
+                start(c)            // then Android asks in its own way
+            }
+        }
+
+        /** Back from those settings: goes on when it was allowed. */
+        fun goOn(c: Activity) {
+            if (Home.asking(c, false) && c.packageManager.canRequestPackageInstalls() && Home.newer(c) != null) start(c)
+        }
+
+        private fun start(context: Context) {
             if (state == State.LOADING) return
             val c = context.applicationContext
             go(State.LOADING)

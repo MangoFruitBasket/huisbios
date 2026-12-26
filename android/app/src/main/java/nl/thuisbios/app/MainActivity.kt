@@ -125,6 +125,7 @@ class MainActivity : Activity() {
         super.onStart()
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network)
         Update.changed = { main.post { offer() } }
+        Update.goOn(this)
         offer()
         fresh = SystemClock.elapsedRealtime() - left > 60_000
         login = null                // asks the server again who this is
@@ -289,7 +290,7 @@ class MainActivity : Activity() {
             setOnClickListener { tapped() }
         }
         missing = strip(R.color.dim) { explain() }.apply { setText(R.string.missing_why) }
-        update = strip(R.color.ticket) { Update.start(this) }
+        update = strip(R.color.ticket) { Update.ask(this) }
         friends = web(true)
         problem = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
