@@ -230,7 +230,7 @@ def test_phone(owner):
     for bad in ({"endpoint": "http://192.168.1.1/"}, {"endpoint": "https://fcm.googleapis.com@example.com/x"}, {"p256dh": "AAAA"}, {"auth": "AA"}):
         assert eve.post("/api/phone", json=good | bad).status_code == 422
     assert owner.put("/api/friends/admin", json={"urls": ["https://example.com"]}).status_code == 422
-    assert owner.put("/api/friends/admin", json={"urls": ["192.168.1.10:8700", " "]}).status_code == 200
+    assert owner.put("/api/friends/admin", json={"urls": ["192.168.1.10", " "]}).status_code == 200
     assert eve.get("/api/phone").json()["admin"] is None
     pid = next(p["id"] for p in owner.get("/api/friends").json()["people"] if p["name"] == "Eve")
     assert owner.put(f"/api/friends/{pid}", json={"admin": True}).status_code == 200

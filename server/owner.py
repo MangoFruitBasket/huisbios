@@ -632,6 +632,8 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     @app.put("/api/friends/admin", dependencies=[me])
     async def admin_addresses(body: Addresses):
         urls = [clean_url(u) for u in body.urls if u.strip()]
+        # without a port this would be another page of the server, such as the one of Unraid
+        urls = [u if u.startswith("https") or urlsplit(u).port else f"http://{urlsplit(u).hostname}:8700" for u in urls]
         if not all(map(private, urls)):
             raise HTTPException(422, "Enter an address inside your home or of Tailscale, like http://192.168.1.10:8700. The admin part must not be on the internet.")
         store.put("admin_addresses", urls)

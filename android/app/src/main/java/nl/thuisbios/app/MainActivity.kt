@@ -51,18 +51,21 @@ class MainActivity : Activity() {
     private lateinit var problem: View
     private lateinit var tabs: List<TextView>
     private var admin: WebView? = null
-    private var adminLoaded: String? = null
+    @Volatile private var adminLoaded: String? = null
 
     /** Where your own server answered on this network. Null closes the admin page: nothing of it goes out. */
     @Volatile private var home: String? = null
     private var onAdmin = false
     private var wantAdmin = false           // a notification asked for it, but the address isn't known yet
     private var misses = 0
-    private var round = 0
+    @Volatile private var networks = 0      // counts changes, so an answer from the previous network doesn't count
+    private var looking = false
+    private var lookAgain = false
     private var login: String? = null
 
     private val main = Handler(Looper.getMainLooper())
     private val work = Executors.newSingleThreadExecutor()
+    private val scout = Executors.newSingleThreadExecutor()     // of its own: finding home must not wait for the internet
     private var choosing: ValueCallback<Array<Uri>>? = null
     private var saving: ByteArray? = null
 
@@ -74,6 +77,7 @@ class MainActivity : Activity() {
         }
         override fun onLost(n: Network) { last = null; changed() }
         private fun changed() {
+            networks++
             home = null             // first prove again that this is home
             main.post { look() }
         }
@@ -107,6 +111,7 @@ class MainActivity : Activity() {
         super.onStart()
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network)
         login = null                // asks the server again who this is
+        look()
         watch.run()
     }
 
@@ -114,12 +119,14 @@ class MainActivity : Activity() {
         super.onStop()
         getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network)
         main.removeCallbacks(watch)
+        networks++
         home = null
         CookieManager.getInstance().flush()
     }
 
     override fun onDestroy() {
         work.shutdown()
+        scout.shutdown()
         friends.destroy()
         admin?.destroy()
         super.onDestroy()
@@ -149,13 +156,19 @@ class MainActivity : Activity() {
 
     private fun look() {
         if (isDestroyed) return
-        val mine = ++round
-        work.execute {
-            if (mine != round) return@execute           // a newer one is waiting
-            val found = Home.find(this)
+        // never cut one off for the next: an address that doesn't answer takes seconds, and then none would finish
+        if (looking) { lookAgain = true; return }
+        looking = true
+        lookAgain = false
+        val here = networks
+        scout.execute {
+            val found = Home.find(applicationContext)
             main.post {
-                if (mine != round || isDestroyed) return@post
+                looking = false
+                if (isDestroyed) return@post
+                if (here != networks) { look(); return@post }
                 home = found
+                if (found == null && lookAgain) look()
                 misses = if (found != null) 0 else misses + 1
                 settle()
             }
@@ -296,10 +309,13 @@ class MainActivity : Activity() {
 
             override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? {
                 if (forFriends || r.url.scheme == "data" || r.url.scheme == "blob") return null
-                val there = home
                 val url = r.url.toString()
                 // posters come from the internet; everything private only goes to the server that proved itself
-                if (there != null && Home.sameSite(url, there) || r.url.scheme == "https" && !Home.isPrivate(url)) return null
+                if (r.url.scheme == "https" && !Home.isPrivate(url)) return null
+                // back from another app, such as a password manager, or on a new network: wait for that proof
+                val end = System.nanoTime() + 6_000_000_000
+                while (home == null && adminLoaded?.let { Home.sameSite(url, it) } == true && System.nanoTime() < end) Thread.sleep(50)
+                if (home?.let { Home.sameSite(url, it) } == true) return null
                 return WebResourceResponse("text/plain", "utf-8", 503, "Not at home", emptyMap(), "".byteInputStream())
             }
 

@@ -165,6 +165,13 @@ def run(folder):
     time.sleep(3)
     shot("3-admin")
 
+    # back from another app and straight on: nothing may be refused while the app looks for home
+    shell("input keyevent HOME")
+    time.sleep(3)
+    shell(start)
+    answers = until("the page can ask again", lambda: js(28700, "Promise.all([1,2,3].map(() => fetch('/api/state').then(r => r.status)))"))
+    assert answers == [200] * 3, answers
+
     # notifications, through Google
     db = sqlite3.connect(f"file:{folder}/huisbios.db?mode=ro", uri=True)
     until("this phone is known", lambda: db.execute("SELECT 1 FROM phones").fetchone(), 90)
@@ -193,6 +200,19 @@ def run(folder):
     shell(f"{start} --ez admin true")
     until("it opens the requests in the admin part", lambda: js(28700, "location.hash === '#requests' && document.visibilityState === 'visible'"))
     shot("5-requests")
+
+    # an address that doesn't answer in front of the one that does, as when you're out with Tailscale on
+    ok(owner.put("/api/friends/admin", json={"urls": ["http://10.255.255.1:8700", "http://10.0.2.2:28700"]}))
+    shell("input keyevent HOME")
+    time.sleep(3)
+    shell(start)
+    time.sleep(15)
+    until("the second address works", lambda: tabs() and js(28700, "fetch('/api/state').then(r => r.status)") == 200)
+    shell("svc wifi disable")
+    time.sleep(1)
+    shell("svc wifi enable")
+    time.sleep(12)
+    until("also after a new connection", lambda: tabs() and js(28700, "fetch('/api/state').then(r => r.status)") == 200, 60)
 
     shell("svc wifi disable; svc data disable")
     until("without a network the admin part goes", lambda: not tabs())
