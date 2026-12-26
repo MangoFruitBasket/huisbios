@@ -4,6 +4,7 @@ const TEXT = {
   en: {
     login: "Log in", logout: "Log out", name: "Name", password: "Password", newpass: "Choose a password (at least 10 characters)",
     join: "Create account", welcome: "You're invited", joinText: "Create an account to request films and series.", noAccount: "No account yet? Ask for an invitation link.",
+    openApp: "Open in the app", haveApp: "Do you have the Android app?", inAlready: n => `You're logged in as ${n}. To use this invitation, log out and open the link again.`,
     find: "What do you want to watch?", hint: "Search for a film or series", none: "Nothing found. Check the spelling or try the original title.",
     failed: "Part of the search isn't working right now, so results may be missing.", mine: "Your requests", fresh: "New on the server", results: "Search results",
     noRequests: "You haven't asked for anything yet. Search for a title to start.", ask: "Request", askRest: "Request the rest", withdraw: "Withdraw", close: "Close",
@@ -20,6 +21,7 @@ const TEXT = {
   nl: {
     login: "Inloggen", logout: "Uitloggen", name: "Naam", password: "Wachtwoord", newpass: "Kies een wachtwoord (minstens 10 tekens)",
     join: "Account maken", welcome: "Je bent uitgenodigd", joinText: "Maak een account om films en series aan te vragen.", noAccount: "Nog geen account? Vraag om een uitnodigingslink.",
+    openApp: "Openen in de app", haveApp: "Heb je de Android-app?", inAlready: n => `Je bent ingelogd als ${n}. Log uit en open de link opnieuw om deze uitnodiging te gebruiken.`,
     find: "Wat wil je kijken?", hint: "Zoek een film of serie", none: "Niets gevonden. Controleer de spelling of probeer de originele titel.",
     failed: "Een deel van het zoeken werkt nu niet, dus er kunnen resultaten ontbreken.", mine: "Jouw aanvragen", fresh: "Nieuw op de server", results: "Zoekresultaten",
     noRequests: "Je hebt nog niets aangevraagd. Zoek een titel om te beginnen.", ask: "Aanvragen", askRest: "Vraag de rest aan", withdraw: "Intrekken", close: "Sluiten",
@@ -47,10 +49,15 @@ async function start() {
   catch (e) { return root.replaceChildren(h("main.gate", {}, h("p", {}, say(e)))); }
   document.title = me.name;
   const code = new URLSearchParams(location.hash.slice(1)).get("invite");
-  if (me.user) { if (code) history.replaceState(null, "", "/"); home(); } else gate(code);
+  if (me.user) { if (code) history.replaceState(null, "", "/"); home(); if (code) toast(t.inAlready(me.user), true); } else gate(code);
 }
 
+// An invitation normally opens in the app by itself. For when it opened in the browser anyway; the app's own pages say "wv".
+const appLink = code => /Android/.test(navigator.userAgent) && !/; wv\)/.test(navigator.userAgent) && location.protocol === "https:" &&
+  `intent://${location.host}/#invite=${encodeURIComponent(code)}#Intent;scheme=https;package=nl.thuisbios.app;S.browser_fallback_url=${encodeURIComponent(location.href)};end`;
+
 function gate(code) {
+  const app = code && appLink(code);
   const name = h("input", { required: true, autocomplete: "username", minLength: code ? 2 : 1, maxLength: 40 });
   const pass = h("input", { required: true, type: "password", autocomplete: code ? "new-password" : "current-password", minLength: code ? 10 : 1 });
   const error = h("p.bad", { role: "alert" });
@@ -63,7 +70,7 @@ function gate(code) {
     } catch (x) { error.textContent = say(x); go.disabled = false; }
   } }, h("h1", {}, code ? t.welcome : me.name), code && h("p.dim", {}, t.joinText),
     h("label", {}, t.name, name), h("label", {}, code ? t.newpass : t.password, pass), error, go,
-    !code && h("p.dim.small", {}, t.noAccount))));
+    !code && h("p.dim.small", {}, t.noAccount), app && h("p.dim.small", {}, t.haveApp + " ", h("a", { href: app }, t.openApp)))));
 }
 
 function home() {

@@ -145,6 +145,26 @@ def run(folder):
     until("allowed", lambda: tap("Allow") or True)
     until("the app is in front", lambda: APP + "/" in shell("dumpsys window | grep mCurrentFocus"))
 
+    # an invitation: the app is one of the choices for the link, and shows the sign-up, also when it was open already
+    code = lambda: ok(owner.post("/api/friends/invite", json={}))["code"]
+    shell(f"pm set-app-links --package {APP} 1 10.0.2.2")
+    assert APP in shell("pm resolve-activity --brief -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d 'https://10.0.2.2/#invite=x'"), "links don't go to the app"
+    tapped = lambda c: shell(f"am start -W -n {APP}/.MainActivity -a android.intent.action.VIEW -d '{FRIENDS.replace('127.0.0.1', '10.0.2.2')}/#invite={c}'")
+    signup = lambda c: lambda: js(28701, "location.hash") == f"#invite={c}" and js(28701, "document.querySelector('.gate input[type=password]').autocomplete") == "new-password"
+    first, second = code(), code()
+    tapped(first)
+    until("an invitation opens the sign-up", signup(first))
+    shell(f"am force-stop {APP}")
+    tapped(second)
+    until("also when the app was closed", signup(second))
+    shot("0-invitation")
+    js(28701, f"""(() => {{ const [n, p] = document.querySelectorAll('.gate input'); n.value = 'Bea'; p.value = {PW!r};
+                  document.querySelector('.gate form').requestSubmit(); }})()""")
+    until("the account is made in the app", lambda: js(28701, "document.querySelector('header button').textContent").endswith("(Bea)"))
+    tapped(first)
+    until("who is logged in already is told so", lambda: "logged in as Bea" in js(28701, "document.querySelector('.toast').textContent"))
+    js(28701, "document.querySelector('header button').click()")
+
     # a friend: only the friends part
     login(28701, "Anna")
     until("Anna is in", lambda: js(28701, "!!document.querySelector('.find input')"))
