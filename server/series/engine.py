@@ -69,6 +69,7 @@ class BuiltinSeries(Library):
         self.disk, self.tidying, self.tasks = asyncio.Lock(), asyncio.Lock(), set()
         self.searching: set[int] = set()
         self.again: dict[int, set] = {}
+        self.stopped: set[int] = set()
         self.strays: dict[tuple, float] = {}
         self.watched: dict[int, float] = {}         # when each download was last seen
 
@@ -242,6 +243,7 @@ class BuiltinSeries(Library):
             async with self.disk:
                 await asyncio.to_thread(self._recycle_all, s)
         for g in self.store.all("SELECT * FROM grabs WHERE series_id=? AND state!='cleared'", id):
+            self.stopped.add(g["id"])
             self.discard(g)
         self.store.run("DELETE FROM series WHERE id=?", id)
         self.note(s["title"], "Removed from the library", "The files went to the bin folder." if delete_files else "The files are still there.")
@@ -324,10 +326,26 @@ class BuiltinSeries(Library):
                                      "Torrents" if g["protocol"] == "torrent" else "NZB", g["protocol"], [g["problem"]] if g["problem"] else []))
         return out
 
+    def filing(self) -> set[str]:
+        return {g["job"] for g in self.store.all("SELECT job FROM grabs WHERE state IN ('importing','attention')")}
+
+    def removed(self, protocol: str, job: str) -> bool:
+        """Taken out by hand in the list of downloads: filing it stops as well. Says whether it belonged to a series."""
+        g = self.store.one("SELECT * FROM grabs WHERE protocol=? AND job=? AND state IN ('downloading','importing','attention')", protocol, job)
+        if not g:
+            return False
+        self.stopped.add(g["id"])
+        self.refuse(g, "You removed it.")
+        self.discard(g)
+        self.store.run("DELETE FROM grabs WHERE id=?", g["id"])
+        self.note(self.one(g["series_id"])["title"], "You removed a download", g["release"])
+        return True
+
     async def drop(self, queue_id, retry) -> None:
         g = self.store.one("SELECT * FROM grabs WHERE id=?", queue_id)
         if not g:
             raise ConnectorError("This download is no longer in the list.")
+        self.stopped.add(g["id"])
         self.discard(g)
         self.store.run("DELETE FROM grabs WHERE id=?", queue_id)
         await self.clear_up()
@@ -681,13 +699,9 @@ class BuiltinSeries(Library):
         try:
             async with self.disk:
                 count, extra = await asyncio.to_thread(self.import_files, g, s, source, move)
-        except files.Unusable as e:
-            await self.failed(g, str(e))
-            return
-        except (files.ImportProblem, OSError) as e:         # something here, like a full disk; tried again later
-            self.store.run("UPDATE grabs SET state='attention', problem=?, moved=? WHERE id=?", str(e), time.time(), g["id"])
-            if g["problem"] != str(e):
-                self.note(s["title"], "Downloaded, but not filed yet", f"{g['release']}: {e}")
+        except (files.Stopped, files.ImportProblem, OSError) as e:
+            if g["id"] not in self.stopped:
+                await self.not_filed(g, s, e)
             return
         self.store.run("UPDATE grabs SET state=?, problem='', moved=? WHERE id=?", "done" if g["protocol"] == "torrent" else "cleared", time.time(), g["id"])
         if g["protocol"] == "usenet":
@@ -700,6 +714,15 @@ class BuiltinSeries(Library):
                 self.later(self.search(s["id"], only=missed))
         self.note(s["title"], f"Filed {count} episode{'s' if count != 1 else ''}" if count else "Not filed: what you have is as good",
                   g["release"] + (f". Not an episode that was asked for: {', '.join(extra[:5])}" if extra else ""))
+
+    async def not_filed(self, g: dict, s: dict, e: Exception) -> None:
+        if isinstance(e, files.Unusable):
+            await self.failed(g, str(e))
+            return
+        # something here, like a full disk; tried again later
+        self.store.run("UPDATE grabs SET state='attention', problem=?, moved=? WHERE id=?", str(e), time.time(), g["id"])
+        if g["problem"] != str(e):
+            self.note(s["title"], "Downloaded, but not filed yet", f"{g['release']}: {e}")
 
     def import_files(self, g: dict, s: dict, source: Path, move: bool) -> tuple[int, list[str]]:
         if not source.exists():
@@ -756,8 +779,12 @@ class BuiltinSeries(Library):
                 plan.remove(item)
                 left.append(item[0].name)
             taken |= ids
+        def going(n: int = 0) -> None:
+            if g["id"] in self.stopped:
+                raise files.Stopped
         for path, hit, q, group, languages in plan:
-            target = files.place(path, s, hit, q, self.root, move)
+            going()
+            target = files.place(path, s, hit, q, self.root, move, going)
             f = files.describe(target, self.root, q, group, languages, g["release"]) | ({"manual": True} if g["manual"] else {})
             for e in hit:
                 self.store.run("UPDATE episodes SET file=? WHERE id=?", json.dumps(f), e["id"])

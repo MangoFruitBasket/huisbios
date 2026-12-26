@@ -430,7 +430,8 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
 
     @app.delete("/api/torrents/{hash}", dependencies=[me])
     async def remove_torrent(hash: Hash, files: bool = False):
-        await vpn.ask("DELETE", f"/torrents/{hash}", params={"files": files})
+        series = hub.own_series.removed("torrent", hash) if hub.own_series else False
+        await vpn.ask("DELETE", f"/torrents/{hash}", params={"files": files or series})
 
     @app.get("/api/torrents/{hash}/files", dependencies=[me])
     async def torrent_files(hash: Hash):
@@ -462,7 +463,8 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     @app.get("/api/nzb", dependencies=[me])
     async def nzb_list():
         rows, status = await asyncio.gather(usenet.ask("GET", "/jobs"), usenet.ask("GET", "/status"))
-        return {"rows": rows, "status": status}
+        filing = hub.own_series.filing() if hub.own_series else set()
+        return {"rows": [r | {"filing": r["id"] in filing} for r in rows], "status": status}
 
     @app.post("/api/nzb", dependencies=[me])
     async def nzb_add(body: NewNzb):
@@ -500,7 +502,8 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
 
     @app.delete("/api/nzb/{id}", dependencies=[me])
     async def nzb_remove(id: JobId):
-        await usenet.ask("DELETE", f"/jobs/{id}")
+        series = hub.own_series.removed("usenet", id) if hub.own_series else False
+        await usenet.ask("DELETE", f"/jobs/{id}", params={"files": series})
 
     # indexers
     @app.get("/api/indexers", dependencies=[me])

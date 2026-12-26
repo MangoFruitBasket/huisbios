@@ -396,10 +396,10 @@ function limits(s) {
 }
 const JOB = { queued: "waiting", checking: "checking if it's complete", downloading: "downloading", paused: "paused", verifying: "checking the files", repairing: "repairing", unpacking: "unpacking", done: "finished", failed: "failed" };
 function nzbJob(j) {
-  const busy = ["checking", "verifying", "repairing", "unpacking"].includes(j.state), ended = ["done", "failed"].includes(j.state), part = busy ? j.stage : j.size ? 100 * j.done / j.size : 0;
+  const busy = ["checking", "verifying", "repairing", "unpacking"].includes(j.state), ended = ["done", "failed"].includes(j.state) && !j.filing, part = busy ? j.stage : j.size ? 100 * j.done / j.size : 0;
   const item = a => act(async () => { await api("POST", `nzb/${j.id}/${a}`); show(); });
-  return h("li", {}, h(".grow", {}, h("strong", {}, j.name), !ended && h(".bar", { role: "progressbar", "aria-valuenow": Math.round(part), "aria-label": "Progress" }, h("i", { width: part + "%", class: ["verifying", "repairing", "unpacking"].includes(j.state) ? "go" : "" })),
-      h("p.dim.small.num", {}, j.state === "done" ? `${size(j.size)}, saved in ${j.result}` : [`${Math.floor(part)}%${busy ? "" : ` of ${size(j.size)}`}`, JOB[j.state], j.lost > 0 && `${one(j.lost, "part")} damaged or missing`].filter(Boolean).join(", ")),
+  return h("li", {}, h(".grow", {}, h("strong", {}, j.name), !ended && !j.filing && h(".bar", { role: "progressbar", "aria-valuenow": Math.round(part), "aria-label": "Progress" }, h("i", { width: part + "%", class: ["verifying", "repairing", "unpacking"].includes(j.state) ? "go" : "" })),
+      h("p.dim.small.num", {}, j.filing ? "downloaded, not in your series folder yet" : j.state === "done" ? `${size(j.size)}, saved in ${j.result}` : [`${Math.floor(part)}%${busy ? "" : ` of ${size(j.size)}`}`, JOB[j.state], j.lost > 0 && `${one(j.lost, "part")} damaged or missing`].filter(Boolean).join(", ")),
       j.message && h("p.small", { class: j.state === "failed" ? "bad" : "" }, j.message),
       j.state === "failed" && j.place === "Manual downloads" && h("p.dim.small", {}, "You started this one yourself, so nothing else is tried.")),
     h(".row", {}, j.state === "failed" ? [h("button", { onclick: item("retry") }, "Try again"), j.verdict?.state === "broken" && h("button", { onclick: item("force") }, "Download anyway")]

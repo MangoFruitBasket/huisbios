@@ -457,6 +457,36 @@ async def test_unpacked_in_the_series_folder(w):
 
 
 @run
+async def test_removed_while_it_is_being_filed(w):
+    w.browser.rows = [row("Signal.Box.S01E01.1080p.WEB-DL-ONE"), row("Signal.Box.S01E01.720p.WEB-DL-TWO")]
+    id = await add(w, 1006)
+    folder = w.down / "NzbDownloads/TV Downloads/Signal.Box.S01E01.1080p.WEB-DL-ONE"
+    video(folder, "Signal.Box.S01E01.1080p.WEB-DL-ONE.mkv")
+    w.nzb.jobs["job0"].update(state="done")
+    real, seen = files.disk.copy, []
+
+    def copy(source, target, progress):
+        seen.append(w.e.filing())
+        assert w.e.removed("usenet", "job0")            # pressed halfway
+        real(source, target, progress)
+    files.disk.copy, rename = copy, Path.rename
+
+    def other_disk(self, to):
+        if "NzbDownloads" in str(self):
+            raise OSError(18, "other disk")
+        return rename(self, to)
+    Path.rename = other_disk
+    try:
+        await round_(w)
+        await round_(w)
+    finally:
+        files.disk.copy, Path.rename = real, rename
+    assert seen == [{"job0"}] and not have(w, id) and not grabbed(w)          # gone everywhere, and nothing else is looked for
+    assert not [p for p in w.root.rglob("*") if p.is_file()] and not await w.e.queue()
+    assert w.nzb.cleaned == ["Signal.Box.S01E01.1080p.WEB-DL-ONE"] and not w.e.removed("usenet", "job0")
+
+
+@run
 async def test_unknown_videos_go_too(w):
     w.browser.rows = [row("Signal.Box.S01E01-E02.1080p.WEB-DL-GRP", 4000)]
     id = await add(w, 1006)

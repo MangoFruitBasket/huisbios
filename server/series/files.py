@@ -133,7 +133,11 @@ def empty_bin(root: Path) -> None:
             p.rmdir()
 
 
-def bring_in(source: Path, target: Path, root: Path, move: bool) -> None:
+class Stopped(Exception):
+    """The owner removed the download while it was being filed."""
+
+
+def bring_in(source: Path, target: Path, root: Path, move: bool, going=lambda n=0: None) -> None:
     """Copies or moves a file to its place. It only appears there when it is complete."""
     if shutil.disk_usage(root).free < source.stat().st_size + 500 * 1024 * 1024:
         raise ImportProblem("There is not enough space in the series folder.")
@@ -145,7 +149,7 @@ def bring_in(source: Path, target: Path, root: Path, move: bool) -> None:
                 raise OSError
             source.rename(temp)
         except OSError:             # another disk or mapping
-            disk.copy(source, temp)
+            disk.copy(source, temp, going)
             if temp.stat().st_size != source.stat().st_size:
                 raise ImportProblem("The copy was not complete.") from None
             if move:
@@ -156,15 +160,18 @@ def bring_in(source: Path, target: Path, root: Path, move: bool) -> None:
     except OSError as e:
         temp.unlink(missing_ok=True)
         raise ImportProblem(f"The file can't be placed: {e.strerror or e}") from None
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
 
 
-def place(source: Path, series: dict, episodes: list[dict], q: names.Quality, root: Path, move: bool) -> Path:
+def place(source: Path, series: dict, episodes: list[dict], q: names.Quality, root: Path, move: bool, going=lambda n=0: None) -> Path:
     """Gives a video, and its subtitles, their final place. Whatever is there goes to the bin first."""
     folder = root / series["path"]
     target = season_dir(folder, episodes[0]["season"]) / (file_name(series, episodes, q) + source.suffix.lower())
     subs = beside(source)
     fresh = target.with_name(target.stem + ".new" + target.suffix)
-    bring_in(source, fresh, root, move)
+    bring_in(source, fresh, root, move, going)
     # only now that the new file is safely there, the old one makes room
     for e in episodes:
         if e["file"] and (old := root / e["file"]["path"]).exists() and old != fresh:
