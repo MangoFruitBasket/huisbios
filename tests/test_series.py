@@ -411,6 +411,44 @@ async def test_failure_during_a_search(w):
 
 
 @run
+async def test_search_that_could_not_be_done_comes_back(w):
+    """A download fails just after a restart, when the VPN isn't there yet and no indexer can be asked."""
+    w.browser.rows = [row("Signal.Box.S01E01.1080p.WEB-DL-ONE"), row("Signal.Box.S01E01.720p.WEB-DL-TWO")]
+    await add(w, 1006)
+    owed = lambda: w.store.get("series_owed", {})
+    real = Browser.find
+
+    async def nobody(*a):
+        return [], ["The VPN is not connected"]
+    w.browser.find = nobody
+    w.nzb.jobs["job0"].update(state="failed", message="Broken")
+    await round_(w)
+    assert not grabbed(w) and [n for _, n in owed().values()] == [1]
+    await w.e.search_owed()                 # not yet
+    assert not grabbed(w)
+    w.browser.find = lambda *a: real(w.browser, *a)
+    w.e = w.new()                           # also after another restart
+    w.store.put("series_owed", {k: [0, n] for k, (_, n) in owed().items()})
+    await w.e.search_owed()
+    await settle(w.e)
+    assert grabbed(w) == ["Signal.Box.S01E01.720p.WEB-DL-TWO"] and not owed()
+
+
+@run
+async def test_search_cut_off_by_a_stop(w):
+    w.browser.rows = [row("Signal.Box.S01E01.1080p.WEB-DL-ONE"), row("Signal.Box.S01E01.720p.WEB-DL-TWO")]
+    await add(w, 1006)
+    assert not w.store.get("series_owed")
+    w.nzb.jobs["job0"].update(state="failed", message="Broken")
+    w.e.later = lambda work: work.close()       # stopped before the search began
+    await w.e.follow_downloads()
+    w.store.put("series_owed", {k: [0, n] for k, (_, n) in w.store.get("series_owed").items()})
+    w.e = w.new()
+    await w.e.search_owed()
+    assert "Signal.Box.S01E01.720p.WEB-DL-TWO" in grabbed(w)
+
+
+@run
 async def test_started_while_the_list_was_on_its_way(w):
     w.browser.rows = [row("Signal.Box.S01E01.1080p.WEB-DL-ONE")]
     await add(w, 1006)

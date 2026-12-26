@@ -134,6 +134,7 @@ class Job:
         self.stat: "Check | None" = None
         self.probe: "Check | None" = None        # the sample during a download in which parts turn out to be gone
         self.probed = False
+        self.answers: dict[int, int] = {}       # what the servers said about parts they didn't give
         self.bad = 0                  # missing and damaged parts, since the last look at whether it is still worth it
         # the index tells par2 what to expect; the repair files wait until they are needed
         index = [w for w in self.files if w.source.blocks == 0] or sorted((w for w in self.files if w.source.par2), key=lambda w: w.source.size)[:1]
@@ -550,6 +551,8 @@ class Engine:
                 sock.close()
                 sock = None
                 server.open -= 1
+                if server.open:             # the provider goes on counting this one for a moment, and the others can do the work
+                    server.full_until = time.monotonic() + 4
             except (OSError, LoginRefused, ValueError) as e:
                 note.seldom(f"connection {type(e).__name__} {str(e)[:40]}", 10, "connection trouble", server=server.level, error=repr(e)[:300], open=server.open, was_open=bool(sock), allowed=server.connections)
                 if broke := bool(sock):
@@ -704,6 +707,7 @@ class Engine:
                 else:
                     self.miss(seg, None, damaged=True)
             else:
+                w.job.answers[code] = w.job.answers.get(code, 0) + 1
                 self.miss(seg, None, damaged=False)
 
     def miss(self, seg: Segment, c: Check | None, damaged: bool) -> None:
@@ -888,7 +892,7 @@ class Engine:
                 self.fail(job, f"{len(gone)} part{'s are' if len(gone) > 1 else ' is'} gone or damaged so far, which is more than can be repaired. So the download was stopped.")
 
     def fail(self, job: Job, why: str) -> None:
-        note("failed", job=job.id, during=job.state, seconds=round(time.monotonic() - job.began), why=why, done=f"{job.done // 1048576}MB", bad_parts=sum(s > 1 for w in job.files for s in w.state))
+        note("failed", job=job.id, during=job.state, seconds=round(time.monotonic() - job.began), why=why, done=f"{job.done // 1048576}MB", bad_parts=sum(s > 1 for w in job.files for s in w.state), answers=job.answers)
         job.state, job.message, job.ended, job.changed = "failed", why, time.time(), True
 
     # after downloading
@@ -1056,6 +1060,10 @@ class Engine:
                 continue
             before, passed = passed, passed + f["size"]
             w = next((w for w in job.files if w.real_name == target.name), None)
+            if not w and f["hash16k"] and target.exists():          # got its own name before, but a stop came before that was saved
+                w = next((w for w in job.files if w.start == f["hash16k"] and w.real_name and not (job.data / w.real_name).exists()), None)
+                if w:
+                    w.real_name = target.name
             if not w and f["hash16k"]:          # a disguised name
                 for x in job.files:
                     if not x.start and x.real_name and x.state[:1] == b"\1":
@@ -1127,6 +1135,8 @@ class Engine:
                 partly += 1
         if known:
             r.set_known_blocks(known)
+            job.changed = True          # the new names have to survive a restart
+            self.save()
         return f"{whole} files right, {partly} partly, {len(unknown)} to be read" + (f" ({'; '.join(unknown[:4])})" if unknown else "")
 
     @staticmethod
@@ -1239,17 +1249,16 @@ class Engine:
             job.stage = min(99, 100 * moved / total)
             if job not in self.jobs:
                 raise Trouble("Stopped.")
-        for p in loose:
+        for p in loose:         # the originals stay until everything is done, because a restart begins again with them
             target = self.unused(out / p.name)
             try:
-                p.rename(target)
+                os.link(p, target)
             except OSError as e:
-                if e.errno != errno.EXDEV:
+                if e.errno in (errno.ENOSPC, errno.EDQUOT):
                     raise
                 t = time.monotonic()
                 disk.copy(p, target, progress)
                 note("copied, was not in an archive", job=job.id, speed=speed(target.stat().st_size, time.monotonic() - t))
-                p.unlink()
         self.tidy(job, out)
         if not any(p.is_file() for p in out.rglob("*")):
             raise Trouble("There was nothing useful inside.")

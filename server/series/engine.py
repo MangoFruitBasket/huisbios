@@ -74,6 +74,7 @@ class BuiltinSeries(Library):
         self.stopped: set[int] = set()
         self.copied: dict[int, list] = {}     # download → bytes done, total, and three for the speed, while it is being filed
         self.strays: dict[tuple, float] = {}
+        self.next_news = 0.0
         self.watched: dict[int, float] = {}         # when each download was last seen
 
     # ---- settings
@@ -525,6 +526,32 @@ class BuiltinSeries(Library):
         choices = [self.judge(r, every, cache, by_hand, s) for r in seen.values()]
         return sorted(choices, key=lambda c: (c.ok, c.score or (-1,)), reverse=True), list(dict.fromkeys(errors))
 
+    # what still has to be looked for survives a restart, and a moment in which no indexer could be reached
+    def owe(self, ids, tries: int = 0) -> None:
+        """Looked for again after a minute, then two, and at last every hour."""
+        owed = self.store.get("series_owed", {})
+        when = time.time() + min(3600, 60 * 2 ** min(tries, 6))
+        self.store.put("series_owed", owed | {str(i): [when, tries] for i in ids})
+
+    def settled(self, ids) -> None:
+        owed = self.store.get("series_owed", {})
+        if gone := {str(i) for i in ids} & set(owed):
+            self.store.put("series_owed", {k: v for k, v in owed.items() if k not in gone})
+
+    async def search_owed(self) -> None:
+        owed = self.store.get("series_owed", {})
+        due: dict[int, list[int]] = {}
+        for k, (when, _) in owed.items():
+            if when <= time.time():
+                e = self.store.one("SELECT series_id, file FROM episodes WHERE id=?", int(k))
+                if e and not e["file"] and int(k) not in self.under_way():
+                    due.setdefault(e["series_id"], []).append(int(k))
+                else:
+                    self.settled([k])
+        for id, ids in due.items():
+            if id not in self.searching:
+                await self.search(id, only=ids)
+
     async def search(self, id: int, season: int | None = None, only: list[int] | None = None) -> int:
         """Looks for everything that is missing, whole seasons first. Returns how many were taken."""
         if id in self.searching:
@@ -540,6 +567,9 @@ class BuiltinSeries(Library):
                 return [e for e in self.parts(id) if e["monitored"] and e["aired"] and not e["file"] and e["season"] and e["id"] not in busy
                         and (season is None or e["season"] == season) and (only is None or e["id"] in only)]
             todo = due()
+            tries = {int(k): n for k, (_, n) in self.store.get("series_owed", {}).items()}
+            self.owe([e["id"] for e in todo])
+            self.settled(set(only or ()) - {e["id"] for e in todo})
             for n in sorted({e["season"] for e in todo}):
                 eps = self.parts(id)
                 part, all_ = [e for e in todo if e["season"] == n], [e for e in eps if e["season"] == n]
@@ -550,11 +580,18 @@ class BuiltinSeries(Library):
                 choices, errors = await self.look(s, self.parts(id), [e], whole=False)
                 got = await self.best(choices)
                 taken += got
+                if errors and not choices or not got and any(c.ok for c in choices):     # nobody could be asked, or a downloader is still starting
+                    self.owe([e["id"]], tries.get(e["id"], 0) + 1)
+                    if not tries.get(e["id"]):
+                        self.note(s["title"], f"S{e['season']:02}E{e['number']:02} is tried again later", " ".join(errors) or "The downloader didn't take it.")
+                    continue
+                self.settled([e["id"]])
                 self.store.run("UPDATE episodes SET searched=? WHERE id=?", time.time(), e["id"])
                 if not got:
                     why = choices[0].why[0] if choices and choices[0].why else "Nothing was found."
                     self.note(s["title"], f"Nothing suitable for S{e['season']:02}E{e['number']:02}", " ".join([f"{len(choices)} results. Best: {choices[0].row['title']}. {why}" if choices else why, *errors]))
                 await asyncio.sleep(1)
+            self.settled({e["id"] for e in todo} & set(self.under_way()))        # taken as a whole season
         finally:
             self.searching.discard(id)
             if rest := self.again.pop(id, None):
@@ -707,6 +744,7 @@ class BuiltinSeries(Library):
         self.store.run("DELETE FROM grabs WHERE id=?", g["id"])
         self.note(self.one(g["series_id"])["title"], "Download failed" + (", looking for another" if self.mode == "on" else ""), f"{g['release']}: {why}")
         if self.mode == "on":
+            self.owe(json.loads(g["episodes"]))
             self.later(self.search(g["series_id"], only=json.loads(g["episodes"])))
 
     async def bring_in(self, g: dict, source: Path, move: bool) -> None:
@@ -727,6 +765,7 @@ class BuiltinSeries(Library):
         if missed:              # otherwise the same incomplete one would be chosen again
             self.refuse(g, "It didn't hold every episode it promised.")
             if self.mode == "on":
+                self.owe(missed)
                 self.later(self.search(s["id"], only=missed))
         self.note(s["title"], f"Filed {count} episode{'s' if count != 1 else ''}" if count else "Not filed: what you have is as good",
                   g["release"] + (f". Not an episode that was asked for: {', '.join(extra[:5])}" if extra else ""))
@@ -819,7 +858,10 @@ class BuiltinSeries(Library):
     # ---- everything that happens by itself
     async def news(self) -> None:
         """The latest uploads of all indexers, held against what is wanted."""
-        rows, _ = await self.find("")
+        rows, errors = await self.find("")
+        if errors and not rows:
+            self.next_news = time.monotonic() + 60          # nobody could be asked
+            return
         every, cache, good = self.every(), {}, {}
         for r in rows:
             c = self.judge(r, every, cache)
@@ -859,7 +901,10 @@ class BuiltinSeries(Library):
 
     async def keep(self) -> None:
         self.store.run("UPDATE grabs SET state='downloading' WHERE state='importing'")
-        news = upkeep = strays = 0.0
+        upkeep = strays = owed = 0.0
+        if self.store.get("series_owed") is None:           # before this was remembered, a restart could lose a search
+            self.store.put("series_owed", {})
+            self.owe([r["id"] for r in self.store.all("SELECT e.id FROM episodes e JOIN series s ON s.id=e.series_id WHERE e.monitored AND s.monitored AND e.file IS NULL AND e.season>0 AND e.searched > ?", time.time() - 2 * 86400)])
         while True:
             try:
                 # what was started before a switch back to Sonarr is still finished and cleared
@@ -868,9 +913,12 @@ class BuiltinSeries(Library):
                 if self.mode == "on" and time.monotonic() > strays:
                     strays = time.monotonic() + STRAY / 2
                     await self.find_strays()
+                if self.mode == "on" and time.monotonic() > owed:
+                    owed = time.monotonic() + 30
+                    self.later(self.search_owed())
                 if self.mode != "off":
-                    if time.monotonic() > news:
-                        news = time.monotonic() + QUARTER
+                    if time.monotonic() > self.next_news:
+                        self.next_news = time.monotonic() + QUARTER
                         self.later(self.news())
                     if time.monotonic() > upkeep:
                         upkeep = time.monotonic() + QUARTER * 2

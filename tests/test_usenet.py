@@ -520,6 +520,53 @@ def test_restart_keeps_what_was_checked(world, tmp_path, monkeypatch, end, hidde
     second.close()
 
 
+def test_stopped_while_unpacking(world, tmp_path, monkeypatch):
+    """Episodes without an archive, some of them already copied: after the restart nothing is read again or rebuilt."""
+    from server.usenet import engine as module
+    read, whole = watch_reading(monkeypatch)
+    root, series, up = tmp_path / "root", Path(tempfile.mkdtemp(dir="/dev/shm")), tmp_path / "up"
+    root.mkdir(), up.mkdir()
+    videos = {f"Show.S01E0{n}.mkv": random.Random(n).randbytes(900_000) for n in (1, 2, 3)}
+    for name, content in videos.items():
+        (up / name).write_bytes(content)
+    subprocess.run(["par2", "create", "-q", "-q", "-r20", "-s20000", "set.par2", *videos], cwd=up, check=True, capture_output=True)
+    files = sorted(up.iterdir())
+    data = post([world.main], files, names={f.name: random.Random(f.name).randbytes(16).hex() for f in files}, subjects=False)
+    first, real, copied, go = Engine(root, series), module.disk.copy, threading.Event(), threading.Event()
+
+    def copy(a, b, progress):
+        if copied.is_set():
+            go.wait(20)
+            raise module.Trouble("Stopped.")
+        real(a, b, progress)
+        copied.set()
+    monkeypatch.setattr(module.disk, "copy", copy)
+    try:
+        first.set_servers([LOGIN])
+        id = first.add(data, "Show S01", "series")
+        assert copied.wait(20)
+        time.sleep(.2)
+        first.stopping = True
+        go.set()
+        first.close()
+        monkeypatch.setattr(module.disk, "copy", real)
+        # also when the new names weren't saved, as in earlier versions
+        job = first.store / id / "job.json"
+        body = json.loads(job.read_text())
+        assert {f["name"] for f in body["files"]} >= set(videos)
+        for f in body["files"]:
+            f["name"] = "x" + f["name"]
+        job.write_text(json.dumps(body))
+        second = Engine(root, series)
+        second.set_servers([LOGIN])
+        j = finish(second, id)
+        assert j["state"] == "done" and {p.name: p.read_bytes() for p in (series / j["result"]).iterdir()} == videos, j
+        assert whole == [0, 0] and not sum(read), (whole, read)
+        second.close()
+    finally:
+        shutil.rmtree(series)
+
+
 def test_reading_goes_on_after_a_restart(world, tmp_path, monkeypatch):
     """One large disguised file about which nothing is known any more: the update that stopped the check doesn't undo it."""
     from server.usenet import engine as module
