@@ -13,6 +13,7 @@
 .top { width: 100%; } .mast > button { justify-self: end; }
 .in-app .mast { grid-template-columns: minmax(0, 34rem) 1fr; }
 .halves { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 0 2.5rem; }
+form.row { align-items: end; } form.row > .grow { flex-basis: 14rem; }
 
 /* The week as a cinema programme: day on the left, what plays on the right */
 .programme { display: grid; grid-template-columns: minmax(6rem, max-content) 1fr; margin: 0; }
