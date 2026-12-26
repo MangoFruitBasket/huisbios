@@ -262,3 +262,32 @@ def test_stopped_while_moving(manual, monkeypatch, stopped):
     again = manual.start()
     manual.until(again, lambda: Path(again.find(h).status().save_path) == manual.folder and not again.moving and again.describe(again.find(h))["state"] == "seeding")
     assert manual.whole(manual.folder) and not stage.exists() and Path(again.find(h).status().save_path) == manual.folder
+
+
+def test_left_behind(manual, tmp_path, monkeypatch):
+    """Only downloads for series that no torrent knows are cleared, and only after a day."""
+    far = tmp_path / "series"
+    far.mkdir()
+    monkeypatch.setattr(manual.agent, "SERIES", far)
+    monkeypatch.setattr(manual.agent, "MANUAL", tmp_path / "none")
+    c = manual.start()
+    h, mine = manual.add(c, "Show", "series"), manual.add(c, "Holiday", "manual")
+    tv, shared = manual.agent.ROOT / "TV Downloads", far / manual.agent.SHARED
+    assert Path(c.find(h).status().save_path) == shared
+    shutil.rmtree(tv / "Show")
+    for folder in (shared / "Show", shared / "Gone", tv / "Gone too", manual.old / "Not in the list"):
+        folder.mkdir(parents=True)
+        (folder / "x.mkv").write_bytes(b"x" * 1000)
+    (shared / f".{h}.parts").write_bytes(b"x")
+    assert c.left_behind() == []
+    real = time.time
+    monkeypatch.setattr(time, "time", lambda: real() + 2 * 86400)
+    assert {p.name for p in c.left_behind()} == {"Gone", "Gone too"}
+    c.unread = True
+    assert c.left_behind() == []
+    c.unread = False
+    assert {x["name"]: x["size"] for x in manual.agent.clear(c.left_behind())} == {"Gone": 1000, "Gone too": 1000}
+    assert (shared / "Show/x.mkv").exists() and (manual.old / "Not in the list/x.mkv").exists() and (shared / f".{h}.parts").exists() and mine
+    # a damaged record: nothing is cleared until the start after that
+    (manual.agent.STATE / f"{'a' * 40}.resume").write_bytes(b"nonsense")
+    assert manual.start().unread and not manual.start().unread

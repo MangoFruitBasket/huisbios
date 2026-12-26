@@ -121,8 +121,13 @@ class Hub:
         async def client():
             d = self.use("downloader")
             status, rows = await asyncio.gather(d.status(), d.downloads())
-            return {"status": status, "rows": rows}
-        down, *queues = await asyncio.gather(outcome(client), *(outcome(lambda k=k: self.queue(k)) for k in KINDS))
+            return {"status": status, "rows": rows, "client": d.label}
+        async def ours(d):
+            status, rows = await asyncio.gather(d.status(), d.downloads())
+            return {"status": status, "rows": rows, "client": d.label}
+        own = self.own_downloaders()
+        down, *rest = await asyncio.gather(outcome(client), *(outcome(lambda d=d: ours(d)) for d in own), *(outcome(lambda k=k: self.queue(k)) for k in KINDS))
+        mine, queues = rest[:len(own)], rest[len(own):]
         groups: dict[str, dict] = {}
         for kind, q in zip(KINDS, queues):
             for item in q.get("data", []):
@@ -136,12 +141,45 @@ class Hub:
         for d in (down.get("data") or {}).get("rows", []):
             g = groups.pop((d.link or "").lower(), None) or {}
             rows.append({"id": d.id, "release": d.name, "size": d.size, "left": d.left, "state": d.state,
-                         "detail": d.detail, "labels": g.get("labels", []), "problems": g.get("problems", []),
+                         "client": down["data"]["client"], "detail": d.detail, "labels": g.get("labels", []), "problems": g.get("problems", []),
                          "kind": g.get("kind"), "queue_id": g.get("queue_id")})
         rows += [{"id": None, "detail": g["client"] or "", **g} for g in groups.values()]
+        # what you added yourself on the NZB and Torrents pages; downloads for series are in the list already
+        listed = self.own_series.jobs_listed() if self.built_in("series") else set()
+        for m in mine:
+            rows += [{"id": None, "own": True, "release": d.name, "size": d.size, "left": d.left, "state": d.state, "client": m["data"]["client"], "detail": m["data"]["client"],
+                      "labels": [], "problems": [d.detail] if d.detail else [], "kind": None, "queue_id": None} for d in (m["data"]["rows"] if m["ok"] else []) if d.id not in listed]
         return {"ok": down["ok"], "error": down.get("error"), "connected": down.get("connected", True),
-                "status": (down.get("data") or {}).get("status"), "rows": rows,
-                "errors": [q["error"] for q in queues if not q["ok"] and q["connected"]]}
+                "status": self.together([x["data"]["status"] for x in (down, *mine) if x["ok"]]), "rows": rows,
+                "errors": [q["error"] for q in (*mine, *queues) if not q["ok"] and q["connected"]]}
+
+    def own_downloaders(self) -> list:
+        """The NZB and torrent downloaders of Thuisbios itself, when they can work."""
+        return [d for d in (self.live.get("usenet"), self.live.get("torrents")) if d and d.ready]
+
+    @staticmethod
+    def together(all_: list[dict]) -> dict | None:
+        if not all_:
+            return None
+        busy = [s for s in all_ if s["left"] > 0] or all_
+        limits = {s["limit"] for s in all_}
+        return {"speed": sum(s["speed"] for s in all_), "left": sum(s["left"] for s in all_), "paused": all(s["paused"] for s in busy), "some_paused": any(s["paused"] for s in all_),
+                "limit": limits.pop() if len(limits) == 1 else None, "free": next((s["free"] for s in all_ if s["free"]), 0), "downloaders": len(all_)}
+
+    async def every_downloader(self, work) -> None:
+        """Pause, resume or limit everything on the Downloads page. One that fails doesn't hold up the others."""
+        own = self.own_downloaders()
+        todo = [self.use("downloader")] if self.config("downloader") or not own else []
+        failed = [r["error"] for r in await asyncio.gather(*(outcome(lambda d=d: work(d)) for d in todo + own)) if not r["ok"]]
+        if failed:
+            raise ConnectorError(" ".join(failed))
+
+    async def elsewhere(self) -> dict | None:
+        """What downloaders of your own are busy with, or have ready for Radarr or Sonarr. The NZB page only has what Thuisbios downloads itself."""
+        async def look():
+            rows = [r for r in (await self.downloads())["rows"] if r.get("client") not in (None, "", "NZB", "Torrents")]
+            return {"client": " and ".join(sorted({r["client"] for r in rows})), "count": len(rows)} if rows else None
+        return await self.cached("elsewhere", 10, look)
 
     async def calendar(self, days: int, back: int = 0) -> dict:
         now = datetime.now(timezone.utc)

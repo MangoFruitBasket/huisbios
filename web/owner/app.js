@@ -12,6 +12,7 @@ const EXTRA = ["missing", "downloads", "indexers", "settings"];      // behind M
 let me, turn = 0, poll, libKind = "series";
 
 const size = b => { if (!b) return "0 GB"; const u = ["B", "KB", "MB", "GB", "TB"]; const i = Math.min(4, Math.floor(Math.log(b) / Math.log(1024))); return `${(b / 1024 ** i).toFixed(i > 2 && b / 1024 ** i < 100 ? 1 : 0)} ${u[i]}`; };
+const pace = b => b >= 1 ? `${size(b)}/s` : "0 MB/s";
 const stateOf = s => h("span.state", { class: s }, STATE[s] ?? s);
 const date = (d, o = { day: "numeric", month: "short", year: "numeric" }) => new Date(d).toLocaleDateString("en-GB", o);
 const one = (n, a, b = a + "s") => `${n} ${n === 1 ? a : b}`;
@@ -107,7 +108,7 @@ const views = {
       h("section", {}, programme(o.calendar)),
       waiting.length > 0 && h("section", {}, h("h2", {}, one(waiting.length, "request") + " waiting"), h(".stack", {}, waiting.slice(0, 3).map(ticket)), waiting.length > 3 && h("p", {}, h("a", { href: "#requests" }, "See all requests"))),
       h(".halves", {},
-        h("section", {}, h("h2", {}, "Downloading"), s && h("p.dim", {}, s.paused ? "Paused" : `${size(s.speed)}/s, ${size(s.left)} to go`),
+        h("section", {}, h("h2", {}, "Downloading"), s && h("p.dim", {}, s.paused ? "Paused" : `${pace(s.speed)}, ${size(s.left)} to go`),
           active.length ? h("ul.list", {}, active.map(r => download(r, false))) : h("p.dim", {}, "Nothing is downloading.")),
         h("section", {}, h("h2", {}, "Server"),
           h("ul.list", {}, Object.entries(o.libraries).filter(([, v]) => v).map(([k, v]) => h("li", {}, h("span.grow", {}, `${v.count} ${k === "film" ? "films" : "series"}`), h("span.num.dim", {}, size(v.size)))),
@@ -155,13 +156,15 @@ const views = {
   async downloads() {
     const [d, past] = await Promise.all([api("GET", "downloads"), api("GET", "downloads/history").catch(() => [])]), s = d.status;
     const act2 = (path, body) => act(async () => { await api("POST", path, body); show(); });
-    const speeds = [0, 5, 10, 25, 50, 100], now = s ? s.limit / 1024 : 0;
-    if (s && !speeds.includes(now)) speeds.push(now);
+    const speeds = [0, 5, 10, 25, 50, 100], now = s && s.limit != null ? s.limit / 1024 : s ? null : 0;
+    if (now != null && !speeds.includes(now)) speeds.push(now);
     return [h(".row.apart", {}, h("h1", {}, "Downloads"), s && h(".row", {},
         h("label.tick", {}, "Limit", h("select", { onchange: async e => { try { await api("POST", "downloads/limit", { kb: Math.round(e.target.value * 1024) }); toast("Limit changed."); } catch (x) { lost(x); } e.target.blur(); } },
-          speeds.sort((a, b) => a - b).map(v => h("option", { value: v, selected: v === now }, v ? `${+v.toFixed(1)} MB/s` : "None")))),
-        h("button.main", { onclick: act2(s.paused ? "downloads/resume" : "downloads/pause") }, s.paused ? "Resume all" : "Pause all"))),
-      h("section", {}, !d.ok && h("p.note", {}, d.error), errors(d.errors), s && h("p.dim.num", {}, s.paused ? `Paused, ${size(s.left)} to go` : `${size(s.speed)}/s, ${size(s.left)} to go`),
+          now == null && h("option", { value: "", selected: true, disabled: true }, "Different"), speeds.sort((a, b) => a - b).map(v => h("option", { value: v, selected: v === now }, v ? `${+v.toFixed(1)} MB/s` : "None")))),
+        h("button.main", { onclick: act2(s.paused ? "downloads/resume" : "downloads/pause") }, s.paused ? "Resume all" : "Pause all"),
+        !s.paused && s.some_paused && h("button", { onclick: act2("downloads/resume") }, "Resume all"))),
+      h("section", {}, !d.ok && (d.connected || !s) && h("p.note", {}, d.error), errors(d.errors), s && h("p.dim.num", {}, s.paused ? `Paused, ${size(s.left)} to go` : `${pace(s.speed)}, ${size(s.left)} to go`),
+        s?.downloaders > 1 && s.limit !== 0 && h("p.dim.small", {}, "The limit counts for each downloader separately."),
         d.rows.length ? h("ul.list", {}, d.rows.map(r => download(r, true))) : h("p.dim", {}, "The queue is empty.")),
       past.length > 0 && h("section", {}, h("h2", {}, "Finished"), h("ul.list", {}, past.map(p => h("li", {}, h(".grow", {}, p.name, h("p.small", { class: p.ok ? "dim" : "bad" }, p.ok ? date(p.date) : `Failed (${(p.status.split("/")[1] ?? p.status).toLowerCase()}), ${date(p.date)}`)), h("span.num.dim", {}, size(p.size))))))];
   },
@@ -171,7 +174,7 @@ const views = {
     const out = [h(".row.apart", {}, h("h1", {}, "Torrents"), on && h(".row", {}, h("button", { onclick: () => limits(list?.status?.settings) }, "Limits"), h("button.main", { onclick: () => newTorrent() }, "Add torrent"))),
       h("section", {}, vpnBox(vpn))];
     if (on) out.push(h("section", {}, h("h2", {}, "Your torrents"), list.error ? h("p.note", {}, list.error) : [
-      h("p.dim.num", {}, `${size(list.status.down)}/s down, ${size(list.status.up)}/s up`),
+      h("p.dim.num", {}, `${pace(list.status.down)} down, ${pace(list.status.up)} up`),
       list.rows.length ? h("ul.list", {}, list.rows.map(torrent)) : h("p.dim", {}, "Nothing here yet. Find something below, or add a link or file.")]));
     // the search box and results stay in place while the rest of the page refreshes
     browser.torrent ??= finder(src, "torrent");
@@ -185,8 +188,9 @@ const views = {
     return [h(".row.apart", {}, h("h1", {}, "NZB"), ready && h(".row", {}, h("button", { onclick: () => nzbLimits(s) }, "Limits"), h("button", { onclick: set({ paused: !s.paused }) }, s.paused ? "Resume all" : "Pause all"), h("button.main", { onclick: () => newNzb() }, "Add NZB"))),
       !ready ? h("section.empty", {}, h("h2", {}, "Add your Usenet provider"), h("p", {}, "Downloads always use SSL, with a checked certificate."), h("button.main", { onclick: () => editServer() }, "Add provider")) : h("section", {},
         s.problem && h("p.note", {}, s.problem), s.servers.filter(x => x.problem).map(x => h("p.note", {}, `${x.host}: ${x.problem}`)),
-        h("p.dim.num", {}, s.paused ? `Paused, ${size(s.left)} to go` : `${size(s.speed)}/s, ${size(s.left)} to go, ${size(s.free)} free`),
-        d.rows.length ? h("ul.list", {}, d.rows.map(nzbJob)) : h("p.dim", {}, "Nothing here yet. Find something below, or add an NZB file.")),
+        h("p.dim.num", {}, s.paused ? `Paused, ${size(s.left)} to go` : `${pace(s.speed)}, ${size(s.left)} to go, ${size(s.free)} free`),
+        d.rows.length ? h("ul.list", {}, d.rows.map(nzbJob)) : h("p.dim", {}, "Nothing here yet. Find something below, or add an NZB file."),
+        d.elsewhere && h("p.dim.small", {}, `${one(d.elsewhere.count, "other download")} in ${d.elsewhere.client}. See `, h("a", { href: "#downloads" }, "Downloads"), ".")),
       browser.usenet];
   },
   async indexers(which) {
@@ -233,6 +237,9 @@ const views = {
       !s.indexers && h("section", {}, h("p.note", {}, "There is no indexer to search yet. Add one under Indexers.")),
       s.stuck.length > 0 && h("section", {}, h("h2", {}, "Downloaded, but not filed yet"), h("p.dim", {}, "Thuisbios tries again every half hour."), h("ul.list", {}, s.stuck.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.title), h("p.small", {}, x.release), h("p.small.bad", {}, x.problem)),
         h(".row", {}, h("button", { onclick: act(async () => { await api("POST", "series/stuck/" + x.id); show(); }) }, "Try again"), h("button", { onclick: act(async () => { await api("POST", `queue/series/${x.id}/drop`, { retry: true }); show(); }, "Looking for another one.") }, "Find another")))))),
+      s.doubles.length > 0 && h("section", {}, h(".row.apart", {}, h("h2", {}, "Double episodes"), h("button", { onclick: () => toBin(s.doubles) }, "Move all to the bin")),
+        h("p.dim", {}, `Thuisbios uses another file for ${s.doubles.length === 1 ? "this episode" : "these episodes"}. The extra files take up ${size(s.doubles.reduce((n, x) => n + x.size, 0))}. Check the names first: a special version you want to keep can be in here too.`),
+        h("details", {}, h("summary", {}, one(s.doubles.length, "extra file")), h("ul.list", {}, s.doubles.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.title), h("p.small", {}, `Extra: ${x.path.split("/").pop()} (${size(x.size)})`), h("p.small.dim", {}, `In use: ${x.keep.split("/").pop()}`)), h("button", { onclick: () => toBin([x]) }, "Move to the bin")))))),
       h("section", {}, h(".row.apart", {}, h("h2", {}, one(s.series, "series", "series") + " in Thuisbios"), s.sonarr_known && h("button", { class: s.mode === "off" && !s.series ? "main" : "", disabled: !s.folder || busy, onclick: copy }, s.series ? "Copy new ones from Sonarr" : "Copy list from Sonarr")),
         busy ? h("p", { role: "status" }, `Copying ${c.at} of ${c.total}. You can leave this page.`) : s.sonarr_known && h("p.dim", {}, "Copying only reads from Sonarr. Nothing there changes."),
         c?.skipped.length > 0 && h("details", {}, h("summary", {}, `${c.skipped.length} not copied`), h("ul.list", {}, c.skipped.map(x => h("li", {}, x)))),
@@ -365,6 +372,10 @@ async function setupVpn(s) {
     region.replaceChildren(...all.map(r => h("option", { value: r.id, selected: r.id === want }, r.name + (r.ports ? ", with open port" : ""))));
   } catch (e) { region.replaceChildren(h("option", { value: s.region }, s.region || "Could not load the locations")); if (kind.value === "pia") error.textContent = e.message; }
 }
+const toBin = list => sure(`Move ${one(list.length, "extra file")} to the bin?`, "They stay in the bin for 30 days, and are deleted after that. The files in use stay where they are.", "Move to the bin", async () => {
+  const { moved } = await api("POST", "series/doubles", { paths: list.map(x => x.path) });
+  toast(`${one(moved, "file")} moved to the bin.`); show();
+});
 function torrent(t) {
   const part = t.size ? 100 * t.done / t.size : 0, item = a => act(async () => { await api("POST", `torrents/${t.hash}/${a}`); show(); });
   const stopped = ["paused", "done", "error"].includes(t.state), files = h("input", { type: "checkbox" });
@@ -372,7 +383,7 @@ function torrent(t) {
       h("p.dim.small.num", {}, [`${Math.floor(part)}% of ${size(t.size)}`, t.state, t.down > 0 && `${size(t.down)}/s down`, t.up > 0 && `${size(t.up)}/s up`, `${one(t.seeds, "seed")}, ${one(t.peers, "peer")}`, `ratio ${t.ratio}`, t.moving ? "moving to your folder for manual downloads" : t.kept ? "in your folder for manual downloads" : t.folder && `in ${t.folder}`].filter(Boolean).join(", ")), t.error && h("p.small.bad", {}, t.error)),
     h(".row", {}, h("button", { onclick: item(stopped ? "resume" : "pause") }, stopped ? (t.state === "done" ? "Share again" : "Resume") : "Pause"), t.state === "queued" && h("button", { onclick: item("top") }, "Move to top"),
       t.details && h("button", { onclick: () => pickFiles(t) }, "Files"),
-      h("button.danger", { onclick: () => { const d = modal(h(".stack", {}, h("h2", {}, "Remove this torrent?"), h("p", {}, t.name), h("label.tick", {}, files, "Also delete the files. This can't be undone."),
+      h("button.danger", { onclick: () => { const d = modal(h(".stack", {}, h("h2", {}, "Remove this torrent?"), h("p", {}, t.name), t.own ? h("p.dim", {}, "Its files are deleted too. Episodes that are already in your library stay.") : h("label.tick", {}, files, "Also delete the files. This can't be undone."),
         h(".row", {}, h("button.danger", { onclick: act(async () => { await api("DELETE", `torrents/${t.hash}?files=${files.checked}`); d.close(); show(); }, "Torrent removed.") }, "Remove"), h("button", { onclick: () => d.close() }, "Cancel")))); } }, "Remove")));
 }
 async function pickFiles(t) {
@@ -505,8 +516,9 @@ function download(r, tools) {
   const label = r.labels.length > 1 ? `${r.labels[0]} and ${r.labels.length - 1} more` : r.labels[0];
   return h("li", {}, h(".grow", {}, h("strong", {}, label ?? r.release), label && h("p.dim.small", {}, r.release),
       h(".bar", { role: "progressbar", "aria-valuenow": Math.round(part), "aria-label": "Progress" }, h("i", { width: part + "%", class: r.state === "unpacking" ? "go" : "" })),
-      h("p.dim.small.num", {}, `${Math.round(part)}% of ${size(r.size)}, ${r.state}`, r.detail && ` (${r.detail})`), r.problems.map(p => h("p.small.bad", {}, p))),
-    tools && h(".row", {}, r.id != null && r.state !== "unpacking" && [h("button", { onclick: item(r.state === "paused" ? "resume" : "pause") }, r.state === "paused" ? "Resume" : "Pause"), h("button", { onclick: item("top") }, "Move to top")],
+      h("p.dim.small.num", {}, `${Math.round(part)}% of ${size(r.size)}, ${r.state}${r.id != null && r.client ? ` in ${r.client}` : ""}`, r.detail && ` (${r.detail})`), r.problems.map(p => h("p.small.bad", {}, p))),
+    tools && r.own && h("button", { onclick: () => location.hash = r.client === "NZB" ? "nzb" : "torrents" }, `Open ${r.client}`),
+    tools && !r.own && h(".row", {}, r.id != null && r.state !== "unpacking" && [h("button", { onclick: item(r.state === "paused" ? "resume" : "pause") }, r.state === "paused" ? "Resume" : "Pause"), h("button", { onclick: item("top") }, "Move to top")],
       r.queue_id != null && h("button", { onclick: () => sure("Find a different release?", `This removes “${r.release}”, blocks it and searches again.`, "Remove and search again", drop(true)) }, "Try another"),
       h("button.danger", { onclick: () => sure("Remove this download?", r.release, "Remove", r.queue_id != null ? drop(false) : async () => { await api("POST", `downloads/item/${r.id}/delete`); show(); }) }, "Remove")));
 }

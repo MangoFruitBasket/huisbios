@@ -106,6 +106,7 @@ def test_overview_and_downloads(owner):
     assert len(rows) == 3
     assert rows[0]["labels"] == ["The Tide Tables S02E07", "The Tide Tables S02E08"] and rows[0]["id"] == 5
     assert rows[1]["labels"] == [] and rows[2]["id"] is None and rows[2]["problems"]
+    assert rows[0]["client"] == "NZBGet" and owner.get("/api/nzb").json()["elsewhere"]["client"].count("NZBGet") == 1       # the NZB page says where they are
     assert owner.post("/api/downloads/pause").status_code == 200
     assert owner.get("/api/downloads").json()["status"]["paused"] is True
     owner.post("/api/downloads/resume")
@@ -419,6 +420,20 @@ def test_nzb(owner, world, tmp_path):
             break
         time.sleep(.1)
     assert job["state"] == "done", job
+    # Downloads counts this downloader too, next to NZBGet, and its buttons work for both
+    line = lambda: owner.get("/api/downloads").json()
+    before = line()
+    other = owner.get("/api/nzb").json()["status"]
+    assert before["status"]["downloaders"] == 2 and before["status"]["left"] > other["left"] == 0 and before["status"]["limit"] is None
+    assert owner.post("/api/downloads/pause").status_code == 200 and owner.get("/api/nzb").json()["status"]["paused"]
+    waiting = owner.post("/api/nzb", json={"file": base64.b64encode(nzb).decode(), "name": "Waiting Story"}).json()["id"]
+    now, mine = line(), next(j for j in owner.get("/api/nzb").json()["rows"] if j["id"] == waiting)
+    assert now["status"]["paused"] and now["status"]["left"] == before["status"]["left"] + mine["size"] > before["status"]["left"]
+    assert [(r["release"], r["own"], r["client"]) for r in now["rows"] if r.get("own")] == [("Waiting Story", True, "NZB")]
+    assert owner.delete(f"/api/nzb/{waiting}").status_code == 200
+    assert owner.post("/api/downloads/limit", json={"kb": 5120}).status_code == 200 and line()["status"]["limit"] == 5120 == owner.get("/api/nzb").json()["status"]["limit_kb"]
+    assert owner.post("/api/downloads/limit", json={"kb": 0}).status_code == 200 and owner.post("/api/downloads/resume").status_code == 200
+    assert not line()["status"]["paused"] and not owner.get("/api/nzb").json()["status"]["paused"]
     assert (Path(world["DOWNLOADS"]) / "NzbDownloads/Manual downloads/A Tide Story/story.txt").read_bytes() == content
     assert owner.delete(f"/api/nzb/{id}").status_code == 200 and owner.get("/api/nzb").json()["rows"] == []
     assert owner.put("/api/nzb/settings", json={"paused": True}).status_code == 200 and owner.get("/api/nzb").json()["status"]["paused"]
@@ -488,6 +503,11 @@ def test_series_without_sonarr(owner, world):
     own = owner.get(f"/api/library/series/{t['id']}").json()["own"]
     assert (own["profile"], own["wanted_language"]) == (3, "Dutch")
     assert owner.get("/api/series").json()["stalled"] == 12
+    have = next(p for p in root.rglob("*.mkv") if p.is_relative_to(root / "Polder") or "Polder" in str(p))
+    extra = have.with_name("Polder.S01E02.480p.DVDRip-OLD.avi")
+    extra.write_bytes(b"x" * 1000)
+    assert owner.post("/api/series/doubles", json={"paths": [str(have.relative_to(root))]}).json() == {"moved": 0} and have.exists() and owner.get("/api/series").json()["doubles"] == []
+    extra.unlink()
     assert owner.put("/api/series", json={"stalled": 0}).status_code == 422
     assert owner.put("/api/series", json={"stalled": 36}).status_code == 200 and owner.get("/api/series").json()["stalled"] == 36
     assert owner.put("/api/series", json={"share_days": 7}).status_code == 200 and owner.get("/api/series").json()["share_days"] == 7

@@ -113,6 +113,10 @@ def build(engine: Engine | None, key: str) -> FastAPI:
     def add(body: New):
         return {"id": engine.add(content(body.file), body.name, body.place, body.password)}
 
+    @app.post("/sweep")
+    def sweep():
+        return engine.sweep()
+
     @app.post("/check")
     def check(body: New):
         data = content(body.file)
