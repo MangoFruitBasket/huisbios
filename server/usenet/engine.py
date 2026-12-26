@@ -264,7 +264,7 @@ class Engine:
         self.checks: list[Check] = []
         self.servers: list[Server] = []
         self.configured = self.paused = self.stopping = False
-        self.limit, self.precheck, self.problem = 0, True, ""
+        self.limit, self.precheck, self.problem = 0, False, ""
         self.speed, self.counted, self.budget = 0.0, 0, 0.0
         self.busy: Job | None = None           # in repair or unpacking; one at a time
         self.child: subprocess.Popen | None = None

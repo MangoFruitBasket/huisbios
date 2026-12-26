@@ -25,6 +25,7 @@ def world(tmp_path_factory):
     w.folder, w.main, w.spare = folder, News(folder, 25563), News(folder, 25564)
     w.plain = News(folder, 25565, secure=False)
     w.engine = Engine(folder / "NzbDownloads") if (folder / "NzbDownloads").mkdir() is None else None
+    w.engine.precheck = True            # off unless you choose it; most tests here are about both
     w.engine.set_servers([LOGIN])
     w.video = random.Random(1).randbytes(3_000_000)
     yield w
@@ -141,6 +142,29 @@ def test_broken_is_not_downloaded(world, tmp_path):
     j = finish(world.engine, id)
     assert j["state"] == "done" and result(world.engine, j) == {"film.mkv": world.video}, j
     assert sum(1 for w, _ in world.main.asked if w == "BODY") < 25
+
+
+def test_without_a_check_beforehand(world, tmp_path, monkeypatch):
+    from server.usenet.client import Usenet
+    e = world.engine
+    monkeypatch.setattr(e, "precheck", False)
+    files = upload(world, tmp_path, rar=("-v200k",), par2=("-r5", "-s20000"))
+    asked = lambda what: sum(w == what for w, _ in world.main.asked)
+    world.main.asked.clear()
+    assert finish(e, e.add(post([world.main], files), "Straight away", "manual"))["state"] == "done" and not asked("STAT")
+    gone = [(f.name, p) for f in files[:6] if f.suffix == ".rar" for p in (1, 2)]
+    data = post([world.main], files, missing=gone)
+    world.main.asked.clear()
+    world.main.delay = .02
+    j = finish(e, e.add(data, "Bad", "manual"))
+    world.main.delay = 0
+    assert j["state"] == "failed" and "was stopped" in j["message"] and not asked("STAT")
+    assert asked("BODY") < sum(len(f.segments) for f in nzbfile.parse(data).files if not f.par2)        # it didn't go on to the end
+    # who had saved the old setting gets it off once, and can turn it on again
+    store = type("S", (dict,), {"put": dict.__setitem__})({"usenet_settings": {"precheck": True, "limit_kb": 5}})
+    assert Usenet(store).settings() == {"limit_kb": 5, "precheck": False, "paused": False}
+    store.put("usenet_settings", {"precheck": True})
+    assert Usenet(store).settings()["precheck"] is True
 
 
 def test_sample_first(world, tmp_path, monkeypatch):

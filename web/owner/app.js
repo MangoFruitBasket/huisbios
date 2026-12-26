@@ -424,7 +424,7 @@ function newNzb(found) {
 function nzbLimits(s) {
   const speed = h("input", { type: "number", min: 0, step: "any", value: s.limit_kb / 1024 }), pre = h("input", { type: "checkbox", checked: s.precheck });
   const d = modal(h("form.stack", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "nzb/settings", { limit_kb: Math.round(speed.value * 1024), precheck: pre.checked }); d.close(); toast("Limits saved."); show(); } catch (x) { lost(x); } } },
-    h("h2", {}, "Limits"), h("label", {}, "Download speed in MB/s (0 means no limit)", speed), h("label.tick", {}, pre, "Check that an NZB is complete before downloading it"), h(".row", {}, h("button.main", {}, "Save limits"), h("button", { type: "button", onclick: () => d.close() }, "Cancel"))));
+    h("h2", {}, "Limits"), h("label", {}, "Download speed in MB/s (0 means no limit)", speed), h("label.tick", {}, pre, "Check a sample of an NZB before downloading it (slower to start)"), h(".row", {}, h("button.main", {}, "Save limits"), h("button", { type: "button", onclick: () => d.close() }, "Cancel"))));
 }
 function editServer(x, index) {
   const f = { host: h("input", { required: true, value: x?.host ?? "", placeholder: "news.example.com", autocomplete: "off" }), port: h("input", { type: "number", required: true, min: 1, max: 65535, value: x?.port ?? 563 }), username: h("input", { value: x?.username ?? "", autocomplete: "off" }),

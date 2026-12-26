@@ -20,12 +20,17 @@ class Usenet:
         self.key = os.environ.get("USENET_KEY") or secrets.token_hex(16)
         self.socket = Path(os.environ.get("USENET_SOCKET") or f"/tmp/huisbios-usenet-{os.getpid()}.sock")
         self.http = httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=str(self.socket)), base_url="http://usenet", timeout=200, headers={"x-key": self.key})
+        # the check beforehand is off since a bad download stops by itself; once, also for who saved the old setting
+        if not store.get("usenet_precheck_off"):
+            if (saved := store.get("usenet_settings")) and saved.get("precheck"):
+                store.put("usenet_settings", saved | {"precheck": False})
+            store.put("usenet_precheck_off", True)
 
     def servers(self) -> list[dict]:
         return self.store.get("usenet_servers", [])
 
     def settings(self) -> dict:
-        return {"limit_kb": 0, "precheck": True, "paused": False} | self.store.get("usenet_settings", {})
+        return {"limit_kb": 0, "precheck": False, "paused": False} | self.store.get("usenet_settings", {})
 
     async def send(self, method: str, path: str, **kw):
         try:
