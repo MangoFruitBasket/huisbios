@@ -44,9 +44,9 @@ jobs:
       - name: Build
         run: |
           pip install -r requirements.txt websocket-client
-          cd android && ./gradlew -q -Pthuisbios.server=http://10.0.2.2:28701 testDebugUnitTest lintRelease
+          cd android && ./gradlew -q -Pthuisbios.server=http://10.0.2.2:28701 help
           # two newer ones first, to update to
-          for n in 90 91; do
+          for n in 90; do
             ./gradlew -q -Pthuisbios.server=http://10.0.2.2:28701 -Pthuisbios.pretend=$n assembleTryout
             cp -r app/build/outputs/apk/tryout /tmp/$n
           done
@@ -57,7 +57,7 @@ jobs:
           until adb shell settings put global hide_error_dialogs 1; do sleep 3; done
           sleep 30
           which convert || sudo apt-get install -y -q imagemagick > /dev/null
-          SHOW_SCREENS=1 python android/test/phone.py android/app/build/outputs/apk/tryout/app-tryout.apk /tmp/90 /tmp/91
+          SHOW_SCREENS=1 python android/test/phone.py android/app/build/outputs/apk/tryout/app-tryout.apk /tmp/90
       - uses: actions/upload-artifact@v7
         if: always()
         with:

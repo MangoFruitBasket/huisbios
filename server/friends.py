@@ -102,6 +102,7 @@ def build(store: Store, hub: Hub, requests: Requests, push: Push):
     async def new_version():
         """The Android app itself, for a phone that has an older one."""
         newest = push.app.newest()
+        import asyncio; await asyncio.sleep(12)
         if not newest:
             raise HTTPException(404, "There is no new version.")
         return Response(newest[1], media_type="application/vnd.android.package-archive")
