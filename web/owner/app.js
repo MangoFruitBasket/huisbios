@@ -191,7 +191,7 @@ const views = {
         s.problem && h("p.note", {}, S(s.problem)), s.servers.filter(x => x.problem).map(x => h("p.note", {}, `${x.host}: ${S(x.problem)}`)),
         h("p.dim.num", {}, s.paused ? T`Paused, ${size(s.left)} to go` : T`${pace(s.speed)}, ${size(s.left)} to go, ${size(s.free)} free`),
         d.rows.length ? h("ul.list", {}, d.rows.map(nzbJob)) : h("p.dim", {}, T("Nothing here yet. Find something below, or add an NZB file.")),
-        d.elsewhere && h("p.dim.small", {}, T`${one(d.elsewhere.count, "other download")} in ${d.elsewhere.client}. See `, h("a", { href: "#downloads" }, T("Downloads")), ".")),
+        d.elsewhere && h("p.dim.small", {}, T`${one(d.elsewhere.count, "other download")} in ${d.elsewhere.client.split(" and ").join(T(" and "))}. See `, h("a", { href: "#downloads" }, T("Downloads")), ".")),
       browser.usenet];
   },
   async indexers(which) {
