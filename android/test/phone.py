@@ -147,8 +147,9 @@ def run(folder):
 
     # an invitation: the app is one of the choices for the link, and shows the sign-up, also when it was open already
     code = lambda: ok(owner.post("/api/friends/invite", json={}))["code"]
-    shell(f"pm set-app-links --package {APP} 1 10.0.2.2")
-    assert APP in shell("pm resolve-activity --brief -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d 'https://10.0.2.2/#invite=x'"), "links don't go to the app"
+    shell(f"pm set-app-links --package {APP} 1 thuisbios.example.com")       # what Android does by itself once the server confirms it
+    goes = shell("pm resolve-activity --brief -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d 'https://thuisbios.example.com/#invite=x'")
+    assert APP in goes, goes + shell(f"pm get-app-links {APP}")
     tapped = lambda c: shell(f"am start -W -n {APP}/.MainActivity -a android.intent.action.VIEW -d '{FRIENDS.replace('127.0.0.1', '10.0.2.2')}/#invite={c}'")
     signup = lambda c: lambda: js(28701, "location.hash") == f"#invite={c}" and js(28701, "document.querySelector('.gate input[type=password]').autocomplete") == "new-password"
     first, second = code(), code()

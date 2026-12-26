@@ -17,6 +17,7 @@ android {
         versionName = "1.3"
         buildConfigField("String", "SERVER", "\"$server\"")
         manifestPlaceholders["host"] = server.substringAfter("://").substringBefore("/").substringBefore(":")
+            .let { if (it == "10.0.2.2") "thuisbios.example.com" else it }      // Android only links names to an app, not numbers
     }
     buildFeatures { buildConfig = true }
     signingConfigs {
