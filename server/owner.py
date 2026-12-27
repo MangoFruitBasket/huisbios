@@ -837,7 +837,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
             app_ = {"ok": False}
         count = {r["what"]: r["n"] for r in store.all("SELECT what, COUNT(*) n FROM film_log WHERE trial=1 GROUP BY what")}
         rows = {r["keeper"]: r["n"] for r in store.all("SELECT keeper, COUNT(*) n FROM films GROUP BY keeper")}
-        return {"mode": s.mode, "folder": s.root.is_dir() and os.access(s.root, os.W_OK | os.X_OK), "key": bool(s.info.key), "radarr": app_["ok"], "radarr_known": bool(hub.config("film")), "indexers": any(x["on"] for x in browser.indexers()),
+        return {"mode": s.mode, "folder": s.root.is_dir() and os.access(s.root, os.W_OK | os.X_OK), "key": bool(s.info.key), "radarr": app_["ok"], "radarr_known": bool(hub.config("film")), "both": await hub.in_both("film") if s.mode == "on" else [], "indexers": any(x["on"] for x in browser.indexers()),
                 "own": rows.get("", 0), "copied": rows.get("radarr", 0), "copying": s.copying, "profile": store.get("film_profile", film_choose.STANDARD), "profiles": s.profiles(), "order": s.order(), "standard_order": film_choose.ORDER,
                 "sizes": s.largest(), "standard_sizes": film_choose.LARGEST,
                 "compared": {"same": count.get("Same choice as Radarr", 0), "other": count.get("Another choice than Radarr", 0), "only": count.get("Only Radarr took this", 0)},
@@ -872,7 +872,8 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
 
     @app.get("/api/films/collections/{id}", dependencies=[me])
     async def film_collection(id: int):
-        return await hub.own_films.collection(id)
+        c, outside = await hub.own_films.collection(id), await hub.outside("film")
+        return c | {"parts": [p | {"app": hub.connected("film").label if p["ref"] in outside else None} for p in c["parts"]]}
 
     @app.put("/api/films/collections/{id}", dependencies=[me])
     async def follow_collection(id: int, body: Switch):

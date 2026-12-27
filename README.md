@@ -152,6 +152,9 @@ Huisbios can find, download and file films itself, with the same indexers and do
 5. Switch to Huisbios when you are happy with it, and stop the Radarr container. The films from Radarr come along and
    nothing you have is downloaded again. You can go back at any time.
 
+You can also skip the copy and the trial and switch right away. Then Huisbios only has the films you add there, and Radarr keeps
+running for its own. What is in Radarr is not added or requested again. Copy the list later to move those films over, and stop Radarr then.
+
 For each film you choose the quality, the language, the edition and from when to look for it: the digital release (or the disc,
 whichever is first), the cinema release or right away. A film without a digital or disc date is looked for 90 days after the cinema.
 Recordings from the cinema and 3D are never picked. A better release replaces what you have until the quality you chose is there,

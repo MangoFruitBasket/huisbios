@@ -812,15 +812,26 @@ class BuiltinFilms(Library):
         if on:
             self.later(self.new_parts())
 
+    async def at_theirs(self) -> set[str]:
+        """What Radarr has. When it doesn't answer, what it had the last time, just like Hub.theirs."""
+        if not (radarr := self.radarr()):
+            return set()
+        try:
+            return {t.ref for t in await radarr.titles()}
+        except ConnectorError:
+            return {ref for ref, _ in self.store.get("theirs.film", [])}
+
     async def new_parts(self) -> None:
         """Adds what was announced since the last time."""
+        theirs = None
         for row in self.store.all("SELECT * FROM collections WHERE follow=1 AND keeper='' AND looked < ?", time.time() - DAY):
             c = await self.info.collection(row["id"])
             self.store.run("UPDATE collections SET looked=? WHERE id=?", time.time(), row["id"])
             known = set(json.loads(row["known"]))
             here = {t.ref for t in await self.titles()}
+            theirs = await self.at_theirs() if theirs is None else theirs
             for p in c["parts"] if c else []:
-                if p["tmdb"] in known:
+                if p["tmdb"] in known or f"tmdb:{p['tmdb']}" in theirs:          # what Radarr has, Radarr downloads
                     continue
                 if f"tmdb:{p['tmdb']}" not in here:
                     try:
@@ -969,6 +980,8 @@ class BuiltinFilms(Library):
                     except ConnectorError as e:
                         job["skipped"].append(f"{m['title']}: {e}")
                 await self.copy_collections(radarr, profiles)
+                if self.mode == "on":           # copied after the switch: from now on these are ours as well
+                    await self.take_over(False)
                 self.note("", f"Copied {job['copied']} films from Radarr", "; ".join(job["skipped"]))
             finally:
                 job["ended"] = True

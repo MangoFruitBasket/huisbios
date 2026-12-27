@@ -444,6 +444,38 @@ async def test_collections(w):
 
 
 @run
+async def test_next_to_radarr(w):
+    """Switched on without a copy: Radarr goes on with its own films, until its list is copied later."""
+    w.theirs.add(1, 12, "Copper Sky (2011)", "x")
+    w.theirs.add(2, 15, "Spring Tide")
+    w.theirs.add(3, 10, "Paper Harbour (2019)")
+    w.theirs.queue = [{"id": 9, "movieId": 3, "movie": {"title": "Paper Harbour"}, "title": "x"}]
+    video(w.root / "Copper Sky (2011)/Copper Sky (2011) Bluray-1080p.mkv")
+    await add(w, 13)
+    titles = lambda: sorted(f["title"] for f in w.e.every(mine=True))
+    await w.e.follow(77, True)
+    await settle(w.e)
+    assert titles() == ["Low Tide"]                 # Radarr has the new part already
+    w.theirs.off = True
+    w.store.put("theirs.film", [["tmdb:15", "Spring Tide"]])
+    w.store.run("UPDATE collections SET looked=0")
+    await w.e.new_parts()
+    assert titles() == ["Low Tide"]
+    w.theirs.off = False
+    w.browser.rows += [row("Copper.Sky.2011.1080p.BluRay-GRP"), row("Paper.Harbour.2019.1080p.BluRay-GRP")]
+    await w.e.news()
+    assert taken(w) == []
+    await w.e.copy_from(w.radarr)
+    await settle(w.e)
+    assert titles() == ["Copper Sky", "Low Tide", "Paper Harbour", "Spring Tide"] and w.e.mode == "on"
+    await w.e.news()
+    assert taken(w) == []                           # one is there, and Radarr is still busy with the other
+    w.store.run("UPDATE films SET hold=0")
+    await w.e.news()
+    assert taken(w) == ["Paper.Harbour.2019.1080p.BluRay-GRP"]
+
+
+@run
 async def test_key_and_posters(w):
     with pytest.raises(ConnectorError, match="doesn't accept"):
         await w.e.info.save_key("wrong" * 5)

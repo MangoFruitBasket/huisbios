@@ -275,10 +275,11 @@ const views = {
     const s = await api("GET", "films"), c = s.copying, busy = !!c && !c.ended, all = s.compared.same + s.compared.other + s.compared.only, ready = s.folder && s.key && !busy;
     const put = async (body, text) => { try { await api("PUT", "films", body); toast(text); return true; } catch (x) { lost(x); } };
     const go = (m, text) => async () => { await api("PUT", "films", { mode: m }); show(); return text; };
-    const over = () => sure(T("Let Thuisbios do all your films?"), s.radarr_known ? T("The films from Radarr come along, and nothing you have is downloaded again. Stop the Radarr container right after this, otherwise both download the same films. If you use NZBGet only for films, it can stop as well. You can go back at any time.") : T("Thuisbios looks for the films you add and files them in your films folder."), T("Switch to Thuisbios"), go("on"));
+    const over = () => sure(s.copied ? T("Let Thuisbios do all your films?") : T("Let Thuisbios do your new films?"), s.radarr_known && !s.copied ? T("From now on you only see the films here that you add in Thuisbios, and Thuisbios downloads those. Keep Radarr running: it goes on with the films it has. You can copy those later.") : s.radarr_known ? T("The films from Radarr come along, and nothing you have is downloaded again. Stop the Radarr container right after this, otherwise both download the same films. If you use NZBGet only for films, it can stop as well. You can go back at any time.") : T("Thuisbios looks for the films you add and files them in your films folder."), T("Switch to Thuisbios"), go("on"));
     const stop = () => sure(s.mode === "on" ? T("Go back to Radarr?") : T("Stop the trial?"), T("Radarr has to be running for this. Films that are only in Thuisbios aren't shown or looked for until you start again. Their files stay where they are."), s.mode === "on" ? T("Go back to Radarr") : T("Stop trial"), go("off"));
     const trial = () => sure(T("Start the trial?"), T("From now on Thuisbios downloads the films you add here. Radarr keeps the films it has, and doesn't get new ones from Thuisbios."), T("Start trial"), go("trial", T("The trial has started.")));
-    const copy = act(async () => { await api("POST", "films/copy"); show(); });
+    const fetchList = async () => { await api("POST", "films/copy"); show(); };
+    const copy = s.mode === "on" ? () => sure(T("Move the films from Radarr to Thuisbios?"), T("Thuisbios then does all films that are in Radarr, and nothing you have is downloaded again. Stop the Radarr container as soon as the list is copied, otherwise both download the same films."), T("Copy list from Radarr"), fetchList) : act(fetchList);
     const quality = h("select", { onchange: e => put({ profile: +e.target.value }, T("Quality saved.")) }, s.profiles.map(p => h("option", { value: p.id, selected: p.id === s.profile }, p.name)));
     const key = h("input", { type: "password", autocomplete: "off", required: true, minLength: 20, placeholder: s.key ? T("Saved") : "" }), check = h("button", { class: s.key ? "" : "main" }, T("Test and save"));
     const { wishes, reset } = ranking("films", s);
@@ -290,12 +291,12 @@ const views = {
     const standard = h("button", { type: "button", onclick: () => { for (const [k, x] of sizes) { x.input.value = s.standard_sizes[k]; x.tell(); } sizes[0][1].input.form.requestSubmit(); } }, T("Standard sizes"));
     const state = { on: ["on", T("Thuisbios does your films"), T("It looks for new releases every 15 minutes and files them in your films folder.")],
       trial: ["on", T("Trial: Thuisbios does new films, Radarr keeps its own"), T("What you add here, Thuisbios downloads itself. For the films in Radarr it only notes what it would have chosen.")],
-      off: ["idle", s.radarr_known ? T("Radarr does your films") : T("Not in use"), s.radarr_known ? T("Copy your list first, then start a trial.") : T("Switch to Thuisbios to have films here.")] }[s.mode];
+      off: ["idle", s.radarr_known ? T("Radarr does your films") : T("Not in use"), s.radarr_known ? T("Switch to Thuisbios for new films only, or copy your list first to try it with everything.") : T("Switch to Thuisbios to have films here.")] }[s.mode];
     return [back(), h("h1", {}, TITLES.films),
       h(".vpn", { class: state[0] }, h(".row.apart", {}, h("div", {}, h("h2", {}, state[1]), h("p", {}, state[2])),
           h(".row", {}, s.mode === "off" ? s.radarr_known && h("button", { class: s.copied ? "main" : "", disabled: !ready || !s.copied, onclick: trial }, T("Start trial")) : h("button", { onclick: stop }, s.mode === "on" ? T("Go back to Radarr") : T("Stop trial")),
-            s.mode !== "on" && h("button", { class: s.mode === "trial" || !s.radarr_known ? "main" : "", disabled: !ready, onclick: over }, T("Switch to Thuisbios")))),
-        s.mode === "on" && s.radarr && h("p.bad", {}, T("Radarr is still running. Stop its container, otherwise both download the same films.")),
+            s.mode !== "on" && h("button", { class: s.mode === "trial" || !s.copied ? "main" : "", disabled: !ready, onclick: over }, T("Switch to Thuisbios")))),
+        s.both.length > 0 && h("p.bad", {}, T`These films are in both Thuisbios and Radarr, so both can download them: ${s.both.length > 6 ? T`${s.both.slice(0, 5).join(", ")} and ${s.both.length - 5} more` : s.both.join(", ")}. Stop Radarr, or remove them there or turn off monitoring.`),
         s.mode === "trial" && h("dl.facts", {}, [[T("Same choice"), s.compared.same], [T("Another choice"), s.compared.other], [T("Only Radarr took it"), s.compared.only]].map(([k, v]) => h("div", {}, h("dt", {}, k), h("dd.num", {}, v)))),
         s.mode === "trial" && !all && h("p.small", {}, T("This fills up as Radarr downloads films. That can take a while."))),
       !s.folder && h("section", {}, h("h2", {}, T("Your films folder is missing")), h("p", {}, T("Add this line under volumes in your compose file, with the folder that Radarr uses now in front.")), h("code.link", {}, "- /mnt/user/YOUR-FILMS-FOLDER:/films")),
@@ -303,9 +304,9 @@ const views = {
         h("form.row.filters", { onsubmit: async e => { e.preventDefault(); check.disabled = true; if (await put({ tmdb_key: key.value.trim() }, T("Key works and is saved."))) show(); check.disabled = false; } }, h("label", {}, T("API key"), key), check, h("span", { class: s.key ? "good" : "dim" }, s.key ? T("Connected") : T("Not connected")))),
       !s.indexers && h("section", {}, h("p.note", {}, T("There is no indexer to search yet. Add one under Indexers."))),
       stuck("films", s.stuck),
-      h("section", {}, h(".row.apart", {}, h("h2", {}, T`${one(s.own, "film")} in Thuisbios`), s.radarr_known && s.mode !== "on" && h("button", { class: s.mode === "off" && !s.copied ? "main" : "", disabled: !ready, onclick: copy }, s.copied ? T("Copy new ones from Radarr") : T("Copy list from Radarr"))),
+      h("section", {}, h(".row.apart", {}, h("h2", {}, T`${one(s.own, "film")} in Thuisbios`), s.radarr_known && h("button", { disabled: !ready, onclick: copy }, s.copied || s.mode === "on" && s.both.length ? T("Copy new ones from Radarr") : T("Copy list from Radarr"))),
         s.copied > 0 && h("p", {}, T`${one(s.copied, "film")} copied from Radarr, which still takes care of them.`),
-        busy ? h("p", { role: "status" }, T`Copying ${c.at} of ${c.total}. You can leave this page.`) : s.radarr_known && s.mode !== "on" && h("p.dim", {}, T("Copying only reads from Radarr. Nothing there changes.")),
+        busy ? h("p", { role: "status" }, T`Copying ${c.at} of ${c.total}. You can leave this page.`) : s.radarr_known && h("p.dim", {}, s.mode === "on" && T("Films that are only in Radarr aren't shown here, and Radarr goes on with them. "), T("Copying only reads from Radarr. Nothing there changes.")),
         c?.skipped.length > 0 && h("details", {}, h("summary", {}, T`${c.skipped.length} not copied`), h("ul.list", {}, c.skipped.map(x => h("li", {}, S(x))))),
         s.warnings.length > 0 && h("details", {}, h("summary", {}, T`${s.warnings.length} with a warning`), h("ul.list", {}, s.warnings.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.title), h("p.small.dim", {}, S(x.warning))))))),
         h(".row.filters", {}, h("label", {}, T("Quality for new films"), quality))),
@@ -831,12 +832,12 @@ async function title(kind, id) {
 function collection({ id, title: name }, leave) {
   const box = h("div", {}, h("p.dim", { role: "status" }, T("Loading")));
   const fill = async () => {
-    const c = await api("GET", "films/collections/" + id), missing = c.parts.filter(p => !p.id);
+    const c = await api("GET", "films/collections/" + id), missing = c.parts.filter(p => !p.id && !p.app);
     const put = p => api("POST", "library/film", { ref: p.ref });
     box.replaceChildren(h("label.tick", {}, h("input", { type: "checkbox", checked: c.follow, onchange: async e => { try { await api("PUT", "films/collections/" + id, { on: e.target.checked }); toast(e.target.checked ? T("New parts are added by themselves.") : T("New parts are no longer added.")); await fill(); } catch (x) { lost(x); e.target.checked = !e.target.checked; } } }), T("Follow this collection: add new parts by themselves")),
       missing.length > 1 ? h("button", { onclick: act(async () => { try { for (const p of missing) await put(p); } finally { await fill(); } }, T("All added.")) }, T`Add all ${missing.length} missing`) : "",
       h("ul.list", {}, c.parts.map(p => h("li", {}, h(".grow", {}, h("strong", {}, p.title), h("p.dim.small", {}, p.year ?? T("No date yet"))),
-        p.id ? [stateOf(p.state), h("button.plain", { onclick: () => { leave(); title("film", p.id); } }, T("Open"))] : h("button", { onclick: act(async () => { await put(p); await fill(); }, T`${p.title} added. The search has started.`) }, T("Add"))))));
+        p.id ? [stateOf(p.state), h("button.plain", { onclick: () => { leave(); title("film", p.id); } }, T("Open"))] : p.app ? h("span.state", {}, T`Already in ${p.app}`) : h("button", { onclick: act(async () => { await put(p); await fill(); }, T`${p.title} added. The search has started.`) }, T("Add"))))));
   };
   return h("details", { ontoggle: async e => { if (e.target !== e.currentTarget || !e.target.open) return; try { await fill(); } catch (x) { box.replaceChildren(h("p.note", {}, x.message)); } } }, h("summary", {}, name), box);
 }

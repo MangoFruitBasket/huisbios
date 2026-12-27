@@ -733,7 +733,17 @@ def test_films_without_radarr(owner, world):
     assert put(mode="on").status_code == 200
     mine = {t["title"]: t for t in owner.get("/api/library/film").json()}
     assert set(mine) >= {t["title"] for t in before} and all(t["id"] >= 1_000_000_000 for t in mine.values()) and mine["Copper Sky"]["state"] == "available"
-    assert put(mode="off").status_code == 200 and owner.get("/api/library/film").json() == before
+    assert state()["both"] == sorted(t["title"] for t in before)
+    assert put(mode="off").status_code == 200 and owner.get("/api/library/film").json() == before and state()["both"] == []
+    # switched on without a copy: only what was added here shows, and Radarr's films can't be added again
+    with closing(sqlite3.connect(Path(world["CONFIG_DIR"]) / "huisbios.db")) as db, db:
+        db.execute("DELETE FROM films WHERE keeper='radarr'")
+    assert put(mode="on").status_code == 200 and state()["both"] == [] and state()["copied"] == 0
+    assert {t["ref"] for t in owner.get("/api/library/film").json()}.isdisjoint({t["ref"] for t in before})
+    assert "already in Radarr" in owner.post("/api/library/film", json={"ref": theirs["ref"]}).json()["detail"]
+    assert next(t for t in owner.get("/api/search", params={"q": theirs["title"]}).json()["film"]["data"] if t["ref"] == theirs["ref"])["app"] == "Radarr"
+    assert {p["ref"]: p["app"] for p in owner.get("/api/films/collections/9").json()["parts"]} == {f"tmdb:{n}": "Radarr" if f"tmdb:{n}" in {t["ref"] for t in before} else None for n in (601, 602)}
+    assert put(mode="off").status_code == 200
     assert client(OWNER).get("/api/films").status_code == client(OWNER).get("/api/players").status_code == 401
 
 
