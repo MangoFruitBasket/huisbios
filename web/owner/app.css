@@ -29,6 +29,8 @@ form.row { align-items: end; } form.row > .grow { flex-basis: 14rem; }
 .vpn.on { border-color: var(--go); } .vpn.connecting, .vpn.waiting { border-color: var(--ticket); }
 .vpn.idle { border-color: var(--dim); }
 .facts { display: flex; flex-wrap: wrap; gap: .75rem 2.5rem; margin: 0; } .facts dt { color: var(--dim); font-size: .875rem; } .facts dd { margin: 0; font-weight: 600; }
+.kinds { display: grid; justify-content: start; gap: 1rem; }
+.kinds .chosen { background: var(--screen); border-color: var(--screen); color: var(--night); }
 .filters select { width: auto; }
 .filters input { width: 14rem; }
 .release { width: 100%; }
@@ -58,6 +60,7 @@ code.link { display: block; background: var(--night); padding: .75rem; border-ra
   .side nav a { font-size: .75rem; justify-content: center; padding: .9rem 0; position: relative; }
   .side .count { position: absolute; top: 0; right: .25rem; font-size: .7rem; line-height: 1.1rem; min-width: 1.1rem; padding: 0 .25rem; }
   .page { padding-bottom: 7rem; }
+  .kinds { display: flex; justify-content: space-between; }
   .programme { grid-template-columns: 1fr; }
   .programme dt { padding-bottom: 0; } .programme dt span { display: inline; margin-left: .5rem; }
   .programme dd { border-top: 0; }

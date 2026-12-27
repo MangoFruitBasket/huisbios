@@ -78,13 +78,19 @@ function frame() {
     h("button.plain", { onclick: async () => { await leave(); } }, T("Log out"))),
   h(".frame", {},
     h("aside.side", {},
-      h("nav", { "aria-label": T("Main") }, Object.entries(PAGES).map(([k, v]) => [h("a", { href: "#" + k, class: EXTRA.includes(k) ? "extra" : "" }, v),
+      h("nav", { "aria-label": T("Main") }, Object.entries(PAGES).map(([k, v]) => [h("a", { href: "#" + k, class: EXTRA.includes(k) ? "extra" : "", onclick: () => input.value = "" }, v),
         k === "indexers" && Object.entries(NZB).map(([p, l]) => h("a.sub.extra", { href: "#indexers/" + p }, l))]),
         h("button.more", { "aria-expanded": "false", onclick: e => e.currentTarget.setAttribute("aria-expanded", String($(".side nav").classList.toggle("open"))) }, T("More")),
         me.version && h("p.version", {}, T`Version ${me.version}`))),
     h(".page", {},
       // a form that someone is filling in isn't drawn again
       h("main", { id: "main", oninput: e => e.target.form?.setAttribute("data-touched", ""), onsubmit: e => e.target.removeAttribute("data-touched") }))));
+  searched();
+}
+// The search box says what the page shows: empty everywhere except with the results
+function searched() {
+  const [page, q] = location.hash.slice(1).split("/"), input = $(".top input");
+  if (input) input.value = page === "find" && q ? decodeURIComponent(q) : "";
 }
 async function count() {
   const { n } = await api("GET", "pending").catch(() => ({ n: 0 }));
@@ -153,7 +159,7 @@ const views = {
         rows.length > limit ? h("p", {}, h("button", { onclick: () => { limit += 240; draw(); } }, T`Show more (${rows.length - limit} left)`)) : "");
     }
     draw();
-    return [h(".row.apart", {}, h("h1", {}, T("Library")), h(".row", {}, Object.entries(KIND).map(([k, v]) => h("button", { class: k === libKind ? "chosen" : "", "aria-pressed": String(k === libKind), onclick: () => { libKind = k; location.hash === "#library" ? show() : location.hash = "library"; } }, v)))),
+    return [h(".row.apart.kinds", {}, h("h1", {}, T("Library")), h(".row", {}, Object.entries(KIND).map(([k, v]) => h("button", { class: k === libKind ? "chosen" : "", "aria-pressed": String(k === libKind), onclick: () => { libKind = k; location.hash === "#library" ? show() : location.hash = "library"; } }, v)))),
       h("section", {}, h(".row.filters", {}, name, state, sort)), h("section", {}, grid)];
   },
   async find(q) {
@@ -196,7 +202,7 @@ const views = {
     if (on) out.push(h("section", {}, h("h2", {}, T("Your torrents")), list.error ? h("p.note", {}, list.error) : [
       h("p.dim.num", {}, T`${pace(list.status.down)} down, ${pace(list.status.up)} up`),
       list.rows.length ? h("ul.list", {}, list.rows.map(torrent)) : h("p.dim", {}, T("Nothing here yet. Find something below, or add a link or file."))]));
-    // the search box and results stay in place while the rest of the page refreshes
+    // the search box and results stay in place while the rest of the page refreshes, until you go to another page
     browser.torrent ??= finder(src, "torrent");
     out.push(browser.torrent);
     return out;
@@ -940,5 +946,5 @@ async function connection(c) {
     } }, Object.entries(f).map(([k, i]) => h("label", {}, { url: T("Address"), api_key: T("API key"), username: T("Username"), password: T("Password") }[k], i)), place?.fields.map((x, i) => (x.firstChild.data = i ? T("Default folder") : T("Default quality"), x)),
       h(".row", {}, go, on && h("button.plain", { type: "button", onclick: () => sure(T`Disconnect ${eng.label}?`, T`${eng.label} itself keeps running and nothing in it changes.`, T("Disconnect"), async () => { await api("DELETE", "connections/" + c.role); show(); }) }, T("Disconnect")))));
 }
-addEventListener("hashchange", () => { document.querySelectorAll("dialog").forEach(d => d.close()); show(); });
+addEventListener("hashchange", () => { document.querySelectorAll("dialog").forEach(d => d.close()); browser = {}; show(); searched(); });
 shell(); start();
