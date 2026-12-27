@@ -131,6 +131,7 @@ def test_library(owner, world):
     assert owner.get("/api/library/series/2").json()["episodes"]
     assert owner.get("/api/library/series/99").status_code == 404
     rel = owner.get("/api/library/series/2/releases", params={"episode": 12}).json()["rows"]
+    assert all(r["subs"]["points"] == 0 for r in rel)
     assert [r["ok"] for r in rel] == [True, False]
     owner.post("/api/library/series/grab", json={"guid": "g1", "indexer_id": 3})
     owner.put("/api/library/series/3/season/2", json={"on": True})
@@ -543,7 +544,7 @@ def test_series_without_sonarr(owner, world):
     assert "needs a full Dutch" in owner.post(test).json()["detail"] and client(OWNER).post(test).status_code == 401
     for code, found in zip(("en", "nl"), invented(1)):
         srt(folder / f"Polder - S01E02 - Chapter 2 WEBDL-1080p.{code}.srt", found)
-    choice = f"/api/library/series/{t['id']}/season/1/subtitle-choice"
+    choice = f"/api/library/series/{t['id']}/season/1/preview"
     assert client(OWNER).post(choice).status_code == 401 and owner.post(choice).status_code == 200
     kept = {p: p.read_bytes() for p in folder.iterdir()}
     r = owner.post(test).json()
@@ -563,6 +564,10 @@ def test_series_without_sonarr(owner, world):
     extra.unlink()
     assert owner.put("/api/series", json={"stalled": 0}).status_code == 422
     assert owner.put("/api/series", json={"stalled": 36}).status_code == 200 and owner.get("/api/series").json()["stalled"] == 36
+    order = owner.get("/api/series").json()["order"]
+    assert order == owner.get("/api/series").json()["standard_order"] and order[0] == "quality"
+    assert owner.put("/api/series", json={"order": order[::-1]}).status_code == 200 and owner.get("/api/series").json()["order"] == order[::-1]
+    assert {owner.put("/api/series", json={"order": x}).status_code for x in (order[1:], order[1:] + ["size"], order[1:] + order[1:2])} == {422}
     assert owner.put("/api/series", json={"share_days": 7}).status_code == 200 and owner.get("/api/series").json()["share_days"] == 7
     new = friend(owner, "Preview").get("/api/title/tvdb:2003").json()           # not in the library, and still with its episodes
     assert new["state"] is None and len(new["episodes"]) == 6 and new["episodes"][0]["date"] and not new["episodes"][0]["wanted"]

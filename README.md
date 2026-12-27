@@ -123,10 +123,14 @@ ways, repairs it with the English one and shows what is left of the difference. 
 You can also choose a Dutch subtitle from elsewhere there. That one is repaired, and compared with the Dutch one of the episode
 on the lines that have the same words.
 
-`Test subtitle choice` in a season compares the release that would be picked now with the one that would be picked if Dutch and
-English subtitles counted. It looks at what indexers tell and at the name of the release, and downloads nothing. A release that is known to have
-its subtitles in the picture (HC, hardsub) is never picked by itself. Prowlarr leaves
-out what a Newznab indexer tells about subtitles, so connect such an indexer without Prowlarr to see it.
+By default releases with Dutch subtitles go first, then English ones, but never over a better picture; you can change that order
+on the page about series. This looks at what indexers tell and at
+the name. A season in one piece without known Dutch subtitles gives way to separate episodes that have them, and one with only other
+languages also to separate episodes with English or unknown ones. The season is then only used for the rest. Missing subtitles never
+stop a download, and nothing you have is replaced for them. A release that is known to have its subtitles in the picture (HC, hardsub)
+is never picked by itself. A manual search shows what is known about
+the subtitles; for films, which go through Radarr, only from the name. `Preview choice` in a season shows what would be picked, and downloads nothing. Prowlarr leaves out what a
+Newznab indexer tells about subtitles, so connect such an indexer without Prowlarr.
 
 Release names are read with the rules of Sonarr (`tools/import_sonarr.py` renews them). Episodes come from
 [TVmaze](https://www.tvmaze.com) (CC BY-SA 4.0), scene numbering from [TheXEM](https://thexem.info).
