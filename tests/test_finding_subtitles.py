@@ -140,7 +140,7 @@ async def test_dutch_is_timed_to_the_english_in_the_video(w):
     assert row["state"] == "good" and row["result"] == "Dutch subtitles added." and "Already there: EN." in row["steps"] and "Timing repaired: moved up to 7.5 seconds." in row["steps"]
     made = path.with_suffix(".nl.srt")
     assert off(made, DUTCH) < .15 and w.net.fetched() == 1
-    assert w.e.one(id)["file"]["subs"] == ["nl"] and w.told[-1] == "film" and w.e.log()[0]["what"] == "Dutch subtitles added."
+    assert w.e.one(id)["file"]["subs"] == ["en", "nl"] and w.told[-1] == "film" and w.e.log()[0]["what"] == "Dutch subtitles added."
     # asking again takes another one, and never the same
     assert (await hand(w, id))["result"] == "No other Dutch subtitles that fit."
     w.net.subdl = [("nl", "Paper.Harbour.2019.BluRay-X", srt(DUTCH[:-3], "nl"), {})]
@@ -256,6 +256,50 @@ async def test_the_order_and_the_line(w):
     await asyncio.gather(*w.s.tasks)
     h = w.store.one("SELECT * FROM subtitle_hunts")
     assert w.s.now()["jobs"][0]["rows"][0]["result"] == "In line until a site gives downloads again." and h["tries"] == 0 and h["next"] > time.time() + 1000
+
+
+@run
+async def test_a_bad_one_is_replaced_and_never_comes_back(w):
+    id, path = await film(w, eng=text(ENGLISH, "en"), dut=text(ENGLISH, "nl"))
+    other = [(a, b, x + " anders") for a, b, x in text(DUTCH, "nl")]
+    w.net.open = [("nl", RELEASE, srt(DUTCH, "nl"), {}), ("nl", "Paper.Harbour.2019.WEB-OTHER", lines.to_srt(other).encode(), {})]
+    w.net.subdl = [("nl", RELEASE, srt(DUTCH, "nl", 3), {})]           # the first one, with another timing
+    look = lambda: w.s.look_at(id)
+
+    async def bad(**what):
+        assert await w.s.bad("film", id, None, "translation", **what)
+        await asyncio.gather(*w.s.tasks)
+        return w.s.public()["bad"][0]
+    r = await bad(track=1)              # built in: the video stays as it is
+    beside = path.with_suffix(".nl.srt")
+    assert r["built_in"] and r["instead"] == f"OpenSubtitles: {RELEASE}" and beside.exists()
+    assert [x.get("bad") for x in (await look())["built_in"]] == [None, True]
+    r = await bad(file=beside.name)
+    assert r["site"] == "OpenSubtitles" and r["name"] == RELEASE and r["reason"] == "translation" and "OTHER" in r["instead"] and "anders" in beside.read_text()
+    assert len([*(w.root / ".huisbios-recycle").rglob("*.srt")]) == 1 and w.s.public()["sites"][0]["bad"] == 1
+    w.s.switch("film", True)
+    r = await bad(file=beside.name)         # the only one left is the first one again, at the other site
+    assert r["instead"] == "" and not beside.exists() and "bad before" in " ".join(w.s.now("film", id)["jobs"][0]["rows"][0]["steps"])
+    assert w.store.one("SELECT next FROM subtitle_hunts WHERE item=?", id)["next"] > time.time() + 20000
+    assert "nl" not in json.loads(w.store.one("SELECT file FROM films WHERE id=?", id)["file"])["subs"]
+    await w.s.not_bad(r["id"])
+    assert "anders" in beside.read_text() and len(w.s.public()["bad"]) == 2 and "nl" in json.loads(w.store.one("SELECT file FROM films WHERE id=?", id)["file"])["subs"]
+    for x in w.s.public()["bad"]:
+        await w.s.not_bad(x["id"])
+    assert path.with_suffix("").with_name(path.stem + ".2.nl.srt").exists() and not any(x.get("bad") for x in (await look())["built_in"])
+    with pytest.raises(ConnectorError, match="no longer there"):
+        await w.s.bad("film", id, None, "timing", file="../x.srt")
+
+
+@run
+async def test_a_bad_english_one_only_replaces_the_english(w):
+    id, path = await film(w)
+    w.net.open = [("en", RELEASE, srt(ENGLISH, "en"), {}), ("nl", RELEASE, srt(DUTCH, "nl"), {}), ("en", RELEASE + "-2", lines.to_srt([(a, b, x + " you") for a, b, x in text(ENGLISH, "en")]).encode(), {"moviehash_match": True})]
+    await hand(w, id)
+    dutch = path.with_suffix(".nl.srt").read_text()
+    await w.s.bad("film", id, None, "timing", file=path.with_suffix(".en.srt").name)
+    await asyncio.gather(*w.s.tasks)
+    assert w.s.now("film", id)["jobs"][0]["rows"][0]["result"] == "English subtitles added." and path.with_suffix(".nl.srt").read_text() == dutch and len([*path.parent.glob("*.srt")]) == 2
 
 
 @run

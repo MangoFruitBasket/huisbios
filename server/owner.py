@@ -26,6 +26,7 @@ from .series import hints
 from .series.choose import CHOICES, ORDER
 from .series.engine import SHARE_DAYS, STALLED
 from .store import Store, hash_password
+from .subtitles import REASONS as BAD_SUBTITLE
 from .subtitles import SITES as SUBTITLE_SITES
 from .subtitles import Subtitles
 from .torrent.browse import CATEGORIES, Browser
@@ -271,6 +272,13 @@ class SubtitleSearch(BaseModel):
     episode: int | None = Field(None, ge=1)
 
 
+class BadSubtitle(BaseModel):
+    reason: Literal[*BAD_SUBTITLE]
+    episode: int | None = Field(None, ge=1)
+    file: str | None = Field(None, min_length=1, max_length=500)       # one beside the video, or
+    track: int | None = Field(None, ge=0)                               # the place of one that is built in
+
+
 class SeriesSetup(BaseModel):
     mode: Literal["off", "trial", "on"] | None = None
     profile: int | None = Field(None, ge=1, le=6)
@@ -401,7 +409,8 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     async def season_subtitles(id: int, season: int):
         if not hub.built_in("series"):          # only then the files are here
             raise HTTPException(404, "This title is no longer in the library.")
-        return await hub.own_series.subtitles(id, season)
+        paths = {e["id"]: hub.own_series.root / e["file"]["path"] for e in hub.own_series.parts(id) if e["file"]}
+        return {e: subtitles.mark("series", e, paths[e], x) if e in paths else x for e, x in (await hub.own_series.subtitles(id, season)).items()}
 
     @app.post("/api/library/series/{id}/season/{season}/preview", dependencies=[me])
     async def preview_season(id: int, season: int):
@@ -938,6 +947,16 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         if kind == "series" and not hub.built_in("series"):         # only then the files are here
             raise HTTPException(404, "This title is no longer in the library.")
         await subtitles.by_hand(kind, id, body.season, body.episode)
+
+    @app.post("/api/library/{kind}/{id}/subtitles/bad", dependencies=[me])
+    async def bad_subtitle(kind: Kind, id: int, body: BadSubtitle):
+        if kind == "series" and not hub.built_in("series"):
+            raise HTTPException(404, "This title is no longer in the library.")
+        return {"searching": await subtitles.bad(kind, id, body.episode, body.reason, body.file, body.track)}
+
+    @app.delete("/api/subtitles/bad/{id}", dependencies=[me])
+    async def not_bad_subtitle(id: int):
+        await subtitles.not_bad(id)
 
     @app.get("/api/library/{kind}/{id}/subtitles", dependencies=[me])
     async def subtitle_state(kind: Kind, id: int, files: bool = False):

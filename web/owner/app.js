@@ -397,6 +397,9 @@ const parts = {
         s.waiting > 0 && h("p.small", {}, T`Still looking for ${s.waiting}. Thuisbios tries again after 6 hours, and after 1, 3, 7, 14 and 30 days.`),
         s.without.length > 0 && h("details", {}, h("summary", {}, T`${s.without.length} without Dutch subtitles after the last try`), h("ul.list", {}, s.without.map(x => h("li", {}, x))))),
       h("section", {}, h("h2", {}, T("Subtitle sites")), h("p.dim", {}, T("Thuisbios asks them in this order, and only goes on when the first has nothing that fits. When one has reached its limit for the day, it uses the next one and lets the rest wait in line.")), s.sites.map((x, i) => subtitleSite(x, i > 0 && s.sites))),
+      s.bad.length > 0 && h("section", {}, h("h2", {}, T("Bad subtitles")), h("ul.list", {}, s.bad.map(x => h("li", {}, h(".grow", {}, h("strong", {}, `${x.label}, ${x.language ? LANGUAGE.of(x.language) : T("unknown language")}`), h("p.small", {}, REASON[x.reason]),
+        h("p.dim.small.file", {}, x.built_in ? T("Built into the video") : [x.site || T("Not found by Thuisbios"), x.name || x.file.split("/").pop()].join(": ")), h("p.dim.small.file", {}, T`Video: ${x.release}`), h("p.small.file", {}, x.instead ? T`Replaced by ${x.instead}` : x.result ? S(x.result) : T("Nothing in its place yet.")),
+        h("p.dim.small.num", {}, date(x.created * 1000, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))), h("button", { onclick: act(async () => { await api("DELETE", "subtitles/bad/" + x.id); show(); }, T("Counts again.")) }, x.built_in ? T("Not bad after all") : T("Put back")))))),
       s.jobs.length > 0 && h("section", {}, h("h2", {}, T("What happened")), s.jobs.map(hunt))];
   },
   async usenet() {
@@ -743,7 +746,7 @@ function subtitles({ built_in, separate }) {
   const rank = x => /^nl\b/.test(x.language) ? 0 : /^en\b/.test(x.language) ? 1 : x.language ? 2 : 3;
   const line = (label, list) => {
     const rows = list.map(x => {
-      const extra = [x.forced && T("forced"), x.hi && T("SDH"), x.image && T("image")].filter(Boolean).join(", ");
+      const extra = [x.forced && T("forced"), x.hi && T("SDH"), x.image && T("image"), x.bad && T("marked as bad")].filter(Boolean).join(", ");
       const name = x.language ? LANGUAGE.of(x.language) : x.name ? T`unknown language, “${x.name}”` : T("unknown language");
       return { rank: rank(x), text: extra ? `${name} (${extra})` : name };
     }).sort((a, b) => a.rank - b.rank || a.text.localeCompare(b.text, locale));
@@ -754,7 +757,28 @@ function subtitles({ built_in, separate }) {
   if (built_in && !built_in.length && !separate.length) return [h("p", {}, T("No subtitles"))];
   return [!built_in ? h("p", {}, T("Built-in subtitles can't be read from this file.")) : built_in.length > 0 && line(T("Built in: "), built_in), separate.length > 0 && line(T("Separate file: "), separate)].filter(Boolean);
 }
-const canAlign = v => ["nl", "en"].every(l => [...v.built_in ?? [], ...v.separate].some(x => x.language.split("-")[0] === l && !x.forced && !x.image));
+const REASON = { timing: T("The timing is wrong"), translation: T("Bad translation"), other: T("Belongs to another film or episode"), part: T("Not complete"), else: T("Something else") };
+const nameOf = x => [x.language ? LANGUAGE.of(x.language) : T("unknown language"), x.hi && T("SDH"), x.forced && T("forced")].filter(Boolean).join(", ");
+// Which one is bad, and why. It goes to the bin, and the search for another one shows in its place
+function badSubtitle(kind, id, episode, name, v, done) {
+  const rank = x => /^nl\b/.test(x.language) ? 0 : /^en\b/.test(x.language) ? 1 : 2;
+  const list = [...v.separate.map(x => ({ ...x, ask: { file: x.file } })), ...(v.built_in ?? []).map((x, i) => ({ ...x, ask: { track: i } })).filter(x => !x.bad)].sort((a, b) => rank(a) - rank(b));
+  const pick = (group, rows) => rows.map(([value, ...text], i) => h("label.tick", {}, h("input", { type: "radio", name: group, value, checked: !i }), h("span", {}, text)));
+  const f = h("form.stack", {}, h("h2", {}, T("Bad subtitle")), h("p", {}, name),
+    h("fieldset.stack", {}, h("legend", {}, T("Which one?")), pick("which", list.map((x, i) => [i, nameOf(x), h("span.dim.small.file", {}, " ", x.ask.file ?? T("built in"))]))),
+    h("fieldset.stack", {}, h("legend", {}, T("What is wrong?")), pick("why", Object.entries(REASON))),
+    h("p.dim.small", {}, T("Thuisbios never takes this one again for this video and looks for the next best one. A separate file goes to the bin. A built-in one stays in the video, but no longer counts.")),
+    h(".row", {}, h("button.main", {}, T("Report and find another")), h("button", { type: "button", onclick: () => d.close() }, T("Cancel"))));
+  const d = modal(f);
+  f.onsubmit = e => {
+    e.preventDefault();
+    const x = new FormData(f);
+    d.close();
+    findSubtitles(kind, id, { ...(episode && { episode }), ...list[x.get("which")].ask, reason: x.get("why") }, name, done, "/bad");
+  };
+}
+const badButton = (kind, id, episode, name, v, done) => (v.separate.length || v.built_in?.some(x => !x.bad)) && h("button.plain.others", { onclick: () => badSubtitle(kind, id, episode, name, v, done) }, T("Bad subtitle"));
+const canAlign = v => ["nl", "en"].every(l => [...v.built_in ?? [], ...v.separate].some(x => x.language.split("-")[0] === l && !x.forced && !x.image && !x.bad));
 const DAMAGE = { none: T("Left as it is"), late: T("3.7 seconds late"), far: T("48 seconds early"), speed: T("Other speed (25 instead of 24 frames)"), both: T("Other speed and 12 seconds late"), cut: T("25 seconds cut out halfway"), breaks: T("Three breaks added"), other: T("Subtitle that doesn't belong here") };
 async function alignTest(id, episode, name) {
   const box = h("div"), file = h("input", { type: "file", accept: ".srt,.vtt,.ass,.ssa,text/plain,application/x-subrip" }), own = h("button.main", {}, T("Break and repair the built-in one"));
@@ -824,7 +848,7 @@ async function title(kind, id) {
       part.dataset.read = "yes";
       const say = x => eps.forEach(e => e.have && subs.get(e.id).replaceChildren(x));
       say(T("Looking for subtitles"));
-      try { const found = await api("GET", `library/series/${id}/season/${s.number}/subtitles`); say(""); for (const [k, v] of Object.entries(found)) subs.get(+k)?.replaceChildren(...subtitles(v), canAlign(v) ? h("button.plain.others", { onclick: () => alignTest(id, +k, `${t.title} S${s.number}E${eps.find(e => e.id === +k)?.number}`) }, T("Test subtitle timing")) : ""); }
+      try { const found = await api("GET", `library/series/${id}/season/${s.number}/subtitles`); say(""); for (const [k, v] of Object.entries(found)) { const name = `${t.title} S${s.number}E${eps.find(e => e.id === +k)?.number}`; subs.get(+k)?.replaceChildren(...subtitles(v), badButton(kind, id, +k, name, v, again) || "", " ", canAlign(v) ? h("button.plain.others", { onclick: () => alignTest(id, +k, name) }, T("Test subtitle timing")) : ""); } }
       catch (x) { say(""); delete part.dataset.read; lost(x); }
     };
     const again = () => { delete part.dataset.read; look({ target: part }); };
@@ -842,7 +866,7 @@ async function title(kind, id) {
   const fill = async () => {
     if (kind !== "film" || !t.have) return;
     if (!mine.childNodes.length) mine.replaceChildren(T("Looking for subtitles"));
-    try { const { files: f, jobs } = await api("GET", `library/film/${id}/subtitles?files=true`), busy = jobs.find(j => j.running); search.hidden = !f; mine.replaceChildren(...f ? [h("strong", {}, T("Subtitles")), ...subtitles(f)] : [], busy ? hunt(busy) : ""); } catch { mine.replaceChildren(); }
+    try { const { files: f, jobs } = await api("GET", `library/film/${id}/subtitles?files=true`), busy = jobs.find(j => j.running); search.hidden = !f; mine.replaceChildren(...f ? [h("strong", {}, T("Subtitles")), ...subtitles(f), badButton(kind, id, null, t.title, f, fill) || ""] : [], busy ? hunt(busy) : ""); } catch { mine.replaceChildren(); }
   };
   fill();
   const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.year, size(t.size)].filter(Boolean).join(", ")), stateOf(t.busy ? "downloading" : t.state), mine, dates(t))), h("p", {}, t.overview),
@@ -967,7 +991,7 @@ function subtitleSite(p, all) {
     all && h(".row", {}, h("button", { onclick: act(first, T("Order saved.")) }, T`Ask ${p.label} first`)),
     open ? h("p.dim.small", {}, T("Needs a free account and an API key. You make the key on their site under API consumers: "), link("https://www.opensubtitles.com/en/consumers", "opensubtitles.com"))
       : h("p.dim.small", {}, T("Only needs an API key, which is free with an account: "), link("https://subdl.com/panel/api", "subdl.com")),
-    (p.on || p.total > 0) && h("p.small.num", {}, p.allowed ? T`Downloaded today: ${p.today} of ${p.allowed}. In total: ${p.total}.` : T`Downloaded today: ${p.today}. In total: ${p.total}.`),
+    (p.on || p.total > 0) && h("p.small.num", {}, p.allowed ? T`Downloaded today: ${p.today} of ${p.allowed}. In total: ${p.total}.` : T`Downloaded today: ${p.today}. In total: ${p.total}.`, p.bad > 0 && " ", p.bad > 0 && T`Reported as bad: ${p.bad}.`),
     h("form", { onsubmit: async e => {
       e.preventDefault(); go.disabled = true;
       try { await api("PUT", "subtitles/sites/" + p.id, { api_key: key.value.trim(), ...(open && { username: name.value.trim(), password: password.value }) }); toast(T`${p.label} works and is saved.`); show(); }
@@ -983,12 +1007,13 @@ function hunt(j) {
     h("ul.list", {}, j.rows.map(r => h("li", {}, h(".grow", {}, j.of > 1 && h("strong.small", {}, r.label), r.state === "running" ? steps(r) : [h("p.small", { class: r.state }, S(r.result)), h("details.small", {}, h("summary", {}, T("Show each step")), steps(r))])))));
 }
 // Looks for subtitles while you watch. It goes on when you close this
-async function findSubtitles(kind, id, body, name, done) {
+async function findSubtitles(kind, id, body, name, done, bad = "") {
   const box = h("div", { "aria-live": "polite" }, h("p.dim", {}, T("Starting")));
   const d = modal(h(".stack", {}, h("h2", {}, T("Subtitle search")), h("p", {}, name), box, h("p.dim.small", {}, T("You can close this. The search goes on, and Downloads shows how it is going.")), h(".row", {}, h("button", { onclick: () => d.close() }, T("Close")))));
   try {
-    await api("POST", `library/${kind}/${id}/subtitles`, body);
-    for (let last = ""; d.isConnected && d.open;) {
+    const { searching = true } = await api("POST", `library/${kind}/${id}/subtitles${bad}`, body) ?? {};
+    if (!searching) box.replaceChildren(h("p", {}, T("Reported. Thuisbios only looks for another one in Dutch or English, and when a subtitle site is connected.")));
+    for (let last = ""; searching && d.isConnected && d.open;) {
       const [j] = (await api("GET", `library/${kind}/${id}/subtitles`)).jobs, text = JSON.stringify(j);
       if (j && text !== last) { last = text; const open = [...box.querySelectorAll("details")].map(x => x.open); box.replaceChildren(hunt(j)); box.querySelectorAll("details").forEach((x, i) => { x.open = !!open[i]; }); }
       if (!j?.running) break;

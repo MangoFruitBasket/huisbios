@@ -765,7 +765,7 @@ def test_subtitles(owner, world):
     video.parent.mkdir(exist_ok=True)
     video.write_bytes(b"x" * 200_000)
     with closing(sqlite3.connect(Path(world["CONFIG_DIR"]) / "huisbios.db")) as db, db:
-        db.execute("INSERT INTO films (id,tmdb,title,year,path,profile,added,file) VALUES (1999999999,99999,'Copper Sky',2011,'x',4,1,?)", (json.dumps({"path": str(video.relative_to(root)), "release": "", "quality": "Bluray-1080p"}),))
+        db.execute("INSERT INTO films (id,tmdb,title,year,path,profile,added,file) VALUES (1999999999,99999,'Copper Sky',2011,'Copper Sky (2011)',4,1,?)", (json.dumps({"path": str(video.relative_to(root)), "release": "", "quality": "Bluray1080p"}),))
     at = "/api/library/film/1999999999/subtitles"
     assert owner.get(at + "?files=true").json()["files"] == {"built_in": None, "separate": []}
     assert owner.post(at, json={}).status_code == 200
@@ -776,6 +776,15 @@ def test_subtitles(owner, world):
         time.sleep(.1)
     assert job["rows"][0]["result"] == "English subtitles added. Dutch subtitles added." and len(owner.get(at + "?files=true").json()["files"]["separate"]) == 2
     assert {x["id"]: (x["today"], x["total"]) for x in state()["sites"]} == {"subdl": (1, 1), "opensubtitles": (1, 1)}
+    bad = dict(reason="timing", file=video.with_suffix(".nl.srt").name)
+    assert client(OWNER).post(at + "/bad", json=bad).status_code == 401 and owner.post(at + "/bad", json=bad | {"reason": "x"}).status_code == 422
+    assert owner.post(at + "/bad", json=bad).json() == {"searching": True}
+    for _ in range(100):
+        if not owner.get(at).json()["jobs"][0]["running"]:
+            break
+        time.sleep(.1)
+    report = state()["bad"][0]
+    assert report["reason"] == "timing" and not video.with_suffix(".nl.srt").exists() and owner.delete(f"/api/subtitles/bad/{report['id']}").status_code == 200 and state()["bad"] == []
     assert video.with_suffix(".nl.srt").exists() and owner.get("/api/log").text.count("open-key") == 0
     with closing(sqlite3.connect(Path(world["CONFIG_DIR"]) / "huisbios.db")) as db, db:
         db.execute("DELETE FROM films WHERE id=1999999999")

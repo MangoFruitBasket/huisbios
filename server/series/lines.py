@@ -208,11 +208,11 @@ def to_srt(said: Said) -> str:
     return "".join(f"{i}\n{clock(a)} --> {clock(b)}\n{words(x)}\n\n" for i, (a, b, x) in enumerate((x for x in said if x[1] > 0 and words(x[2])), 1))
 
 
-def for_timing(video: Path, least: int = 20) -> tuple[str, Said]:
+def for_timing(video: Path, least: int = 20, skip: frozenset[int] = frozenset()) -> tuple[str, Said]:
     """A full subtitle with text that runs along with this video, to time another one with: English when there is one,
-    and otherwise whatever is built in. Gives its language and lines, or nothing."""
+    and otherwise whatever is built in. Gives its language and lines, or nothing. Skips the built-in ones at these places."""
     full = lambda t: not t["forced"] and not t["image"]
-    found = [(not t["language"].startswith("en"), t["hi"], 0, i, n, t["language"]) for i, (n, t) in enumerate(in_video(video)) if full(t)]
+    found = [(not t["language"].startswith("en"), t["hi"], 0, i, n, t["language"]) for i, (n, t) in enumerate(in_video(video)) if full(t) and i not in skip]
     found += [(False, t["hi"], 1, i, video.parent / t["file"], t["language"]) for i, t in enumerate(tracks.separate(video)) if full(t) and t["language"].startswith("en") and Path(t["file"]).suffix.lower() in WITH_TEXT]
     found.sort(key=lambda x: x[:4])
     numbers = {x[4] for x in found[:4] if not x[2]}

@@ -111,12 +111,18 @@ def recycle(path: Path, root: Path) -> None:
     # another video here may have the same subtitles, or a longer name that fits them better
     others = [p.stem for p in path.parent.iterdir() if p != path and p.suffix.lower() in VIDEO and len(p.stem) >= len(path.stem)]
     for p in [path, *(x for x in beside(path) if not any(x.stem == o or x.stem.startswith(o + ".") for o in others))]:
-        target = bin_ / p.relative_to(root)
-        make_dirs(target.parent, root)
-        while target.exists():
-            target = target.with_name("_" + target.name)
-        p.rename(target)
-        os.utime(target)
+        to_bin(p, root, bin_)
+
+
+def to_bin(p: Path, root: Path, bin_: Path | None = None) -> Path:
+    """Moves only this file, and says where it is now."""
+    target = (bin_ or root / RECYCLE / time.strftime("%Y-%m-%d")) / p.relative_to(root)
+    make_dirs(target.parent, root)
+    while target.exists():
+        target = target.with_name("_" + target.name)
+    p.rename(target)
+    os.utime(target)
+    return target
 
 
 def beside(video: Path) -> list[Path]:

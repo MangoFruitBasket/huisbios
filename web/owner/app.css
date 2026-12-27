@@ -37,6 +37,8 @@ form.row { align-items: end; } form.row > .grow { flex-basis: 14rem; }
 .eps .subs { grid-column: 2 / -1; margin: -.75rem 0 .5rem; } .eps .subs:empty { display: none; }
 .head .subs { display: grid; gap: .15rem; } .head .subs p { margin: 0; } .head .subs:empty { display: none; }
 .eps .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; } @media (max-width: 40rem) { .eps .acts { flex-direction: column; } }
+.file { overflow-wrap: anywhere; }
+fieldset.stack { border: 0; padding: 0; margin: 0; gap: 0; }
 .hunt { border-top: 1px solid var(--seat); padding: .75rem 0; } .steps { margin: .25rem 0; padding-left: 1.25rem; display: grid; gap: .25rem; overflow-wrap: anywhere; } .steps li:last-child { font-weight: 600; } details .steps li:last-child { font-weight: inherit; }
 .eps button.others { text-align: left; padding: 0; min-height: 0; border: 0; font: inherit; color: inherit; text-decoration: underline; }
 .menu { display: grid; margin-top: 1.5rem; border-top: 1px solid var(--seat); max-width: 44rem; }

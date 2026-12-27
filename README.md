@@ -149,6 +149,9 @@ the next result is tried, up to five. Subtitles for the hearing impaired are onl
 Nothing found means another try after 6 hours and after 1, 3, 7, 14 and 30 days. When a site's downloads for the day are used up, the
 rest waits.
 
+`Bad subtitle` puts one in the bin, never takes it again for that video and looks for the next. One that is built in stays in the video, but no longer
+counts. The page `Subtitles` under Settings keeps the list, with the reason and what came in its place, and can put it back.
+
 Release names are read with the rules of Sonarr (`tools/import_sonarr.py` renews them). Episodes come from
 [TVmaze](https://www.tvmaze.com) (CC BY-SA 4.0), scene numbering from [TheXEM](https://thexem.info).
 
