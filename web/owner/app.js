@@ -8,6 +8,16 @@ const STATE = { available: T("Complete"), partial: T("Partly there"), downloadin
 const SCOPE = { all: T("All seasons"), first: T("First season"), last: T("Latest season"), future: T("Only new episodes") };
 const PAGES = { home: T("Home"), library: T("Library"), missing: T("Missing"), downloads: T("Downloads"), torrents: T("Torrents"), nzb: T("NZB"), requests: T("Requests"), indexers: T("Indexers"), settings: T("Settings") };
 const TITLES = { ...PAGES, series: T("Series without Sonarr") };
+// Every part of Settings has its own page. Series is a page of its own, as it was before.
+const SETTINGS = {
+  apps: [T("Connected apps"), T("Sonarr, Radarr, Prowlarr, NZBGet and Bazarr")],
+  series: [TITLES.series, T("Let Thuisbios follow, find and file your series itself")],
+  usenet: [T("Usenet"), T("Your providers and NZBGeek")],
+  connection: [T("Connection"), T("Friends app, the address of your home and the VPN")],
+  android: [T("Android app"), T("The admin part on your phone and app updates")],
+  log: [T("Log"), T("Make a log when something is slow or goes wrong")],
+  account: [T("Your account"), T("Language, password and logging out")],
+};
 const NZB = { torrent: T("Torrents"), usenet: T("NZB") };
 const EXTRA = ["missing", "indexers", "settings"];      // behind More on a phone
 let me, turn = 0, poll, libKind = "series";
@@ -48,7 +58,7 @@ function gate() {
   const error = h("p.bad", { role: "alert" }), go = h("button.main", {}, me.setup ? T("Create account") : T("Log in"));
   root.replaceChildren(h("main.gate", {}, h("form", { onsubmit: async e => {
     e.preventDefault(); go.disabled = true; error.textContent = "";
-    try { await api("POST", me.setup ? "setup" : "login", { name: name.value.trim(), password: pass.value }); if (me.setup) location.hash = "settings"; start(); }
+    try { await api("POST", me.setup ? "setup" : "login", { name: name.value.trim(), password: pass.value }); if (me.setup) location.hash = "settings/apps"; start(); }
     catch (x) { error.textContent = x.message; go.disabled = false; }
   } }, h("h1", {}, inApp ? T("Log in") : logo(me.name)), me.setup && h("p.dim", {}, T("Create your owner account. You'll connect your apps next.")),
     h("label", {}, T("Name"), name), h("label", {}, me.setup ? T("Password (at least 10 characters)") : T("Password"), pass), error, go,
@@ -77,9 +87,9 @@ async function show() {
   if (!$("#main")) return;
   clearInterval(poll);
   const mine = ++turn, [page, arg] = (location.hash.slice(1) || "home").split("/");
-  const here = page === "indexers" ? "#indexers/" + (NZB[arg] ? arg : "torrent") : "#" + page;
+  const here = page === "indexers" ? "#indexers/" + (NZB[arg] ? arg : "torrent") : page === "series" ? "#settings" : "#" + page;
   for (const a of document.querySelectorAll("nav a")) a.hash === here ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
-  $(".side nav").classList.remove("open"); $(".more").setAttribute("aria-expanded", "false"); $(".more").classList.toggle("chosen", EXTRA.includes(page));
+  $(".side nav").classList.remove("open"); $(".more").setAttribute("aria-expanded", "false"); $(".more").classList.toggle("chosen", EXTRA.includes(here.slice(1).split("/")[0]));
   count();
   const fresh = async first => {
     try {
@@ -90,7 +100,7 @@ async function show() {
     } catch (e) {
       if (mine !== turn) return;
       if (e.status === 401) return start();
-      if (first) $("#main").replaceChildren(h("h1", {}, TITLES[page] ?? T("Search")), h("section", {}, h("p.note", {}, e.message), /not connected/.test(e.text) && h("p", {}, h("a", { href: "#settings" }, T("Open Settings")))));
+      if (first) $("#main").replaceChildren(h("h1", {}, TITLES[page] ?? T("Search")), h("section", {}, h("p.note", {}, e.message), /not connected/.test(e.text) && h("p", {}, h("a", { href: "#settings/apps" }, T("Open Settings")))));
     }
   };
   $("#main").replaceChildren(h("p.dim", { role: "status" }, T("Loading")));
@@ -103,7 +113,7 @@ const views = {
   async home() {
     const [o, reqs] = await Promise.all([api("GET", "overview"), api("GET", "requests")]);
     if (!o.connected.length) return [h("h1", {}, T("Home")), h("section.empty", {}, h("h2", {}, T("Connect your apps")), h("p", {}, T("Add Sonarr, Radarr, Prowlarr, NZBGet and Bazarr. You need their address and API key.")),
-      h("button.main", { onclick: () => location.hash = "settings" }, T("Open Settings")))];
+      h("button.main", { onclick: () => location.hash = "settings/apps" }, T("Open Settings")))];
     const waiting = reqs.filter(r => r.status === "pending"), s = o.downloads.status;
     const active = o.downloads.rows.filter(r => r.state !== "queued").slice(0, 4), troubles = o.health.filter(x => !x.ok || x.data.warnings.length);
     return [h("h1", {}, T("This week")),
@@ -228,7 +238,7 @@ const views = {
     const state = { on: ["on", T("Thuisbios does your series"), T("It looks for new episodes every 15 minutes and files them in your series folder.")],
       trial: ["waiting", T("Trial: Sonarr works, Thuisbios watches"), T("Thuisbios chooses what it would download and compares that with Sonarr. It doesn't download or change anything.")],
       off: ["idle", s.sonarr_known ? T("Sonarr does your series") : T("Not in use"), s.sonarr_known ? T("Copy your list first, then start a trial.") : T("Switch to Thuisbios to follow series here.")] }[s.mode];
-    return [h("h1", {}, TITLES.series),
+    return [back(), h("h1", {}, TITLES.series),
       h(".vpn", { class: state[0] }, h(".row.apart", {}, h("div", {}, h("h2", {}, state[1]), h("p", {}, state[2])),
           h(".row", {}, s.mode === "off" ? s.sonarr_known && h("button", { class: s.series ? "main" : "", disabled: !s.folder || !s.series || busy, onclick: mode("trial", T("The trial has started.")) }, T("Start trial")) : h("button", { onclick: mode("off") }, s.mode === "on" ? T("Go back to Sonarr") : T("Stop trial")),
             s.mode !== "on" && h("button", { class: s.mode === "trial" || !s.sonarr_known ? "main" : "", disabled: !s.folder || busy, onclick: over }, T("Switch to Thuisbios")))),
@@ -252,24 +262,44 @@ const views = {
       h("section", {}, h("h2", {}, T("What happened")), s.log.length ? h("ul.list", {}, s.log.map(x => h("li", {}, h(".grow", {}, h("strong", {}, [x.series, S(x.what)].filter(Boolean).join(": ")), x.tries ? h("details.small", {}, h("summary", {}, T("Show each try")), x.tries.map(t => h("p.dim.small", {}, S(t)))) : h("p.dim.small", {}, S(x.detail))), h("span.dim.small.num", {}, date(x.created * 1000, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))))) : h("p.dim", {}, T("Nothing yet."))),
       h("section", {}, h("p.dim.small", {}, T("Episode data comes from "), h("a", { href: "https://www.tvmaze.com", target: "_blank", rel: "noreferrer" }, "TVmaze"), T(" (CC BY-SA 4.0), scene numbering from "), h("a", { href: "https://thexem.info", target: "_blank", rel: "noreferrer" }, "TheXEM"), "."))];
   },
-  async settings() {
-    const [list, f, news, idx, home] = await Promise.all([api("GET", "connections"), api("GET", "friends"), api("GET", "nzb/servers"), api("GET", "indexers"), api("GET", "home")]);
+  settings(part) {
+    if (parts[part]) return parts[part]();
+    return [h("h1", {}, T("Settings")), h("nav.menu", { "aria-label": T("Settings") }, Object.entries(SETTINGS).map(([k, [name, about]]) =>
+      h("a", { href: k === "series" ? "#series" : "#settings/" + k }, h("strong", {}, name), h("span.dim.small", {}, about))))];
+  },
+};
+
+const back = () => h("a.back", { href: "#settings" }, T("Settings"));
+const heading = part => [back(), h("h1", {}, SETTINGS[part][0])];
+const parts = {
+  async apps() {
+    const list = await api("GET", "connections");
+    return [heading("apps"), h("section", {}, h("p.dim", {}, T("In Sonarr, Radarr, Prowlarr and Bazarr the API key is under Settings, General.")), await Promise.all(list.map(connection)))];
+  },
+  async usenet() {
+    const [news, idx] = await Promise.all([api("GET", "nzb/servers"), api("GET", "indexers")]);
     const geek = idx.rows.find(x => x.host === "api.nzbgeek.info");
-    const url = h("input", { value: f.url, placeholder: "https://request.example.com" });
-    return [h("h1", {}, T("Settings")),
-      h("section", {}, h("h2", {}, T("Connected apps")), h("p.dim", {}, T("In Sonarr, Radarr, Prowlarr and Bazarr the API key is under Settings, General.")), await Promise.all(list.map(connection))),
-      h("section", {}, h(".row.apart", {}, h("h2", {}, TITLES.series), h("button", { onclick: () => location.hash = "series" }, T("Open"))), h("p.dim", {}, T("Let Thuisbios follow, find and file your series itself. You can try it next to Sonarr first."))),
-      h("section", {}, h(".row.apart", {}, h("h2", {}, T("Usenet")), h("button", { onclick: () => editServer() }, T("Add provider"))), h("p.dim", {}, T("The first provider does the work. Others fill in what it doesn't have. Always over SSL.")),
+    return [back(), h(".row.apart", {}, h("h1", {}, SETTINGS.usenet[0]), h("button", { onclick: () => editServer() }, T("Add provider"))),
+      h("section", {}, h("p.dim", {}, T("The first provider does the work. Others fill in what it doesn't have. Always over SSL.")),
         h("ul.list", {}, news.map((x, i) => h("li", {}, h(".grow", {}, h("strong", {}, x.host), h("p.dim.small", {}, T`SSL port ${x.port}, ${one(x.connections, "connection")}`)), h("button", { onclick: () => editServer(x, i) }, T("Edit")),
             h("button.danger", { onclick: () => sure(T`Remove ${x.host}?`, T("Downloads that still need it will wait or fail."), T("Remove"), async () => { await api("DELETE", "nzb/servers/" + i); show(); }) }, T("Remove")))),
-          h("li", {}, h(".grow", {}, h("strong", {}, "NZBGeek"), h("p.dim.small", {}, T("Searches for NZB files. Needs your API key."))), h("span", { class: geek ? "good" : "dim" }, geek ? T("Connected") : T("Not connected")), h("button", { onclick: () => editIndexer("usenet", { geek: true, id: geek?.id }) }, geek ? T("Change key") : T("Add key"))))),
+          h("li", {}, h(".grow", {}, h("strong", {}, "NZBGeek"), h("p.dim.small", {}, T("Searches for NZB files. Needs your API key."))), h("span", { class: geek ? "good" : "dim" }, geek ? T("Connected") : T("Not connected")), h("button", { onclick: () => editIndexer("usenet", { geek: true, id: geek?.id }) }, geek ? T("Change key") : T("Add key")))))];
+  },
+  async connection() {
+    const [f, home] = await Promise.all([api("GET", "friends"), api("GET", "home")]);
+    const url = h("input", { value: f.url, placeholder: "https://request.example.com" });
+    return [heading("connection"),
       h("section", {}, h("h2", {}, T("Friends app")), h("p.dim", {}, T("The address your friends use. It goes into invitation links.")),
         h("form.row", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "friends/address", { url: url.value }); toast(T("Address saved.")); } catch (x) { lost(x); } } }, h("label.grow", {}, T("Address"), url), h("button", {}, T("Save address")))),
-      adminPart(f),
       homeName(home),
-      logBox(),
-      h("section.stack", {}, h("h2", {}, T("Your account")), h("label", {}, T("Language"), chooser(me, T("Same as this device"), lost)), h("p.dim.small", {}, T("Everyone chooses their own. Texts from Sonarr, Radarr and other apps stay in English.")), h(".row", {}, h("button", { onclick: changePassword }, T("Change password")), h("button", { onclick: async () => { await leave(); } }, T`Log out (${me.user})`)))];
+      h("section", {}, h(".row.apart", {}, h("h2", {}, T("VPN")), h("button", { onclick: () => location.hash = "torrents" }, T("Open"))), h("p.dim", {}, T("You see and change the VPN on the Torrents page.")))];
   },
+  async android() {
+    return [heading("android"), adminPart(await api("GET", "friends"))];
+  },
+  log: () => [heading("log"), logBox()],
+  account: () => [heading("account"),
+    h("section.stack", {}, h("label", {}, T("Language"), chooser(me, T("Same as this device"), lost)), h("p.dim.small", {}, T("Everyone chooses their own. Texts from Sonarr, Radarr and other apps stay in English.")), h(".row", {}, h("button", { onclick: changePassword }, T("Change password")), h("button", { onclick: async () => { await leave(); } }, T`Log out (${me.user})`)))],
 };
 
 let sources, browser = {};
@@ -437,7 +467,7 @@ function logBox() {
     } catch (x) { said.className = "bad small"; said.textContent = x.message; } finally { go.disabled = false; }
   } }, T("Make log"));
   ready();
-  return h("section", {}, h("h2", {}, T("Log")), h("p.dim", {}, T`Shows what happened and how fast. It holds names of releases, but no passwords, keys or addresses. Version ${me.version ?? T("unknown")}.`),
+  return h("section", {}, h("p.dim", {}, T`Shows what happened and how fast. It holds names of releases, but no passwords, keys or addresses. Version ${me.version ?? T("unknown")}.`),
     h("label.tick", {}, test, T("Test the speed of the disks too")), h(".row", {}, go), said, out);
 }
 const JOB = { queued: T("waiting"), checking: T("checking if it's complete"), downloading: T("downloading"), waiting: T("downloaded, waiting until another one is checked and unpacked"), paused: T("paused"), verifying: T("checking the files"), repairing: T("repairing"), unpacking: T("unpacking"), done: T("finished"), failed: T("failed") };
@@ -497,7 +527,7 @@ function finder(src, protocol) {
   };
   const go = h("button.main", {}, T("Search"));
   return h("section", {}, h(".row.apart", {}, h("h2", {}, protocol === "torrent" ? T("Find torrents") : T("Find NZB files")), h("a", { href: "#indexers/" + protocol }, T("Indexers"))),
-    !src[protocol].length ? h("p.dim", {}, T("Add an indexer first, or connect Prowlarr in Settings to bring yours in.")) : h("form.row.filters", { onsubmit: async e => {
+    !src[protocol].length ? h("p.dim", {}, T("Add an indexer first, or connect Prowlarr under Settings, Connected apps, to bring yours in.")) : h("form.row.filters", { onsubmit: async e => {
       e.preventDefault(); go.disabled = true; box.replaceChildren(h("p.dim", { role: "status" }, T("Searching. This can take a minute.")));
       try { ({ items: rows, errors } = await api("GET", "browse?" + new URLSearchParams({ source: from.value, q: q.value, category: cat.value, protocol }))); draw(); } catch (x) { if (x.status === 401) start(); box.replaceChildren(h("p.note", {}, x.message)); } finally { go.disabled = false; }
     } }, q, from, cat, sort, go), box);
@@ -725,7 +755,7 @@ function friend(p) {
 function invite(f, link) {
   const note = h("input", { maxLength: 60, placeholder: T("Who is it for?") }), auto = h("input", { type: "checkbox" }), limit = h("input", { type: "number", min: 0, max: 100, value: 5 });
   const d = modal(h("form.stack", { onsubmit: async e => { e.preventDefault(); try { const { code } = await api("POST", "friends/invite", { note: note.value, auto_approve: auto.checked, weekly_limit: +limit.value }); d.close(); show(); showLink(link(code)); } catch (x) { lost(x); } } },
-    h("h2", {}, T("Invite a friend")), !f.url && h("p.note", {}, T("Set the friends app address in Settings first, so the link is correct.")), h("label", {}, T("Note for yourself"), note), h("label", {}, T("Requests per week (0 means no limit)"), limit), h("label.tick", {}, auto, T("Approve requests automatically")),
+    h("h2", {}, T("Invite a friend")), !f.url && h("p.note", {}, T("Set the friends app address under Settings, Connection first, so the link is correct.")), h("label", {}, T("Note for yourself"), note), h("label", {}, T("Requests per week (0 means no limit)"), limit), h("label.tick", {}, auto, T("Approve requests automatically")),
     h(".row", {}, h("button.main", {}, T("Create link")), h("button", { type: "button", onclick: () => d.close() }, T("Cancel")))));
 }
 function showLink(url) {

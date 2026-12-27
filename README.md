@@ -19,7 +19,7 @@ torrent client that only works through a VPN, and an NZB downloader that only wo
 2. Run `docker compose up -d`.
 3. Open `http://YOUR-SERVER-IP:8700` straight away and create your owner account.
    The first person to open it becomes the owner.
-4. Connect your apps in Settings. Use the server's IP address and the port you use in the browser,
+4. Connect your apps under Settings, `Connected apps`. Use the server's IP address and the port you use in the browser,
    not `localhost`. The default ports are Sonarr 8989, Radarr 7878, Prowlarr 9696, NZBGet 6789 and Bazarr 6767.
 
 ## Torrents
@@ -52,7 +52,7 @@ else, including NZB, keeps working without any special rights.
 
 ## NZB
 
-Add your Usenet provider under Settings, and NZBGeek or another indexer to search. Connections always use SSL
+Add your Usenet provider under Settings, `Usenet`, and NZBGeek or another indexer to search. Connections always use SSL
 with a checked certificate; there is no setting to turn that off. NZB downloads use your normal connection,
 not the VPN.
 
@@ -133,18 +133,18 @@ Release names are read with the rules of Sonarr (`tools/import_sonarr.py` renews
 
 ## Friends app
 
-It runs on port 8701. In Settings, enter the address your friends will use. Then go to Requests and
+It runs on port 8701. Under Settings, `Connection`, enter the address your friends will use. Then go to Requests and
 choose "Invite a friend". A link works once, for seven days.
 
 To reach it from outside, use a reverse proxy or tunnel with HTTPS that points to port **8701 only**.
 Never forward port 8700. With HTTPS, friends can add it to their home screen as an app.
 Your proxy should pass the `X-Forwarded-Proto` header, so the login cookie is marked HTTPS-only.
 
-If the address of your home can change, use a fixed name for it: under Settings, `Internet address of your home`.
+If the address of your home can change, use a fixed name for it: under Settings, `Connection`.
 Huisbios keeps that name up to date, over your normal connection. It works with DuckDNS; `server/address.py`
 is made so other providers can be added. Give your own subdomain a CNAME record to that name.
 
-Everyone chooses English or Dutch at the bottom of the page, and in the admin part under Settings. Without a choice it follows
+Everyone chooses English or Dutch at the bottom of the page, and in the admin part under Settings, `Your account`. Without a choice it follows
 the device. The Dutch texts of the admin part are in `web/owner/nl.js`, also those for what the server says: change an English
 sentence and `tests/test_language.py` tells you which Dutch one has to follow.
 
@@ -157,7 +157,7 @@ For yourself it has the admin part too. The app shows that whenever it can be re
 get a notification for every new request, and when something you added yourself is ready: for series once per season.
 
 1. Invite yourself as a friend, then tick "Admin" under Requests, Friends, Edit.
-2. Check the addresses under Settings, `Admin part in the Android app`. With Tailscale, add the address your server has there.
+2. Check the addresses under Settings, `Android app`. With Tailscale, add the address your server has there.
 
 What you add with the login you made first is told to the account you made admin first.
 
@@ -179,7 +179,7 @@ With another key, change the fingerprint in `server/friends.py` too. For a new v
 
 Phones that have the app get new versions from your server. `python tools/pack_app.py android/app/build/outputs/apk/release
 /path/to/update-code.txt` puts the app in `server/app.bin`, encrypted, because it holds your address. Enter that code once
-under Settings, `App updates`. Keep it with the signing key.
+under Settings, `Android app`. Keep it with the signing key.
 
 ## Update and back up
 
