@@ -3,7 +3,7 @@ export const PAGE = {
   "Complete": "Compleet", "Partly there": "Deels aanwezig", "Downloading": "Wordt gedownload", "Missing": "Ontbreekt", "Not released yet": "Nog niet uit",
   "Waiting for you": "Wacht op jou", "Approved": "Goedgekeurd", "Declined": "Afgewezen", "Removed from library": "Uit bibliotheek verwijderd",
   "All seasons": "Alle seizoenen", "First season": "Eerste seizoen", "Latest season": "Nieuwste seizoen", "Only new episodes": "Alleen nieuwe afleveringen",
-  "Home": "Home", "Library": "Bibliotheek", "Downloads": "Downloads", "Torrents": "Torrents", "NZB": "NZB", "Requests": "Aanvragen", "Indexers": "Indexers", "Settings": "Instellingen",
+  "Version {}": "Versie {}", "Home": "Home", "Library": "Bibliotheek", "Downloads": "Downloads", "Torrents": "Torrents", "NZB": "NZB", "Requests": "Aanvragen", "Indexers": "Indexers", "Settings": "Instellingen",
   "Series": "Series", "Series|one": "Serie", "Films": "Films", "Film": "Film", "Series without Sonarr": "Series zonder Sonarr",
   // counted
   "request": "aanvraag", "requests": "aanvragen", "other download": "andere download", "other downloads": "andere downloads", "indexer": "indexer", "indexers": "indexers",

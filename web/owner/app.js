@@ -63,7 +63,8 @@ function frame() {
     h("aside.side", {},
       h("nav", { "aria-label": T("Main") }, Object.entries(PAGES).map(([k, v]) => [h("a", { href: "#" + k, class: EXTRA.includes(k) ? "extra" : "" }, v),
         k === "indexers" && Object.entries(NZB).map(([p, l]) => h("a.sub.extra", { href: "#indexers/" + p }, l))]),
-        h("button.more", { "aria-expanded": "false", onclick: e => e.currentTarget.setAttribute("aria-expanded", String($(".side nav").classList.toggle("open"))) }, T("More")))),
+        h("button.more", { "aria-expanded": "false", onclick: e => e.currentTarget.setAttribute("aria-expanded", String($(".side nav").classList.toggle("open"))) }, T("More")),
+        me.version && h("p.version", {}, T`Version ${me.version}`))),
     h(".page", {},
       h("main", { id: "main" }))));
 }
