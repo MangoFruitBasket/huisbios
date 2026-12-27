@@ -34,6 +34,10 @@ PROFILES = {
 }
 
 
+# What decides between releases, the most important first. The owner can change the order.
+ORDER = ["quality", "dutch", "other", "season", "english"]
+
+
 def weight(quality: str) -> int:
     return QUALITIES[quality][0]
 
@@ -188,7 +192,18 @@ def wrong_language(p: Parsed, series: dict, episodes: list[dict]) -> str:
     return f"It doesn't say that it is in {wanted}, so it is most likely in {original}."
 
 
-def judge(row: dict, parsed: Parsed | None, series: dict | None, found: list[dict], *, profile: int, blocked, under_way: dict[int, dict], wanted_only: bool = True) -> Choice:
+def wishes(row: dict, quality: str, order: list[str], season: bool | None = None, most: int = 1000) -> tuple:
+    """How well a release fits, in the order that was set. A season in one piece only counts against separate episodes.
+
+    "other" is about subtitles of only other languages: having those is worse than nothing known.
+    """
+    x = hints.read(row)
+    english = 2 if "en" in x["listed"] or "en" in x["named"] or x["several"] == "subs" else int(x["points"] == 1)
+    value = {"quality": min(weight(quality), most), "dutch": x["points"] >= hints.DUTCH, "other": x["points"] >= 0, "season": season, "english": english}
+    return tuple(value[k] for k in order if k != "season" or season is not None)
+
+
+def judge(row: dict, parsed: Parsed | None, series: dict | None, found: list[dict], *, profile: int, blocked, under_way: dict[int, dict], wanted_only: bool = True, order: list[str] = ORDER) -> Choice:
     c = Choice(row, parsed, found)
     no = c.why.append
     if not parsed:
@@ -246,16 +261,18 @@ def judge(row: dict, parsed: Parsed | None, series: dict | None, found: list[dic
             no("What you have is as good or better.")
         elif all(weight(f["quality"]) >= weight(enough) and weight(q.name) != weight(f["quality"]) for f in files):
             no("What you have is good enough for the profile.")
+        elif hints.read(row)["points"] < hints.DUTCH and any("nl" in f.get("subs", ()) and (order.index("dutch") < order.index("quality") or weight(f["quality"]) == weight(q.name)) for f in files):
+            no("What you have has Dutch subtitles, and this one may not.")
     elif any(f and weight(f["quality"]) > weight(q.name) for f in files):
         no("Some of these episodes would get worse.")
     if all(e["id"] in under_way for e in found) and not all(better(q, parsed.group, under_way[e["id"]]) for e in found):
         no("It is already being downloaded.")
-    c.score = rank(row, parsed, found, runtime, now)
+    c.score = rank(row, parsed, found, runtime, now, order)
     return c
 
 
-def rank(row: dict, p: Parsed, found: list[dict], runtime: int, now: datetime) -> tuple:
-    """Quality first, then the subtitles, usenet before torrent, whole seasons, few episodes, seeders or age, and a normal size."""
+def rank(row: dict, p: Parsed, found: list[dict], runtime: int, now: datetime, order: list[str] = ORDER) -> tuple:
+    """First what was set as most important, then usenet before torrent, whole seasons, few episodes, seeders or age, and a normal size."""
     torrent = row["protocol"] == "torrent"
     seeds, peers = row.get("seeds") or 0, (row.get("seeds") or 0) + (row.get("leeches") or 0)
     age = 0.0
@@ -265,5 +282,8 @@ def rank(row: dict, p: Parsed, found: list[dict], runtime: int, now: datetime) -
     except (ValueError, TypeError):
         pass
     away = -round(abs(row["size"] - runtime * 95 * MB) / (200 * MB)) if runtime and row["size"] else 0
-    return (weight(p.quality.name), p.quality.real, p.quality.version, hints.read(row)["points"], not torrent, p.full_season, -len(found), -min((e["number"] for e in found), default=0),
+    wanted = list(wishes(row, p.quality.name, order))
+    at = [k for k in order if k != "season"].index("quality")
+    wanted[at + 1:at + 1] = [p.quality.real, p.quality.version]
+    return (*wanted, not torrent, p.full_season, -len(found), -min((e["number"] for e in found), default=0),
             (round(math.log10(seeds)) if seeds else 0, round(math.log10(peers)) if peers else 0) if torrent else (age, 0), away)

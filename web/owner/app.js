@@ -225,6 +225,22 @@ const views = {
     const quality = h("select", { onchange: async e => { try { await api("PUT", "series", { profile: +e.target.value }); toast(T("Quality saved.")); } catch (x) { lost(x); } } }, s.profiles.map(p => h("option", { value: p.id, selected: p.id === s.profile }, p.name)));
     const hours = h("input", { type: "number", min: 1, max: 720, step: 1, required: true, value: s.stalled });
     const days = h("input", { type: "number", min: 1, max: 365, step: 1, required: true, value: s.share_days });
+    const WISH = { quality: [T("Best picture"), T("The highest quality that the profile allows")], dutch: [T("Dutch subtitles"), T("As far as the indexer or the name tells")],
+      other: [T("Not only other languages"), T("Avoids releases with only Danish subtitles, for example")], season: [T("Season in one piece"), T("What is above this can be a reason to take separate episodes")],
+      english: [T("English subtitles"), T("As far as the indexer or the name tells")] };
+    const wishes = h("ol.list.order"), reset = h("button", { onclick: () => reorder(s.standard_order) }, T("Standard order"));
+    const reorder = async (order, at) => {
+      try { await api("PUT", "series", { order }); s.order = order; drawWishes(); toast(T("Order saved.")); if (at) { const li = wishes.children[order.indexOf(at[0])]; (li.querySelector(`[data-by="${at[1]}"]:not(:disabled)`) ?? li.querySelector("button:not(:disabled)")).focus(); } }
+      catch (x) { lost(x); }
+    };
+    const drawWishes = () => {
+      reset.disabled = s.order.join() === s.standard_order.join();
+      wishes.replaceChildren(...s.order.map((k, i) => {
+        const move = (by, sign, label) => h("button", { "data-by": by, "aria-label": label, title: label, disabled: !s.order[i + by], onclick: () => { const o = [...s.order]; [o[i], o[i + by]] = [o[i + by], o[i]]; reorder(o, [k, by]); } }, sign);
+        return h("li", {}, h("span.num.dim", {}, i + 1), h(".grow", {}, h("strong", {}, WISH[k][0]), h("p.dim.small", {}, WISH[k][1])), move(-1, "↑", T`Move ${WISH[k][0]} up`), move(1, "↓", T`Move ${WISH[k][0]} down`));
+      }));
+    };
+    drawWishes();
     const state = { on: ["on", T("Thuisbios does your series"), T("It looks for new episodes every 15 minutes and files them in your series folder.")],
       trial: ["waiting", T("Trial: Sonarr works, Thuisbios watches"), T("Thuisbios chooses what it would download and compares that with Sonarr. It doesn't download or change anything.")],
       off: ["idle", s.sonarr_known ? T("Sonarr does your series") : T("Not in use"), s.sonarr_known ? T("Copy your list first, then start a trial.") : T("Switch to Thuisbios to follow series here.")] }[s.mode];
@@ -247,6 +263,7 @@ const views = {
         c?.skipped.length > 0 && h("details", {}, h("summary", {}, T`${c.skipped.length} not copied`), h("ul.list", {}, c.skipped.map(x => h("li", {}, S(x))))),
         s.warnings.length > 0 && h("details", {}, h("summary", {}, T`${s.warnings.length} with a warning`), h("ul.list", {}, s.warnings.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.title), h("p.small.dim", {}, S(x.warning))))))),
         h(".row.filters", {}, h("label", {}, T("Quality for new series"), quality))),
+      h("section", {}, h(".row.apart", {}, h("h2", {}, T("Order of preferences")), reset), h("p.dim", {}, T("The first line counts most. The next one only decides between releases that are equal in everything above it. This is for new downloads: nothing is replaced only for its subtitles.")), wishes),
       h("section", {}, h("h2", {}, T("Cleaning up torrents")), h("p.dim", {}, T("Only for torrents that Thuisbios chose itself. If nothing comes in for this many hours, it deletes the torrent and looks for another one. After filing, a torrent is shared until it reaches your ratio, or for at most this many days. Then its files are deleted. Your library keeps its own copy.")),
         h("form.row.filters", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "series", { stalled: +hours.value, share_days: +days.value }); toast(T("Limits saved.")); } catch (x) { lost(x); } } }, h("label", {}, T("Hours without progress"), hours), h("label", {}, T("Days to share at most"), days), h("button", {}, T("Save limits")))),
       h("section", {}, h("h2", {}, T("What happened")), s.log.length ? h("ul.list", {}, s.log.map(x => h("li", {}, h(".grow", {}, h("strong", {}, [x.series, S(x.what)].filter(Boolean).join(": ")), x.tries ? h("details.small", {}, h("summary", {}, T("Show each try")), x.tries.map(t => h("p.dim.small", {}, S(t)))) : h("p.dim.small", {}, S(x.detail))), h("span.dim.small.num", {}, date(x.created * 1000, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))))) : h("p.dim", {}, T("Nothing yet."))),

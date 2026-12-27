@@ -563,6 +563,10 @@ def test_series_without_sonarr(owner, world):
     extra.unlink()
     assert owner.put("/api/series", json={"stalled": 0}).status_code == 422
     assert owner.put("/api/series", json={"stalled": 36}).status_code == 200 and owner.get("/api/series").json()["stalled"] == 36
+    order = owner.get("/api/series").json()["order"]
+    assert order == owner.get("/api/series").json()["standard_order"] and order[0] == "quality"
+    assert owner.put("/api/series", json={"order": order[::-1]}).status_code == 200 and owner.get("/api/series").json()["order"] == order[::-1]
+    assert {owner.put("/api/series", json={"order": x}).status_code for x in (order[1:], order[1:] + ["size"], order[1:] + order[1:2])} == {422}
     assert owner.put("/api/series", json={"share_days": 7}).status_code == 200 and owner.get("/api/series").json()["share_days"] == 7
     new = friend(owner, "Preview").get("/api/title/tvdb:2003").json()           # not in the library, and still with its episodes
     assert new["state"] is None and len(new["episodes"]) == 6 and new["episodes"][0]["date"] and not new["episodes"][0]["wanted"]

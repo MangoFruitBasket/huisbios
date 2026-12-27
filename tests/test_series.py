@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from server.connectors import ConnectorError
-from server.series import files, hints
+from server.series import choose, files, hints
 from server.series.engine import BuiltinSeries
 from server.store import Store
 
@@ -1070,6 +1070,16 @@ async def test_subtitles_in_the_choice(w):
     assert found == {(one(1)["title"], (1,)), (one(2)["title"], (2,)), (danish["title"], (3, 4, 5, 6, 7, 8))} and not r["missing"] and r["sources"][0]["listed"] == 1
     found, r = await picks(one(1), one(2, "HC."))
     assert found == {(one(1)["title"], (1,))} and r["missing"] == [2, 3, 4, 5, 6, 7, 8]
+    # in another order
+    low = row(f"{name}E01.720p.Dutch.Subs.WEB-DL-F", 1500)
+    order = lambda *first: w.store.put("series_order", [*first, *(k for k in choose.ORDER if k not in first)])
+    order("dutch")
+    assert (await picks(english, low))[0] == {(low["title"], (1,)), (english["title"], (2, 3, 4, 5, 6, 7, 8))}
+    order("season")
+    assert (await picks(danish, one(1, "Dutch.Subs.")))[0] == {(danish["title"], "all")}
+    order("english")
+    assert (await picks(plain, one(1, subs=["English"]), dutch))[0] == {(one(1)["title"], (1,)), (dutch["title"], (2, 3, 4, 5, 6, 7, 8))}
+    w.store.put("series_order", ["quality"])            # broken, so the standard one
     # for real
     answer([danish, one(1, subs=["English"]), one(2, subs=["Dutch", "English"])])
     await w.e.watch_season(id, 2, True)
@@ -1084,6 +1094,30 @@ async def test_subtitles_in_the_choice(w):
             j["state"] = "failed"
     await round_(w)
     assert held() == {danish["title"]: set(ids.values())} and grabbed(w).count(danish["title"]) == 1
+
+
+@run
+async def test_dutch_subtitles_are_not_lost(w):
+    """A repaired or better release doesn't take the place of one with Dutch subtitles, unless the picture counts more."""
+    id = await add(w, 1006)
+    f = video(w.root / "Signal Box (2021)/Season 1", "Signal Box - S01E01 - Part 1 WEBDL-1080p.mkv")
+    await w.e.look_at_files(id)
+    proper, better = "Signal.Box.S01E01.PROPER.1080p.WEB-DL-GRP", "Signal.Box.S01E01.1080p.BluRay.x264-GRP"
+    assert judged(w, proper).ok and judged(w, better, size=5000).ok
+    e = w.store.one("SELECT id, file FROM episodes WHERE file IS NOT NULL")
+    w.store.run("UPDATE episodes SET file=? WHERE id=?", json.dumps(json.loads(e["file"]) | {"subs": ["en", "nl"]}), e["id"])
+    assert "Dutch" in judged(w, proper).why[0] and judged(w, proper, subs=["Dutch"]).ok and judged(w, better, size=5000).ok
+    w.store.put("series_order", ["dutch", *(k for k in choose.ORDER if k != "dutch")])
+    assert "Dutch" in judged(w, better, size=5000).why[0] and judged(w, better, size=5000, subs=["Dutch"]).ok
+    # what a file holds is written down when it is filed
+    w.browser.rows = [row("Signal.Box.S01E02.1080p.WEB-DL-GRP")]
+    await w.e.search(id)
+    folder = w.down / "NzbDownloads/TV Downloads/Signal.Box.S01E02.1080p.WEB-DL-GRP"
+    video(folder, "Signal.Box.S01E02.1080p.WEB-DL-GRP.mkv")
+    (folder / "Signal.Box.S01E02.1080p.WEB-DL-GRP.nl.srt").write_text("hoi")
+    next(iter(w.nzb)).update(state="done")
+    await round_(w)
+    assert have(w, id)[(1, 2)]["subs"] == ["nl"]
 
 
 @run

@@ -61,3 +61,6 @@ code.link { display: block; background: var(--night); padding: .75rem; border-ra
 /* seven words in the menu are too wide for the smallest phones */
 @media (max-width: 24rem) { .side nav a, .more { font-size: .68rem; } }
 @media (max-width: 21.5rem) { .side nav a, .more { font-size: .58rem; } }
+/* two arrows stay beside the text, also on a phone */
+.list.order > li { flex-wrap: nowrap; }
+.list.order .grow { flex-basis: 0; }

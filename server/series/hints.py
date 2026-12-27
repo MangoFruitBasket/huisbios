@@ -1,7 +1,7 @@
 """What is known about the subtitles of a release before it is downloaded: from the indexer, and from its name.
 
 An indexer reads this from an upload once it has looked inside, and many uploads have nothing filled in. A name is only a hint.
-Dutch counts most, then English; the picture always counts more (choose.rank).
+How much it counts is up to the order that was set (choose.wishes).
 """
 from __future__ import annotations
 

@@ -20,7 +20,7 @@ from .diary import about, measure, note, scrub, secrets_of
 from .hub import KINDS, Hub, outcome
 from .push import Push, private
 from .requests import Requests
-from .series.choose import CHOICES
+from .series.choose import CHOICES, ORDER
 from .series.engine import SHARE_DAYS, STALLED
 from .store import Store, hash_password
 from .torrent.browse import CATEGORIES, Browser
@@ -230,6 +230,7 @@ class SeriesSetup(BaseModel):
     profile: int | None = Field(None, ge=1, le=6)
     stalled: int | None = Field(None, ge=1, le=720)         # hours
     share_days: int | None = Field(None, ge=1, le=365)
+    order: list[Literal[*ORDER]] | None = Field(None, min_length=len(ORDER), max_length=len(ORDER))
 
 
 def clean_url(url: str) -> str:
@@ -578,7 +579,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         if (await vpn.status())["state"] == "on":
             await part("Torrent client", vpn.ask("GET", "/status"))
             await part("Torrents", vpn.ask("GET", "/torrents"))
-        lines += ["", "== Settings", f"NZB servers: {[{'connections': s['connections'], 'port': s['port']} for s in usenet.servers()]}, series: {own.mode if own else 'off'}, stand-still hours: {store.get('series_stalled', STALLED)}, share days: {store.get('series_share_days', SHARE_DAYS)}"]
+        lines += ["", "== Settings", f"NZB servers: {[{'connections': s['connections'], 'port': s['port']} for s in usenet.servers()]}, series: {own.mode if own else 'off'}, stand-still hours: {store.get('series_stalled', STALLED)}, share days: {store.get('series_share_days', SHARE_DAYS)}, order: {own.order() if own else ''}"]
         lines += ["", "== Series downloads", *(json.dumps(g, ensure_ascii=False) for g in store.all("SELECT * FROM grabs WHERE state NOT IN ('cleared','trial') ORDER BY id DESC LIMIT 100"))]
         lines += [json.dumps(g) for g in store.all("SELECT * FROM leftovers")]
         try:
@@ -733,7 +734,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
             app_ = {"ok": False}
         count = {r["what"]: r["n"] for r in store.all("SELECT what, COUNT(*) n FROM series_log WHERE trial=1 GROUP BY what")}
         return {"mode": s.mode, "folder": folder["ok"], "sonarr": app_["ok"], "sonarr_known": bool(hub.config("series")), "indexers": any(x["on"] for x in browser.indexers()),
-                "series": len(s.every()), "copying": s.copying, "profile": store.get("series_profile", 5), "stalled": store.get("series_stalled", STALLED), "share_days": store.get("series_share_days", SHARE_DAYS), "profiles": (await s.options())["profiles"],
+                "series": len(s.every()), "copying": s.copying, "profile": store.get("series_profile", 5), "stalled": store.get("series_stalled", STALLED), "share_days": store.get("series_share_days", SHARE_DAYS), "order": s.order(), "standard_order": ORDER, "profiles": (await s.options())["profiles"],
                 "compared": {"same": count.get("Same choice as Sonarr", 0), "other": count.get("Another choice than Sonarr", 0), "only": count.get("Only Sonarr took this", 0)},
                 "warnings": store.all("SELECT title, warning FROM series WHERE warning != '' ORDER BY title"),
                 "stuck": store.all("SELECT g.id, g.release, g.problem, s.title FROM grabs g JOIN series s ON s.id=g.series_id WHERE g.state='attention'"), "log": s.log(),
@@ -741,12 +742,16 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
 
     @app.put("/api/series", dependencies=[me])
     async def change_series(body: SeriesSetup):
+        if body.order is not None and len({*body.order}) < len(ORDER):
+            raise HTTPException(422, "The order must hold every preference once.")
         if body.profile is not None:
             store.put("series_profile", body.profile)
         if body.stalled is not None:
             store.put("series_stalled", body.stalled)
         if body.share_days is not None:
             store.put("series_share_days", body.share_days)
+        if body.order is not None:
+            store.put("series_order", body.order)
         if body.mode is not None:
             await hub.own_series.switch(body.mode)
             hub.cache.clear()
