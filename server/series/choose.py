@@ -35,7 +35,7 @@ PROFILES = {
 
 
 # What decides between releases, the most important first. The owner can change the order.
-ORDER = ["quality", "dutch", "other", "season", "english"]
+ORDER = ["quality", "both", "dutch", "other", "season", "english"]
 
 
 def weight(quality: str) -> int:
@@ -199,7 +199,7 @@ def wishes(row: dict, quality: str, order: list[str], season: bool | None = None
     """
     x = hints.read(row)
     english = 2 if "en" in x["listed"] or "en" in x["named"] or x["several"] == "subs" else int(x["points"] == 1)
-    value = {"quality": min(weight(quality), most), "dutch": x["points"] >= hints.DUTCH, "other": x["points"] >= 0, "season": season, "english": english}
+    value = {"quality": min(weight(quality), most), "both": x["points"] >= hints.BOTH, "dutch": x["points"] >= hints.DUTCH, "other": x["points"] >= 0, "season": season, "english": english}
     return tuple(value[k] for k in order if k != "season" or season is not None)
 
 

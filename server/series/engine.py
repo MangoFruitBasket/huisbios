@@ -658,7 +658,9 @@ class BuiltinSeries(Library):
         return choose.judge(row, p, s, found, profile=s["profile"] if s else 5, blocked=self.blocked, under_way=self.under_way(), wanted_only=not by_hand, order=self.order())
 
     def order(self) -> list[str]:
-        kept = self.store.get("series_order", choose.ORDER)
+        kept = list(self.store.get("series_order", choose.ORDER))
+        if "both" not in kept and "dutch" in kept:          # saved before this one existed
+            kept.insert(kept.index("dutch"), "both")
         return kept if sorted(kept) == sorted(choose.ORDER) else choose.ORDER
 
     def blocked(self, row: dict) -> bool:
@@ -1158,7 +1160,7 @@ class BuiltinSeries(Library):
                 if c.parsed.full_season:
                     await self.season(self.one(c.episodes[0]["series_id"]), group)
                 else:
-                    if hints.read(c.row)["points"] < hints.DUTCH:       # perhaps another one, that just isn't among the latest, has them
+                    if hints.read(c.row)["points"] < hints.BOTH:       # perhaps another one, that just isn't among the latest, has them
                         s = self.one(c.episodes[0]["series_id"])
                         more, _ = await self.look(s, self.parts(s["id"]), c.episodes, whole=False)
                         known = {(x.row["title"], x.row.get("source")) for x in group}

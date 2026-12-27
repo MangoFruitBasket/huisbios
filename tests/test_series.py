@@ -1145,16 +1145,23 @@ async def test_subtitles_in_the_choice(w):
     assert found == {(one(1)["title"], (1,)), (one(2)["title"], (2,)), (danish["title"], (3, 4, 5, 6, 7, 8))} and not r["missing"] and r["sources"][0]["listed"] == 1
     found, r = await picks(one(1), one(2, "HC."))
     assert found == {(one(1)["title"], (1,))} and r["missing"] == [2, 3, 4, 5, 6, 7, 8]
+    # Dutch and English together go before only Dutch, also as separate episodes
+    assert (await picks(dutch, one(1, subs=["Dutch", "English"])))[0] == {(one(1)["title"], (1,)), (dutch["title"], (2, 3, 4, 5, 6, 7, 8))}
     # in another order
     low = row(f"{name}E01.720p.Dutch.Subs.WEB-DL-F", 1500)
     order = lambda *first: w.store.put("series_order", [*first, *(k for k in choose.ORDER if k not in first)])
     order("dutch")
     assert (await picks(english, low))[0] == {(low["title"], (1,)), (english["title"], (2, 3, 4, 5, 6, 7, 8))}
     order("season")
+    assert (await picks(dutch, one(1, subs=["Dutch", "English"])))[0] == {(dutch["title"], "all")}
     assert (await picks(danish, one(1, "Dutch.Subs.")))[0] == {(danish["title"], "all")}
     order("english")
     assert (await picks(plain, one(1, subs=["English"]), dutch))[0] == {(one(1)["title"], (1,)), (dutch["title"], (2, 3, 4, 5, 6, 7, 8))}
     w.store.put("series_order", ["quality"])            # broken, so the standard one
+    assert w.e.order() == choose.ORDER
+    w.store.put("series_order", ["season", "english", "quality", "dutch", "other"])     # saved before there was a line for both
+    assert w.e.order() == ["season", "english", "quality", "both", "dutch", "other"] and w.e.order() == w.e.order()
+    w.store.put("series_order", choose.ORDER)
     # for real
     answer([danish, one(1, subs=["English"]), one(2, subs=["Dutch", "English"])])
     await w.e.watch_season(id, 2, True)

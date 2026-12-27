@@ -235,7 +235,7 @@ const views = {
     const quality = h("select", { onchange: async e => { try { await api("PUT", "series", { profile: +e.target.value }); toast(T("Quality saved.")); } catch (x) { lost(x); } } }, s.profiles.map(p => h("option", { value: p.id, selected: p.id === s.profile }, p.name)));
     const hours = h("input", { type: "number", min: 1, max: 720, step: 1, required: true, value: s.stalled });
     const days = h("input", { type: "number", min: 1, max: 365, step: 1, required: true, value: s.share_days });
-    const WISH = { quality: [T("Best picture"), T("The highest quality that the profile allows")], dutch: [T("Dutch subtitles"), T("As far as the indexer or the name tells")],
+    const WISH = { quality: [T("Best picture"), T("The highest quality that the profile allows")], both: [T("Dutch and English subtitles"), T("Both in one release")], dutch: [T("Dutch subtitles"), T("As far as the indexer or the name tells")],
       other: [T("Not only other languages"), T("Avoids releases with only Danish subtitles, for example")], season: [T("Season in one piece"), T("What is above this can be a reason to take separate episodes")],
       english: [T("English subtitles"), T("As far as the indexer or the name tells")] };
     const wishes = h("ol.list.order"), reset = h("button", { onclick: () => reorder(s.standard_order) }, T("Standard order"));

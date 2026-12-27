@@ -21,6 +21,7 @@ SEVERAL = re.compile(r"(?<![a-z])multi(?![a-z])", re.I)
 NORDIC = re.compile(r"(?<![a-z])nordic(?![a-z])", re.I)
 FRENCH = re.compile(r"(?<![a-z])(?:vostfr|subfrench)(?![a-z])", re.I)
 DUTCH = 4            # as many points as this, and there are Dutch ones
+BOTH = 6             # Dutch and English
 START = re.compile(r"(?<![a-z0-9])s\d{1,4}(?![a-z])|(?<![a-z0-9])s\d{1,4}e\d+|(?<!\d)\d{4}[-. ]\d\d[-. ]\d\d(?!\d)", re.I)
 
 
