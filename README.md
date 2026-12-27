@@ -29,8 +29,8 @@ another provider. You can search your indexers, and add magnet links or torrent 
 
 Downloads are saved in the mapped `Downloads` folder, so they stay when you remove the container. Torrents
 go to `Torrent downloads` in it, with three folders: `Movie Downloads`, `TV Downloads` and `Manual downloads`. Everything
-you add yourself goes to `Manual downloads`. The other two are for the built-in replacement of Sonarr and
-Radarr, which doesn't exist yet. The hidden `.huisbios` folder remembers your torrents, so leave it there.
+you add yourself goes to `Manual downloads`. The other two are for series and films
+that Huisbios looks for itself. The hidden `.huisbios` folder remembers your torrents, so leave it there.
 
 **The torrent client can't use your normal connection.** It runs as a user of its own, and:
 
@@ -133,11 +133,41 @@ the name. A season in one piece without known Dutch subtitles gives way to separ
 languages also to separate episodes with English or unknown ones. The season is then only used for the rest. Missing subtitles never
 stop a download, and nothing you have is replaced for them. A release that is known to have its subtitles in the picture (HC, hardsub)
 is never picked by itself. A manual search shows what is known about
-the subtitles; for films, which go through Radarr, only from the name. `Preview choice` in a season shows what would be picked, and downloads nothing. Prowlarr leaves out what a
+the subtitles; for films that go through Radarr, only from the name. `Preview choice` in a season shows what would be picked, and downloads nothing. Prowlarr leaves out what a
 Newznab indexer tells about subtitles, so connect such an indexer without Prowlarr.
 
 Release names are read with the rules of Sonarr (`tools/import_sonarr.py` renews them). Episodes come from
 [TVmaze](https://www.tvmaze.com) (CC BY-SA 4.0), scene numbering from [TheXEM](https://thexem.info).
+
+## Films without Radarr
+
+Huisbios can find, download and file films itself, with the same indexers and downloaders as for series.
+
+1. Add your films folder to the compose file: `- /mnt/user/YOUR-FILMS-FOLDER:/films`.
+2. Get a free API key at [TMDB](https://www.themoviedb.org/settings/api) and enter it under Settings, `Films without Radarr`.
+   It is tested first, and only a key that works is saved.
+3. Copy the list from Radarr. This only reads.
+4. Start the trial. What you add in Huisbios from then on, Huisbios downloads itself. Radarr keeps the films it has,
+   and for those Huisbios notes what it would have chosen.
+5. Switch to Huisbios when you are happy with it, and stop the Radarr container. The films from Radarr come along and
+   nothing you have is downloaded again. You can go back at any time.
+
+For each film you choose the quality, the language, the edition and from when to look for it: the digital release (or the disc,
+whichever is first), the cinema release or right away. A film without a digital or disc date is looked for 90 days after the cinema.
+Recordings from the cinema and 3D are never picked. A better release replaces what you have until the quality you chose is there,
+so a film in 4K can come in 1080p first.
+
+A release has to fit the title and the year. If that isn't sure, it is only in the manual search. The order of preferences and the
+largest size per quality, in GB for each hour of film, are on the same page. Existing films stay where they are, and new ones get names
+in the form that Radarr used.
+
+Films of a collection are on the page of the film. When you follow a collection, new parts are added by themselves.
+
+A replaced or removed film stays in `.huisbios-recycle` in the films folder for 7 days.
+
+Under Settings, `Plex and Jellyfin`, Huisbios can ask your player to look at its folders when a film or episode is there.
+
+This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 ## Friends app
 

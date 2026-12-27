@@ -283,11 +283,11 @@ const views = {
     const key = h("input", { type: "password", autocomplete: "off", required: true, minLength: 20, placeholder: s.key ? T("Saved") : "" }), check = h("button", { class: s.key ? "" : "main" }, T("Test and save"));
     const { wishes, reset } = ranking("films", s);
     const NAMES = { sd: "SD", 720: "720p", 1080: "1080p", 2160: "4K" };
-    const sizes = Object.fromEntries(["sd", "720", "1080", "2160"].map(k => {
+    const sizes = ["sd", "720", "1080", "2160"].map(k => {
       const input = h("input", { type: "number", min: .2, max: 200, step: "any", required: true, value: s.sizes[k], oninput: () => tell() }), hint = h("span.dim.small.num"), tell = () => { hint.textContent = input.value ? T`${(input.value * 2.5).toLocaleString(locale, { maximumFractionDigits: 1 })} GB for a film of 2.5 hours` : ""; };
       tell(); return [k, { input, hint, tell }];
-    }));
-    const standard = h("button", { type: "button", onclick: () => { for (const [k, x] of Object.entries(sizes)) { x.input.value = s.standard_sizes[k]; x.tell(); } sizes.sd.input.form.requestSubmit(); } }, T("Standard sizes"));
+    });
+    const standard = h("button", { type: "button", onclick: () => { for (const [k, x] of sizes) { x.input.value = s.standard_sizes[k]; x.tell(); } sizes[0][1].input.form.requestSubmit(); } }, T("Standard sizes"));
     const state = { on: ["on", T("Thuisbios does your films"), T("It looks for new releases every 15 minutes and files them in your films folder.")],
       trial: ["on", T("Trial: Thuisbios does new films, Radarr keeps its own"), T("What you add here, Thuisbios downloads itself. For the films in Radarr it only notes what it would have chosen.")],
       off: ["idle", s.radarr_known ? T("Radarr does your films") : T("Not in use"), s.radarr_known ? T("Copy your list first, then start a trial.") : T("Switch to Thuisbios to have films here.")] }[s.mode];
@@ -311,9 +311,9 @@ const views = {
         h(".row.filters", {}, h("label", {}, T("Quality for new films"), quality))),
       h("section", {}, h(".row.apart", {}, h("h2", {}, T("Order of preferences")), reset), h("p.dim", {}, T("The first line counts most. The next one only decides between releases that are equal in everything above it. This is for new downloads: nothing is replaced only for its subtitles.")), wishes),
       h("section", {}, h(".row.apart", {}, h("h2", {}, T("Largest size")), standard), h("p.dim", {}, T("In GB for each hour of film. Larger releases aren't picked by themselves. You can still choose them in a manual search.")),
-        h("form.row.filters", { onsubmit: async e => { e.preventDefault(); await put({ sizes: Object.fromEntries(Object.entries(sizes).map(([k, x]) => [k, +x.input.value])) }, T("Sizes saved.")); } }, Object.entries(sizes).map(([k, x]) => h("label", {}, NAMES[k], x.input, x.hint)), h("button", {}, T("Save sizes")))),
+        h("form.row.filters", { onsubmit: async e => { e.preventDefault(); await put({ sizes: Object.fromEntries(sizes.map(([k, x]) => [k, +x.input.value])) }, T("Sizes saved.")); } }, sizes.map(([k, x]) => h("label", {}, NAMES[k], x.input, x.hint)), h("button", {}, T("Save sizes")))),
       happened(s.log),
-      h("section.credit", {}, h("img", { src: "/app/tmdb.svg", alt: "TMDB", width: "7rem" }), h("p.dim.small", {}, "This product uses the TMDB API but is not endorsed or certified by TMDB."))];
+      h("section.credit", {}, h("img", { src: "/app/tmdb.svg", alt: "TMDB", width: "7rem", onerror: e => e.target.replaceWith("TMDB") }), h("p.dim.small", {}, "This product uses the TMDB API but is not endorsed or certified by TMDB."))];
   },
   settings(part) {
     if (parts[part]) return parts[part]();
