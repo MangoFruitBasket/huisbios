@@ -28,9 +28,16 @@ jobs:
           pip install -r requirements.txt pytest
           python -m pytest -q tests
       - name: Build
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/image.yml/runs?branch=main&status=success&per_page=100" > /tmp/runs.json
+          VERSION=$(python tools/version.py < /tmp/runs.json)
+          [ "$GITHUB_REF" = refs/heads/main ] || VERSION=$VERSION-try
+          echo "Version $VERSION, commit ${GITHUB_SHA::7}" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
-          docker build --pull --build-arg "VERSION=${GITHUB_SHA::7}" --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t huisbios:test .
+          docker build --pull --build-arg "VERSION=$VERSION" --build-arg "COMMIT=${GITHUB_SHA::7}" --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" -t huisbios:test .
       - name: The unpackers are in the image
         run: |
           docker run --rm --read-only --tmpfs /tmp huisbios:test sh -ec '
@@ -77,7 +84,7 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          for tag in latest "${GITHUB_SHA::7}"; do
+          for tag in "$VERSION" "${GITHUB_SHA::7}" latest; do
             docker tag huisbios:test "$IMAGE:$tag"
             docker push "$IMAGE:$tag" || { sleep 15; docker push "$IMAGE:$tag"; }
           done

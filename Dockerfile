@@ -21,5 +21,7 @@ VOLUME /config
 EXPOSE 8700 8701
 ARG VERSION=unknown
 ENV HUISBIOS_VERSION=$VERSION
+ARG COMMIT=unknown
+ENV HUISBIOS_COMMIT=$COMMIT
 HEALTHCHECK --interval=60s --timeout=5s --start-period=20s CMD ["python", "-c", "import os,urllib.request as u; [u.urlopen(f'http://127.0.0.1:{os.environ.get(k, d)}/healthz', timeout=4) for k, d in (('OWNER_PORT', 8700), ('FRIENDS_PORT', 8701))]"]
 CMD ["python", "-m", "server.torrent.boot"]

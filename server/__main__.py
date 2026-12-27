@@ -58,7 +58,7 @@ async def main():
         note.open(logs)
     except OSError:
         pass
-    note("started", version=os.environ.get("HUISBIOS_VERSION", "unknown"))
+    note("started", version=os.environ.get("HUISBIOS_VERSION", "unknown"), commit=os.environ.get("HUISBIOS_COMMIT", "unknown"))
     hub = Hub(store)
     requests = Requests(store, hub)
     push = Push(store, requests)

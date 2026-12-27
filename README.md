@@ -171,7 +171,8 @@ under Settings, `App updates`. Keep it with the signing key.
 ## Update and back up
 
 - Update: `docker compose pull && docker compose up -d`. Every change on the `main` branch is tested,
-  built and published by GitHub. To go back, use an older tag instead of `latest`.
+  built and published by GitHub. The version is the date of the release, such as `2026.12.27`, with `.2` behind it for the
+  second one that day. You see it under Settings, Log. To go back, use an older version as the tag instead of `latest`.
 - Back up: stop the container and copy `/mnt/user/appdata/huisbios/config`. It contains your API keys,
   so keep the copy private.
 
