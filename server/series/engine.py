@@ -15,7 +15,7 @@ from pathlib import Path
 from ..connectors.base import ConnectorError, Library, QueueItem, Title
 from ..diary import note, speed
 from ..store import Store
-from . import align, choose, files, lines, names, tracks
+from . import align, choose, files, hints, lines, names, tracks
 from .guide import Guide, number_scene
 
 SCHEMA = """
@@ -364,6 +364,58 @@ class BuiltinSeries(Library):
                          "protocol": c.row["protocol"], "seeders": c.row.get("seeds"), "score": 0, "ok": c.ok, "why": c.why, "clear": clear or episode_id is not None})
         return sorted(rows, key=lambda r: (not r["ok"], not r["clear"])), errors
 
+    async def compare_subtitles(self, id: int, season: int) -> dict:
+        """Which release would be taken for this season now, and which if Dutch and English subtitles counted. Looks only: nothing is downloaded or changed.
+
+        Judged as if the season weren't there yet. Only whole seasons and the first episode are looked for, to spare the indexers.
+        """
+        s, every, parts = self.one(id), self.every(), self.parts(id)
+        have = list(dict.fromkeys(e["file"].get("release") or Path(e["file"]["path"]).name for e in parts if e["season"] == season and e["file"]))
+        eps = [e | {"file": None} for e in parts]
+        wanted = [e for e in eps if e["season"] == season and e["aired"]]
+        if not wanted:
+            raise ConnectorError("This season or episode is no longer in the list.")
+        rows, errors = {}, []
+        for q in dict.fromkeys(self.questions(s, wanted, whole=True) + self.questions(s, wanted[:1], whole=False)):
+            found, e = await self.find(q, details=True)
+            errors += e
+            for r in found:
+                rows.setdefault((r["title"], r.get("source")), r)
+
+        def judged(r: dict, subs: bool) -> choose.Choice:
+            p = names.parse(r["title"])
+            if p and subs:
+                p = hints.without_subs(p, r["title"])
+            hit = choose.match_series(p, every, self.extra_names) if p else None
+            mine = hit if hit and hit[0]["id"] == id else None
+            return choose.judge(r, p, s if mine else None, choose.match_episodes(p, s, eps, mine[1]) if mine else [], profile=s["profile"], blocked=self.blocked, under_way={}, wanted_only=False)
+        whole, first = {e["id"] for e in wanted}, {wanted[0]["id"]}
+        size = lambda c: 2 if whole <= {e["id"] for e in c.episodes} else 1 if {e["id"] for e in c.episodes} == first else 0
+        now = [c for r in rows.values() if size(c := judged(r, False))]
+        then = [(c, hints.read(c.row)) for r in rows.values() if size(c := judged(r, True))]
+        real = max((c for c in now if c.ok), key=lambda c: (size(c), c.score), default=None)
+        fits = [(c, x) for c, x in then if c.ok]
+        if real:                # subtitles never win from a better picture
+            fits = [(c, x) for c, x in fits if choose.weight(c.parsed.quality.name) >= choose.weight(real.parsed.quality.name)]
+        best = max(fits, key=lambda f: (f[1]["points"], size(f[0]), f[0].score), default=None)
+        if real and best and best[1]["points"] <= hints.read(real.row)["points"]:
+            best = (real, hints.read(real.row))
+        show = lambda c, x: {"title": c.row["title"], "source": c.row.get("source"), "protocol": c.row["protocol"], "size": c.row["size"], "quality": c.parsed.quality.label,
+                             "whole": size(c) == 2, "why": c.why} | x
+        known = sorted((f for f in then if f[1]["points"]), key=lambda f: (f[1]["points"], f[0].ok, size(f[0]), f[0].score or (-1,)), reverse=True)
+        bridged = {x.get("name") for x in self.browser.indexers() if x.get("kind") == "prowlarr"}
+        sources = {}
+        for c, x in then:
+            at = sources.setdefault(c.row.get("source") or "", {"name": c.row.get("source") or "", "found": 0, "listed": 0, "bridged": c.row.get("source") in bridged})
+            at["found"] += 1
+            at["listed"] += bool(x["listed"])
+        out = {"have": have, "now": show(real, hints.read(real.row)) if real else None, "then": show(*best) if best else None, "same": bool(real and best and best[0].row is real.row),
+               "looked": len(then), "suitable": sum(c.ok for c, _ in then), "known": [show(*f) for f in known[:15]], "sources": list(sources.values()), "errors": list(dict.fromkeys(errors))}
+        note("subtitles: choice compared", series=s["title"], season=season, **{k: v for k, v in out.items() if k != "known"})
+        for c, x in sorted(then, key=lambda f: (f[0].ok, f[1]["points"]), reverse=True)[:60]:
+            note("subtitles: candidate", title=c.row["title"], source=c.row.get("source"), **x, why=c.why)
+        return out
+
     @staticmethod
     def age(row: dict) -> int:
         try:
@@ -639,14 +691,14 @@ class BuiltinSeries(Library):
                     out.append(f"{t} S{season:02}E{number:02}")
         return list(dict.fromkeys(out))
 
-    async def find(self, query: str) -> tuple[list[dict], list[str]]:
+    async def find(self, query: str, details: bool = False) -> tuple[list[dict], list[str]]:
         rows, errors = [], []
         for protocol in ("usenet", "torrent"):
             if not any(x["on"] and x["protocol"] == protocol for x in self.browser.indexers()):
                 continue
             t, before = time.monotonic(), len(rows)
             try:
-                r, e = await self.browser.find("all", query, "series", protocol)
+                r, e = await self.browser.find("all", query, "series", protocol, **({"details": True} if details else {}))
                 rows, errors = rows + r, errors + e
             except ConnectorError as e:
                 errors.append(str(e))

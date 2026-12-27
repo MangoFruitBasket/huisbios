@@ -121,6 +121,10 @@ m4v and mov, and only for series that Huisbios does itself. Text that is part of
 An episode with Dutch and English subtitles has a link `Test subtitle timing`. It breaks the timing of the Dutch one in several
 ways, repairs it with the English one and shows what is left of the difference. This happens in memory: no file changes.
 
+`Test subtitle choice` in a season compares the release that would be picked now with the one that would be picked if Dutch and
+English subtitles counted. It looks at what indexers tell and at the name of the release, and downloads nothing. Prowlarr leaves
+out what a Newznab indexer tells about subtitles, so connect such an indexer without Prowlarr to see it.
+
 Release names are read with the rules of Sonarr (`tools/import_sonarr.py` renews them). Episodes come from
 [TVmaze](https://www.tvmaze.com) (CC BY-SA 4.0), scene numbering from [TheXEM](https://thexem.info).
 

@@ -606,6 +606,27 @@ async function alignTest(id, episode, name) {
     })), h("p.dim.small", {}, T`Dutch: ${from(r.dutch)}, ${r.lines[0]} lines. English: ${from(r.english)}, ${r.lines[1]} lines.`));
   } catch (e) { box.replaceChildren(h("p.note", {}, e.message)); }
 }
+// Would another release have been picked with subtitles in mind? Only looks, downloads nothing
+async function choiceTest(id, season, name) {
+  const box = h(".stack", {}, h("p.dim", { role: "status" }, T("Asking all indexers. This can take a minute.")));
+  const d = modal(h(".stack", {}, h("h2", {}, T("Test subtitle choice")), h("p", {}, name), h("p.dim.small", {}, T("Compares the release that Thuisbios would pick now with the one it would pick if Dutch and English subtitles counted. Nothing is downloaded or changed.")), box, h(".row", {}, h("button", { onclick: () => d.close() }, T("Close")))));
+  const langs = l => { const all = l.map(x => /^[a-z]{2,3}(-\w+)?$/.test(x) ? LANGUAGE.of(x) : x); return all.length > 6 ? T`${all.slice(0, 6).join(", ")} and ${all.length - 6} more` : all.join(", "); };
+  const first = l => [...l].sort((a, b) => (b === "nl") - (a === "nl") || (b === "en") - (a === "en"));
+  const signals = r => [r.listed.length > 0 && T`The indexer lists: ${langs(first(r.listed))}`, r.named.length > 0 && T`The name says: ${langs(first(r.named))}`,
+    r.several === "subs" && T("The name says: several subtitles"), r.several === "audio" && T("The name says MULTi, which is mostly about sound")].filter(Boolean);
+  const release = r => [h("strong.small", {}, r.title), h("p.dim.small", {}, [r.protocol === "torrent" ? T("Torrent") : T("NZB"), r.quality, size(r.size), r.source, !r.whole && T("only episode 1")].filter(Boolean).join(", ")),
+    h("p.small", { class: r.points > 0 ? "good" : r.points < 0 ? "bad" : "dim" }, signals(r).join(". ") || T("Nothing known about subtitles")), r.why.map(w => h("p.small.bad", {}, S(w)))];
+  const part = (label, r) => h("li", {}, h(".grow", {}, h("p.dim.small", {}, label), r ? release(r) : h("p", {}, T("No suitable release found."))));
+  try {
+    const r = await api("POST", `library/series/${id}/season/${season}/subtitle-choice`);
+    box.replaceChildren(...errors(r.errors), h("p", {}, h("strong", {}, !r.now && !r.then ? T("There is no suitable release now.") : r.same ? T("The same release would be picked.") : T("Another release would be picked."))),
+      h("ul.list", {}, r.have.length > 0 && h("li", {}, h(".grow", {}, h("p.dim.small", {}, T("You have")), r.have.slice(0, 3).map(x => h("p.small", {}, h("strong", {}, x))), r.have.length > 3 && h("p.dim.small", {}, T`and ${r.have.length - 3} more`))),
+        part(T("Picked now"), r.now), !r.same && part(T("Picked with subtitles in mind"), r.then)),
+      h("p.dim.small", {}, T`${r.looked} releases found, ${r.suitable} suitable.`),
+      ...r.sources.map(x => h("p.dim.small", {}, x.bridged ? T`${x.name}: runs through Prowlarr, which leaves out what the indexer knows about subtitles.` : T`${x.name}: tells the subtitles of ${x.listed} of ${x.found} releases.`)),
+      r.known.length > 0 && h("details", {}, h("summary", {}, T("All releases with something known about subtitles")), h("ul.list", {}, r.known.map(x => h("li", {}, h(".grow", {}, release(x)))))));
+  } catch (e) { box.replaceChildren(h("p.note", {}, e.message)); }
+}
 async function title(kind, id) {
   let t; try { t = await api("GET", `library/${kind}/${id}`); } catch (e) { return lost(e); }
   const files = h("input", { type: "checkbox" });
@@ -622,7 +643,8 @@ async function title(kind, id) {
     };
     return h("details", { ontoggle: look }, h("summary", {}, s.number ? T`Season ${s.number}` : T("Specials"), h("span.dim.num", {}, `  ${s.have}/${s.total}${s.monitored ? "" : T(", not followed")}`)),
       h(".row", {}, h("button", { onclick: act(async () => { await api("PUT", `library/series/${id}/season/${s.number}`, { on: !s.monitored }); d.close(); title(kind, id); }) }, s.monitored ? T("Stop following") : T("Follow and search")),
-        h("button", { onclick: () => releases(kind, id, { season: s.number }, T`${t.title} season ${s.number}`) }, T("Manual search"))),
+        h("button", { onclick: () => releases(kind, id, { season: s.number }, T`${t.title} season ${s.number}`) }, T("Manual search")),
+        t.own && s.number > 0 && h("button", { onclick: () => choiceTest(id, s.number, T`${t.title} season ${s.number}`) }, T("Test subtitle choice"))),
       h("ul.eps", {}, eps.map(e => h("li", {}, h("span.num.dim", {}, e.number), h("span", {}, e.title, h("span.small", { class: e.have ? "good" : "dim" }, e.have ? T("  In library") : e.date ? `  ${date(e.date)}` : "")),
         h("button.plain", { onclick: () => releases(kind, id, { episode: e.id }, `${t.title} S${s.number}E${e.number}`) }, T("Manual search")), subs.get(e.id)))));
   };

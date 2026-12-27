@@ -543,6 +543,8 @@ def test_series_without_sonarr(owner, world):
     assert "needs a full Dutch" in owner.post(test).json()["detail"] and client(OWNER).post(test).status_code == 401
     for code, found in zip(("en", "nl"), invented(1)):
         srt(folder / f"Polder - S01E02 - Chapter 2 WEBDL-1080p.{code}.srt", found)
+    choice = f"/api/library/series/{t['id']}/season/1/subtitle-choice"
+    assert client(OWNER).post(choice).status_code == 401 and owner.post(choice).status_code == 200
     kept = {p: p.read_bytes() for p in folder.iterdir()}
     r = owner.post(test).json()
     assert [x["sure"] for x in r["rows"]] == [True] * 7 + [False] and r["dutch"].endswith(".nl.srt") and kept == {p: p.read_bytes() for p in folder.iterdir()}

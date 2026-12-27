@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from server.connectors import ConnectorError
-from server.series import files
+from server.series import files, hints
 from server.series.engine import BuiltinSeries
 from server.store import Store
 
@@ -82,7 +82,7 @@ class Browser:
     def indexers(self):
         return [{"on": True, "protocol": "usenet"}, {"on": True, "protocol": "torrent"}]
 
-    async def find(self, source, query, category, protocol):
+    async def find(self, source, query, category, protocol, details=False):
         self.asked.append(query)
         words = query.lower().split()
         return [r for r in self.rows if r["protocol"] == protocol and all(w in r["title"].lower().replace(".", " ") for w in words[:-1])], []
@@ -1025,3 +1025,44 @@ def test_downloads_of_every_downloader(w):
         w.vpn.state = "off"
         assert (await hub.downloads())["status"] is None
     asyncio.run(go())
+
+
+def test_subtitles_in_a_name():
+    for title, langs, several in (("Signal.Box.S02.Retail.DKsubs.1080p.WEB-DL-GRP", ["da"], ""), ("Signal.Box.S02.NORDiC.1080p.WEB-DL-GRP", ["da", "sv", "no", "fi"], ""),
+                                  ("Signal.Box.S02.1080p.WEB-DL.NL.Subs-GRP", ["nl"], ""), ("Signal.Box.S02.1080p.WEB-DL.NLSUBBED-GRP", ["nl"], ""), ("Signal.Box.S02E01.Dutch.Subs.1080p-GRP", ["nl"], ""),
+                                  ("Signal Box S02 1080p EN+NL subs", ["en", "nl"], ""), ("Signal.Box.S02.1080p.Subs.NL.EN-GRP", ["nl", "en"], ""), ("Signal.Box.S02.MULTi.SUBS.1080p-GRP", [], "subs"),
+                                  ("Signal.Box.S02.MULTi.1080p.WEB-GRP", [], "audio"), ("The.Dutch.Subs.S02.1080p.WEB-DL-GRP", [], ""), ("Signal.Box.S02.1080p.WEB-DL-SUBMERGE", [], ""), ("Signal.Box.S02.1080p.No.Subs-GRP", [], "")):
+        assert hints.in_name(title) == (langs, several), title
+    assert hints.from_indexer(["Dutch / English / English", "fra", "Portuguese (BR)", "Klingon", ""]) == ["nl", "en", "fr", "pt", "Klingon"]
+    points = lambda title, *subs: hints.read({"title": title, "subs": list(subs)})["points"]
+    assert [points("X.S01.1080p", "English", "Dutch"), points("X.S01.1080p", "Dutch"), points("X.S01.MULTi.1080p", "English"), points("X.S01.MULTi.1080p"), points("X.S01.1080p"), points("X.S01.1080p", "Danish")] == [6, 4, 2, 1, 0, -1]
+
+
+@run
+async def test_compare_with_subtitles_in_mind(w):
+    id = await add(w, 1001)
+    season = "Lighthouse.North.S02"
+    danish, plain, dutch = row(f"{season}.DKsubs.1080p.WEB-DL-A", 14000, days=1), row(f"{season}.1080p.WEB-DL-B", 14000, days=300), row(f"{season}.Dutch.Subs.1080p.WEB-DL-C", 14000, days=300)
+    small, listed = row(f"{season}.720p.WEB-DL.NL.Subs-D", 9000), row(f"{season}.1080p.WEB-DL-E", 14000, "torrent", subs=["English", "Dutch"])
+    folder = w.root / "Lighthouse North (2021)/Season 2"
+    video(folder, "Lighthouse North - S02E01 - Part 1 WEBDL-1080p.mkv")
+    await w.e.look_at_files(id)
+    before = (w.store.all("SELECT * FROM episodes"), w.store.all("SELECT * FROM grabs"), w.e.log())
+
+    async def test(*rows):
+        w.browser.rows, w.browser.asked = list(rows), []
+        r = await w.e.compare_subtitles(id, 2)
+        assert set(w.browser.asked) == {"Lighthouse North S02", "Lighthouse North S02E01"}
+        return r
+    r = await test(danish)
+    assert r["same"] and r["now"]["title"] == danish["title"] and r["now"]["points"] == -1 and r["have"]
+    r = await test(danish, plain)               # nothing known is better than only Danish
+    assert not r["same"] and (r["now"]["title"], r["then"]["title"]) == (danish["title"], plain["title"])
+    r = await test(danish, plain, small)        # but the picture doesn't get worse for it
+    assert r["then"]["title"] == plain["title"] and r["known"][0]["title"] == small["title"]
+    r = await test(danish, plain, dutch)        # the real choice takes "Dutch subs" for Dutch sound
+    assert r["then"]["title"] == dutch["title"] and not r["then"]["why"] and "Dutch" in judged(w, dutch["title"]).why[0]
+    r = await test(danish, plain, dutch, listed)
+    assert r["then"]["title"] == listed["title"] and r["sources"] == [{"name": "Test", "found": 4, "listed": 1, "bridged": False}]
+    assert (await test())["now"] is None
+    assert before == (w.store.all("SELECT * FROM episodes"), w.store.all("SELECT * FROM grabs"), w.e.log()) and not w.nzb.jobs and not w.vpn.jobs

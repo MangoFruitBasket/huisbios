@@ -43,6 +43,9 @@ def test_feeds():
     rows = browse.parse_feed(b"""<rss><channel><item><title>Linux image</title><link>https://example.com/a.torrent</link><pubDate>Fri, 25 Dec 2026 10:00:00 +0000</pubDate>
       <enclosure url="magnet:?xt=urn:btih:abc" length="1000"/></item><item><title>No link</title></item></channel></rss>""")
     assert len(rows) == 1 and rows[0]["magnet"].startswith("magnet:") and rows[0]["size"] == 1000 and rows[0]["seeds"] is None
+    named = browse.parse_feed(b"""<rss xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/"><channel><item><title>A series</title><link>https://example.com/a.nzb</link>
+      <newznab:attr name="subs" value="English"/><newznab:attr name="subs" value="Dutch / French"/></item></channel></rss>""")
+    assert named[0]["subs"] == ["English", "Dutch / French"] and rows[0]["subs"] == []
     for bad in (b"<html>", b'<!DOCTYPE x [<!ENTITY a "b">]><rss/>', b'<error code="100" description="Wrong key"/>'):
         with pytest.raises(ConnectorError):
             browse.parse_feed(bad)
