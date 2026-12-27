@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .connectors import ConnectorError
+from .posters import Posters
 from .requests import RequestError
 from .store import Store
 
@@ -89,6 +90,17 @@ class Door:
         self.store.close_session(request.cookies.get(self.cookie))
         response.delete_cookie(self.cookie)
 
+    def posters(self, app: FastAPI) -> None:
+        """The pictures that are kept here, for whoever is logged in."""
+        kept = Posters(Path(os.environ.get("CONFIG_DIR", "/config")) / "posters")
+
+        @app.get("/posters/{name}", dependencies=[Depends(self.user)])
+        def poster(name: str):
+            found = kept.read(name)
+            if not found:
+                raise HTTPException(404, "This picture is not here.")
+            return Response(found[0], media_type=found[1])
+
     def language(self, app: FastAPI) -> None:
         """Everyone chooses their own. The pages have the texts, see web/."""
         @app.put("/api/language")
@@ -108,7 +120,7 @@ def base_app(folder: str) -> FastAPI:
         response.headers["Content-Security-Policy"] = CSP
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["Cache-Control"] = "no-store" if request.url.path.startswith("/api/") else "no-cache"
+        response.headers["Cache-Control"] = "no-store" if request.url.path.startswith("/api/") else "private, max-age=604800" if request.url.path.startswith("/posters/") and response.status_code == 200 else "no-cache"
         return response
 
     @app.exception_handler(ConnectorError)

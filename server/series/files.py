@@ -146,7 +146,7 @@ def left_halfway(folder: Path, root: Path) -> list[str]:
     return found
 
 
-def in_bin(root: Path) -> list[dict]:
+def in_bin(root: Path, days: int = KEEP_DAYS) -> list[dict]:
     """What is in the bin, newest first. Subtitles go with the video they belong to."""
     folder, there = root / RECYCLE, {}
     for p in folder.rglob("*"):
@@ -163,7 +163,7 @@ def in_bin(root: Path) -> list[dict]:
             # with a longer name that fits as well, that is the one
             own = [v for v in heads.get(p.parent, []) if p.stem == v.stem or p.stem.startswith(v.stem + ".")]
             groups.setdefault(max(own, key=lambda v: (len(v.stem), v.name), default=p), []).append(p)
-    rows = [{"path": str(head.relative_to(folder)), "size": sum(there[p].st_size for p in parts), "since": there[head].st_mtime, "until": there[head].st_mtime + KEEP_DAYS * 86400,
+    rows = [{"path": str(head.relative_to(folder)), "size": sum(there[p].st_size for p in parts), "since": there[head].st_mtime, "until": there[head].st_mtime + days * 86400,
              "subtitles": len(parts) - 1, "parts": parts} for head, parts in groups.items()]
     return sorted(rows, key=lambda x: (-x["since"], x["path"]))
 
@@ -183,12 +183,12 @@ def delete_from_bin(root: Path, paths: list[str]) -> tuple[list[dict], str]:
     return gone, problem
 
 
-def empty_bin(root: Path) -> list[str]:
-    """Deletes what has been in the bin for thirty days, and gives the names."""
+def empty_bin(root: Path, days: int = KEEP_DAYS) -> list[str]:
+    """Deletes what has been in the bin for that long, and gives the names."""
     folder, gone = root / RECYCLE, []
     if not folder.exists():
         return gone
-    old = time.time() - KEEP_DAYS * 86400
+    old = time.time() - days * 86400
     for p in sorted(folder.rglob("*"), reverse=True):
         if p.is_file() and p.stat().st_mtime < old:
             p.unlink(missing_ok=True)
@@ -205,7 +205,7 @@ class Stopped(Exception):
 def bring_in(source: Path, target: Path, root: Path, move: bool, going=lambda n=0: None) -> None:
     """Copies or moves a file to its place. It only appears there when it is complete."""
     if shutil.disk_usage(root).free < source.stat().st_size + 500 * 1024 * 1024:
-        raise ImportProblem("There is not enough space in the series folder.")
+        raise ImportProblem("There is not enough space on the disk it goes to.")
     make_dirs(target.parent, root)
     temp = target.with_name(f".{target.stem[:60]}.partial")
     size, start = source.stat().st_size, time.monotonic()

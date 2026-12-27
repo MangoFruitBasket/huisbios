@@ -30,8 +30,8 @@ STATE = ROOT / ".huisbios"
 ADDRESS = os.environ["VPN_ADDRESS"]
 # Everything lands in one of these, inside the mapped Downloads folder
 PLACES = {"film": "Movie Downloads", "series": "TV Downloads", "manual": "Manual downloads"}
-# Series are kept on the disk of the series folder when that's possible: then the library can use the very same file
-SERIES = Path(os.environ.get("SERIES_DIR", "/series"))
+# Series and films are kept on the disk of their own folder when that's possible: then the library can use the very same file
+SERIES, FILMS = Path(os.environ.get("SERIES_DIR", "/series")), Path(os.environ.get("FILMS_DIR", "/films"))
 SHARED = ".huisbios-torrents"
 # What you add yourself moves here when it is complete, if this folder is mapped, and is shared from there
 MANUAL = Path(os.environ.get("MANUAL_DIR", "/manual"))
@@ -147,8 +147,9 @@ class Client:
         return folder
 
     def home(self, name: str, size: int) -> Path:
-        if name == "series" and SERIES.is_dir():
-            folder = SERIES / SHARED
+        kept = {"series": SERIES, "film": FILMS}.get(name)
+        if kept and kept.is_dir():
+            folder = kept / SHARED
             try:
                 folder.mkdir(mode=0o775, exist_ok=True)
                 if not folder.is_symlink() and os.access(folder, os.W_OK | os.X_OK) and shutil.disk_usage(folder).free > size + 2 * 1024**3:
@@ -297,7 +298,7 @@ class Client:
                 self.save(t)
 
     def left_behind(self) -> list[Path]:
-        """Downloads for series that no torrent here knows, and that nobody touched for a day. Never what you added yourself."""
+        """Downloads for series and films that no torrent here knows, and that nobody touched for a day. Never what you added yourself."""
         if self.unread:
             return []
         hashes, known = set(), set()
@@ -306,7 +307,7 @@ class Client:
             if ti := t.torrent_file():
                 fs, folder = ti.files(), Path(t.status().save_path)
                 known |= {folder / Path(fs.file_path(i)).parts[0] for i in range(fs.num_files())}
-        homes = [h for h in (ROOT / PLACES["series"], SERIES / SHARED) if h.is_dir() and not h.is_symlink()]
+        homes = [h for h in (ROOT / PLACES["series"], SERIES / SHARED, FILMS / SHARED) if h.is_dir() and not h.is_symlink()]
         return [p for h in homes for p in h.iterdir() if p not in known and not p.is_symlink() and not (p.suffix == ".parts" and p.stem.lstrip(".") in hashes) and untouched(p)]
 
     async def close(self):
@@ -332,7 +333,7 @@ class Client:
         return {"hash": str(t.info_hash()), "name": s.name or "Waiting for the name", "state": state, "error": s.errc.message() if s.errc.value() else "",
                 "size": s.total_wanted, "done": s.total_wanted_done, "down": s.download_payload_rate, "up": s.upload_payload_rate,
                 "seeds": s.num_seeds, "peers": s.num_peers, "ratio": round(s.all_time_upload / s.total_wanted, 2) if s.total_wanted else 0,
-                "added": s.added_time, "folder": PLACES["series"] if (shared := Path(s.save_path).name == SHARED) else PLACES["manual"] if kept else Path(s.save_path).name, "shared": shared, "moving": str(t.info_hash()) == self.moving, "kept": kept, "details": s.has_metadata}
+                "added": s.added_time, "folder": PLACES["film" if Path(s.save_path) == FILMS / SHARED else "series"] if (shared := Path(s.save_path).name == SHARED) else PLACES["manual"] if kept else Path(s.save_path).name, "shared": shared, "moving": str(t.info_hash()) == self.moving, "kept": kept, "details": s.has_metadata}
 
 
 def build(c: Client) -> FastAPI:

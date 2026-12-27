@@ -16,6 +16,8 @@ from .push import Push
 from .requests import Requests
 from .connectors.torrents import BuiltinTorrents
 from .connectors.usenet import BuiltinUsenet
+from .films.engine import BuiltinFilms
+from .players import Players
 from .series.engine import BuiltinSeries
 from .store import Store
 from .torrent.browse import Browser
@@ -28,7 +30,7 @@ class Server(uvicorn.Server):
         pass
 
 
-async def watch(series: BuiltinSeries):
+async def watch(engines: list):
     """In the log: what the whole computer is doing. Often while something is going on, otherwise now and then."""
     machine, quiet = Machine(), 0
     while True:
@@ -41,7 +43,7 @@ async def watch(series: BuiltinSeries):
             note.failed("log", e)
             continue
         quiet += 1
-        if seen and (seen.get("disks") != "[]" or series.copied or late > 1 or quiet >= 40):
+        if seen and (seen.get("disks") != "[]" or any(e.copied for e in engines) or late > 1 or quiet >= 40):
             quiet = 0
             note("computer", **seen, load=os.getloadavg()[0], web_app_late=f"{late:.1f}s")
 
@@ -65,13 +67,14 @@ async def main():
     vpn = Vpn(store)
     usenet = Usenet(store)
     browser = Browser(hub, vpn, usenet)
-    # ready for the Radarr replacement
+    players = Players(store)
     hub.live["torrents"], hub.live["usenet"] = BuiltinTorrents(vpn), BuiltinUsenet(usenet)
-    hub.own_series = series = BuiltinSeries(store, browser, vpn, usenet, lambda: hub.connected("series") if hub.config("series") else None)
+    hub.own_series = series = BuiltinSeries(store, browser, vpn, usenet, lambda: hub.connected("series") if hub.config("series") else None, ready=players.ready)
+    hub.own_films = films = BuiltinFilms(store, browser, vpn, usenet, lambda: hub.connected("film") if hub.config("film") else None, ready=players.ready)
     home = HomeAddress(store)
     # the friends app is not given the torrent part at all
     servers = [Server(uvicorn.Config(app, host="0.0.0.0", port=port, access_log=False, server_header=False, log_level="info"))
-               for app, port in ((owner.build(store, hub, requests, vpn, browser, usenet, home, push), int(os.environ.get("OWNER_PORT", 8700))),
+               for app, port in ((owner.build(store, hub, requests, vpn, browser, usenet, home, push, players), int(os.environ.get("OWNER_PORT", 8700))),
                                  (friends.build(store, hub, requests, push), int(os.environ.get("FRIENDS_PORT", 8701))))]
 
     def stop():
@@ -80,7 +83,7 @@ async def main():
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop)
-    keepers = [asyncio.create_task(x.keep()) for x in (vpn, usenet, series, home, push)] + [asyncio.create_task(watch(series))]
+    keepers = [asyncio.create_task(x.keep()) for x in (vpn, usenet, series, films, home, push)] + [asyncio.create_task(watch([series, films]))]
     await asyncio.gather(*(s._serve() for s in servers))
     for k in keepers:
         k.cancel()

@@ -33,9 +33,19 @@ class Hub:
         self.cache: dict[str, tuple[float, object]] = {}
         self.locks: dict[str, asyncio.Lock] = {}
         self.own_series = None      # the built-in replacement of Sonarr, set at the start
+        self.own_films = None       # and of Radarr
 
     def built_in(self, role: str) -> bool:
+        """During the trial for films both work: the built-in library then shows what Radarr has as well."""
+        if role == "film":
+            return self.own_films is not None and self.own_films.works
         return role == "series" and self.own_series is not None and self.own_series.mode == "on"
+
+    def engines(self) -> list:
+        return [e for e in (self.own_series, self.own_films) if e]
+
+    def own(self, role: str):
+        return {"series": self.own_series, "film": self.own_films}.get(role)
 
     def config(self, role: str) -> dict | None:
         return self.store.get(f"connection.{role}")
@@ -44,7 +54,7 @@ class Hub:
         return ENGINES[role][config["engine"]](config)
 
     def use(self, role: str):
-        return self.own_series if self.built_in(role) else self.connected(role)
+        return self.own(role) if self.built_in(role) else self.connected(role)
 
     def connected(self, role: str):
         """The app of your own, also while the built-in engine does the work."""
@@ -153,8 +163,8 @@ class Hub:
                          "client": down["data"]["client"], "detail": d.detail, "labels": g.get("labels", []), "problems": g.get("problems", []),
                          "kind": g.get("kind"), "queue_id": g.get("queue_id")})
         rows += [{"id": None, "detail": g["client"] or "", **g} for g in groups.values()]
-        # what you added yourself on the NZB and Torrents pages; downloads for series are in the list already
-        listed = self.own_series.jobs_listed() if self.built_in("series") else set()
+        # what you added yourself on the NZB and Torrents pages; downloads for series and films are in the list already
+        listed = set().union(*(e.jobs_listed() for e in self.engines() if self.built_in(e.kind)))
         for m in mine:
             rows += [{"id": None, "own": True, "release": d.name, "size": d.size, "left": d.left, "state": d.state, "client": m["data"]["client"], "detail": m["data"]["client"],
                       "labels": [], "problems": [d.detail] if d.detail else [], "kind": None, "queue_id": None} for d in (m["data"]["rows"] if m["ok"] else []) if d.id not in listed]
@@ -198,14 +208,17 @@ class Hub:
         return {"items": items, "errors": [r["error"] for r in results if not r["ok"] and r["connected"]]}
 
     async def health(self) -> list[dict]:
-        async def one(role):
-            c = self.use(role)
+        async def one(role, c=None):
+            c = c or self.use(role)
             version, warnings = await asyncio.gather(c.check(), c.warnings())
             return {"version": version, "warnings": warnings}
         roles = [r for r in ENGINES if self.config(r) or self.built_in(r)]
 
         async def everything():
             found = await asyncio.gather(*(outcome(lambda r=r: one(r)) for r in roles))
-            return [{"role": r, "name": "Series" if self.built_in(r) else ENGINES[r][self.config(r)["engine"]].label, **f}
+            rows = [{"role": r, "name": {"series": "Series", "film": "Films"}[r] if self.built_in(r) else ENGINES[r][self.config(r)["engine"]].label, **f}
                     for r, f in zip(roles, found)]
+            if self.built_in("film") and self.own_films.theirs():           # both are needed now
+                rows.append({"role": "film", "name": self.own_films.theirs().label, **await outcome(lambda: one("film", self.own_films.theirs()))})
+            return rows
         return await self.cached("health", 60, everything)

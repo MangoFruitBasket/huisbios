@@ -17,7 +17,9 @@ from pydantic import BaseModel, Field
 from .address import HomeAddress
 from .connectors import ENGINES, ConnectorError
 from .diary import about, measure, note, scrub, secrets_of
+from .films import choose as film_choose
 from .hub import KINDS, Hub, outcome
+from .players import Players
 from .push import Push, private
 from .requests import Requests
 from .series import hints
@@ -66,6 +68,8 @@ class Add(BaseModel):
     scope: Scope = "all"
     profile: int | None = None
     folder: str | None = None
+    start: Literal[*film_choose.STARTS] = "digital"         # of a film: from when to look for it
+    edition: Literal[*film_choose.EDITIONS] = ""
 
 
 class SearchNow(BaseModel):
@@ -226,6 +230,30 @@ class Paths(BaseModel):
     paths: list[str] = Field(min_length=1, max_length=20_000)
 
 
+class BinPaths(Paths):
+    kind: Kind = "series"
+
+
+class FilmChange(BaseModel):
+    profile: Literal[*film_choose.PROFILES] | None = None
+    language: Literal["", "any", *CHOICES] | None = None        # empty is the original version
+    start: Literal[*film_choose.STARTS] | None = None
+    edition: Literal[*film_choose.EDITIONS] | None = None
+
+
+class FilmSetup(BaseModel):
+    mode: Literal["off", "trial", "on"] | None = None
+    profile: Literal[*film_choose.PROFILES] | None = None
+    order: list[Literal[*film_choose.ORDER]] | None = Field(None, min_length=len(film_choose.ORDER), max_length=len(film_choose.ORDER))
+    sizes: dict[Literal[*film_choose.LARGEST], Annotated[float, Field(ge=.2, le=200)]] | None = None         # GB per hour
+    tmdb_key: str | None = Field(None, min_length=20, max_length=500, pattern=r"^[A-Za-z0-9._-]+$")
+
+
+class Player(BaseModel):
+    url: str = Field(max_length=300)
+    api_key: str = Field("", max_length=300)
+
+
 class SeriesSetup(BaseModel):
     mode: Literal["off", "trial", "on"] | None = None
     profile: int | None = Field(None, ge=1, le=6)
@@ -248,7 +276,7 @@ def clean_url(url: str) -> str:
     return url
 
 
-def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser, usenet: Usenet, home: HomeAddress, push: Push):
+def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser, usenet: Usenet, home: HomeAddress, push: Push, players: Players):
     testing = asyncio.Lock()
     app = base_app("owner")
     door = Door(store, "owner", days=30)
@@ -263,6 +291,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         return {"name": NAME, "setup": not has_owner(), "user": u and u["name"], "lang": u["lang"] if u else ""} | ({"version": os.environ.get("HUISBIOS_VERSION", "unknown")} if u else {})
 
     door.language(app)
+    door.posters(app)
 
     @app.post("/api/setup")
     async def setup(body: Setup, request: Request, response: Response):
@@ -312,6 +341,8 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
 
     @app.get("/api/options/{kind}", dependencies=[me])
     async def options(kind: Kind):
+        if hub.built_in("film") and kind == "film":
+            return await hub.own_films.options()
         if hub.built_in(kind):
             return await hub.library(kind).options() | {"profile": store.get("series_profile", 5), "folder": str(hub.own_series.root)}
         chosen = hub.config(kind) or {}
@@ -320,7 +351,8 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     @app.post("/api/library/{kind}", dependencies=[me])
     async def add(kind: Kind, body: Add, user: dict = Depends(door.user)):
         try:
-            id = await hub.library(kind).add(body.ref, body.scope, body.profile, body.folder)
+            more = {"start": body.start, "edition": body.edition} if kind == "film" and hub.built_in(kind) else {}
+            id = await hub.library(kind).add(body.ref, body.scope, body.profile, body.folder, **more)
             push.added(user, kind, body.ref)
             return {"id": id}
         finally:
@@ -331,8 +363,9 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         t = next((t for t in await hub.titles(kind) if t.id == id), None)
         if not t:
             raise HTTPException(404, "This title is no longer in the library.")
-        return t.dict() | {"episodes": await hub.library(kind).episodes(id), "busy": id in await hub.busy(kind)} | \
-            ({"own": {k: hub.own_series.one(id)[k] for k in ("profile", "language", "wanted_language")} | {"languages": CHOICES, "profiles": (await hub.own_series.options())["profiles"]}} if hub.built_in(kind) else {})
+        own_film = hub.own_films.about(id) if kind == "film" and hub.built_in(kind) else None
+        return t.dict() | {"episodes": await hub.library(kind).episodes(id), "busy": id in await hub.busy(kind)} | ({"own": own_film} if own_film else {}) | \
+            ({"own": {k: hub.own_series.one(id)[k] for k in ("profile", "language", "wanted_language")} | {"languages": CHOICES, "profiles": (await hub.own_series.options())["profiles"]}} if kind == "series" and hub.built_in(kind) else {})
 
     @app.delete("/api/library/{kind}/{id}", dependencies=[me])
     async def remove(kind: Kind, id: int, files: bool = False):
@@ -371,7 +404,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     @app.get("/api/library/{kind}/{id}/releases", dependencies=[me])
     async def releases(kind: Kind, id: int, season: int | None = None, episode: int | None = None):
         if hub.built_in(kind):
-            rows, errors = await hub.own_series.by_hand(id, season, episode)
+            rows, errors = await hub.own(kind).by_hand(id, season, episode)
         else:
             rows, errors = await hub.library(kind).releases(id, season, episode), []
             rows = [r | {"subs": hints.read({"title": r["title"]})} for r in rows]          # Sonarr and Radarr don't pass on what the indexer lists
@@ -458,7 +491,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
 
     @app.get("/api/torrents", dependencies=[me])
     async def torrents():
-        rows, own = await vpn.ask("GET", "/torrents"), hub.own_series.torrents() if hub.own_series else set()
+        rows, own = await vpn.ask("GET", "/torrents"), set().union(*(e.torrents() for e in hub.engines()))
         return {"rows": [r | {"own": r["hash"] in own} for r in rows], "status": await vpn.ask("GET", "/status")}
 
     @app.post("/api/torrents", dependencies=[me])
@@ -479,8 +512,8 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
 
     @app.delete("/api/torrents/{hash}", dependencies=[me])
     async def remove_torrent(hash: Hash, files: bool = False):
-        series = hub.own_series.removed("torrent", hash) if hub.own_series else False
-        await vpn.ask("DELETE", f"/torrents/{hash}", params={"files": files or series})
+        ours = any([e.removed("torrent", hash) for e in hub.engines()])
+        await vpn.ask("DELETE", f"/torrents/{hash}", params={"files": files or ours})
 
     @app.get("/api/torrents/{hash}/files", dependencies=[me])
     async def torrent_files(hash: Hash):
@@ -512,7 +545,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     @app.get("/api/nzb", dependencies=[me])
     async def nzb_list():
         rows, status, elsewhere = await asyncio.gather(usenet.ask("GET", "/jobs"), usenet.ask("GET", "/status"), hub.elsewhere())
-        filing = hub.own_series.filing() if hub.own_series else set()
+        filing = set().union(*(e.filing() for e in hub.engines()))
         return {"rows": [r | {"filing": r["id"] in filing} for r in rows], "status": status, "elsewhere": elsewhere}
 
     @app.post("/api/nzb", dependencies=[me])
@@ -551,8 +584,8 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
 
     @app.delete("/api/nzb/{id}", dependencies=[me])
     async def nzb_remove(id: JobId):
-        series = hub.own_series.removed("usenet", id) if hub.own_series else False
-        await usenet.ask("DELETE", f"/jobs/{id}", params={"files": series})
+        ours = any([e.removed("usenet", id) for e in hub.engines()])
+        await usenet.ask("DELETE", f"/jobs/{id}", params={"files": ours})
 
     @app.get("/api/log", dependencies=[me])
     async def log(test: bool = False):
@@ -560,6 +593,8 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         own = hub.own_series
         lines = [f"Thuisbios log, version {os.environ.get('HUISBIOS_VERSION', 'unknown')} (commit {os.environ.get('HUISBIOS_COMMIT', 'unknown')}), made {time.strftime('%Y-%m-%d %H:%M:%S %Z')}", "", "== This computer"]
         folders = {"settings": Path(os.environ.get("CONFIG_DIR", "/config")), "downloads": own.downloads, "series": own.root} if own else {}
+        if (films := hub.own_films) and films.root.is_dir():
+            folders["films"] = films.root
         if (manual := Path(os.environ.get("MANUAL_DIR", "/manual"))).is_dir():
             folders["manual downloads"] = manual
         lines += await asyncio.to_thread(about, folders)
@@ -567,7 +602,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
             if testing.locked():
                 raise ConnectorError("A disk test is already running.")
             async with testing:
-                lines += ["", "== Disk test, while everything else went on", *await asyncio.to_thread(measure, {k: folders[k] for k in ("downloads", "series")})]
+                lines += ["", "== Disk test, while everything else went on", *await asyncio.to_thread(measure, {k: folders[k] for k in ("downloads", "series", "films") if k in folders})]
         async def part(title: str, ask):
             try:
                 got = await ask
@@ -584,6 +619,8 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         lines += ["", "== Settings", f"NZB servers: {[{'connections': s['connections'], 'port': s['port']} for s in usenet.servers()]}, series: {own.mode if own else 'off'}, stand-still hours: {store.get('series_stalled', STALLED)}, share days: {store.get('series_share_days', SHARE_DAYS)}, order: {own.order() if own else ''}"]
         lines += ["", "== Series downloads", *(json.dumps(g, ensure_ascii=False) for g in store.all("SELECT * FROM grabs WHERE state NOT IN ('cleared','trial') ORDER BY id DESC LIMIT 100"))]
         lines += [json.dumps(g) for g in store.all("SELECT * FROM leftovers")]
+        if films:
+            lines += ["", f"== Films: {films.mode}, order: {films.order()}, largest: {films.largest()}, names: {store.get('film_names')}, own: {len(films.every(mine=True))}", *(json.dumps(g, ensure_ascii=False) for g in store.all("SELECT * FROM film_grabs WHERE state NOT IN ('cleared','trial') ORDER BY id DESC LIMIT 100"))]
         try:
             other = (await usenet.ask("GET", "/log"))["text"]
         except ConnectorError as e:
@@ -775,15 +812,88 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
 
     @app.get("/api/bin", dependencies=[me])
     async def in_bin():
-        return {"rows": await hub.own_series.in_bin(), "clears": hub.own_series.mode == "on"}
+        """Of series and films together. Each has a folder of its own, on its own disk."""
+        found = {e.kind: await outcome(e.in_bin) for e in hub.engines()}
+        if not any(r["ok"] for r in found.values()):
+            raise ConnectorError(found["series"]["error"])
+        rows = [x | {"kind": k} for k, r in found.items() if r["ok"] for x in r["data"]]
+        return {"rows": sorted(rows, key=lambda x: -x["since"]), "clears": hub.own_series.mode == "on"}
 
     @app.post("/api/bin/delete", dependencies=[me])
-    async def delete_from_bin(body: Paths):
-        return {"deleted": await hub.own_series.delete_from_bin(body.paths)}
+    async def delete_from_bin(body: BinPaths):
+        return {"deleted": await hub.own(body.kind).delete_from_bin(body.paths)}
 
     @app.post("/api/series/stuck/{id}", dependencies=[me])
     async def try_filing_again(id: int):
         await hub.own_series.retry_import(id)
+
+    # films without Radarr
+    @app.get("/api/films", dependencies=[me])
+    async def own_films():
+        s = hub.own_films
+
+        async def radarr():
+            return await asyncio.wait_for(hub.connected("film").check(), 5)
+        try:
+            app_ = await hub.cached("radarr", 20, lambda: outcome(radarr))
+        except TimeoutError:
+            app_ = {"ok": False}
+        count = {r["what"]: r["n"] for r in store.all("SELECT what, COUNT(*) n FROM film_log WHERE trial=1 GROUP BY what")}
+        rows = {r["keeper"]: r["n"] for r in store.all("SELECT keeper, COUNT(*) n FROM films GROUP BY keeper")}
+        return {"mode": s.mode, "folder": s.root.is_dir() and os.access(s.root, os.W_OK | os.X_OK), "key": bool(s.info.key), "radarr": app_["ok"], "radarr_known": bool(hub.config("film")), "indexers": any(x["on"] for x in browser.indexers()),
+                "own": rows.get("", 0), "copied": rows.get("radarr", 0), "copying": s.copying, "profile": store.get("film_profile", film_choose.STANDARD), "profiles": s.profiles(), "order": s.order(), "standard_order": film_choose.ORDER,
+                "sizes": s.largest(), "standard_sizes": film_choose.LARGEST,
+                "compared": {"same": count.get("Same choice as Radarr", 0), "other": count.get("Another choice than Radarr", 0), "only": count.get("Only Radarr took this", 0)},
+                "warnings": store.all("SELECT title, warning FROM films WHERE warning != '' ORDER BY title"),
+                "stuck": store.all("SELECT g.id, g.release, g.problem, f.title FROM film_grabs g JOIN films f ON f.id=g.film_id WHERE g.state='attention'"), "log": s.log()}
+
+    @app.put("/api/films", dependencies=[me])
+    async def change_films(body: FilmSetup):
+        if body.order is not None and len({*body.order}) < len(film_choose.ORDER):
+            raise HTTPException(422, "The order must hold every preference once.")
+        if body.tmdb_key is not None:
+            await hub.own_films.info.save_key(body.tmdb_key)
+        for key, value in (("film_profile", body.profile), ("film_order", body.order), ("film_sizes", body.sizes and hub.own_films.largest() | body.sizes)):
+            if value is not None:
+                store.put(key, value)
+        if body.mode is not None:
+            await hub.own_films.switch(body.mode)
+            hub.cache.clear()
+
+    @app.post("/api/films/copy", dependencies=[me])
+    async def copy_films():
+        await hub.own_films.copy_from(hub.connected("film"))
+
+    @app.put("/api/films/{id}", dependencies=[me])
+    async def change_film(id: int, body: FilmChange):
+        await hub.own_films.change(id, **body.model_dump(exclude_none=True))
+        hub.forget("film")
+
+    @app.post("/api/films/stuck/{id}", dependencies=[me])
+    async def try_filing_film_again(id: int):
+        await hub.own_films.retry_import(id)
+
+    @app.get("/api/films/collections/{id}", dependencies=[me])
+    async def film_collection(id: int):
+        return await hub.own_films.collection(id)
+
+    @app.put("/api/films/collections/{id}", dependencies=[me])
+    async def follow_collection(id: int, body: Switch):
+        await hub.own_films.follow(id, body.on)
+        hub.forget("film")
+
+    # Plex and Jellyfin
+    @app.get("/api/players", dependencies=[me])
+    async def all_players():
+        return players.public()
+
+    @app.put("/api/players/{player}", dependencies=[me])
+    async def save_player(player: Literal["plex", "jellyfin"], body: Player):
+        return {"libraries": await players.save(player, body.model_dump() | {"url": clean_url(body.url)})}
+
+    @app.delete("/api/players/{player}", dependencies=[me])
+    async def forget_player(player: Literal["plex", "jellyfin"]):
+        players.forget(player)
 
     # the name on the internet for your home
     @app.get("/api/home", dependencies=[me])

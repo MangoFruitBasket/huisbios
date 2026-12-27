@@ -342,9 +342,9 @@ class Server:
 
 
 class Engine:
-    def __init__(self, root: Path, series: Path | None = None, manual: Path | None = None):
+    def __init__(self, root: Path, series: Path | None = None, manual: Path | None = None, films: Path | None = None):
         self.root, self.store = root, root / ".huisbios"
-        self.homes = {k: p for k, p in (("series", series), ("manual", manual)) if p}      # where these are kept, when that is another disk
+        self.homes = {k: p for k, p in (("series", series), ("manual", manual), ("film", films)) if p}      # where these are kept, when that is another disk
         self.store.mkdir(mode=0o770, exist_ok=True)
         for name in PLACES.values():
             (root / name).mkdir(mode=0o775, exist_ok=True)
@@ -490,9 +490,9 @@ class Engine:
         with self.lock:
             ids, results = {j.id for j in self.jobs}, {(self.root / j.result) for j in self.jobs if j.result}
             found = [p for p in self.store.iterdir() if re.fullmatch(r"[0-9a-f]{8,32}", p.name) and p.name not in ids and self.damaged(p)]
-            home = self.homes.get("series")
-            for folder in (self.root / PLACES["series"], home and home / INCOMING):
-                if folder and folder.is_dir() and not folder.is_symlink():
+            # not the ordinary folder for films: another downloader may use that for Radarr
+            for folder in (self.root / PLACES["series"], *(self.homes[k] / INCOMING for k in ("series", "film") if k in self.homes)):
+                if folder.is_dir() and not folder.is_symlink():
                     found += [p for p in folder.iterdir() if p.name not in ids and p not in results]
             found = [p for p in found if not p.is_symlink() and disk.untouched(p)]
         return disk.clear(found)
@@ -1224,7 +1224,7 @@ class Engine:
         return [str(job.data / w.real_name) for w in works if w.real_name and self.magic(job.data / w.real_name) == PAR2_MAGIC]
 
     def incoming(self, job: Job) -> Path | None:
-        """Series and manual downloads are unpacked on the disk they'll stay on, so filing them is only a new name and not a second copy."""
+        """Series, films and manual downloads are unpacked on the disk they'll stay on, so filing them is only a new name and not a second copy."""
         base = self.homes.get(job.place)
         if not base or not base.is_dir():
             return None
@@ -1289,7 +1289,7 @@ class Engine:
         with self.lock:
             if job not in self.jobs:
                 return
-            if direct and job.place == "series":            # the web app takes it from there
+            if direct and job.place in ("series", "film"):            # the web app takes it from there
                 target, where = out, f"{INCOMING}/{job.id}"
             elif direct:
                 target, where = self.unused(self.homes[job.place] / job.name), str(self.homes[job.place])

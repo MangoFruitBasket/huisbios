@@ -131,6 +131,7 @@ class Requests:
             r["progress"] = r["status"] if r["status"] != "working" else "pending"
             if r["status"] == "approved" and r["kind"] in known:
                 t = known[r["kind"]].get(r["ref"])
+                r["poster"] = t and t.poster or r["poster"]
                 if not t:
                     r["progress"] = "removed"
                 elif t.id in busy[r["kind"]]:

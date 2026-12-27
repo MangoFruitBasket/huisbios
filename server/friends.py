@@ -77,6 +77,7 @@ def build(store: Store, hub: Hub, requests: Requests, push: Push):
         return {"name": NAME, "user": u and u["name"], "quota": u and quota(u), "lang": u["lang"] if u else ""}
 
     door.language(app)
+    door.posters(app)
 
     @app.post("/api/login")
     def login(body: Login, request: Request, response: Response):

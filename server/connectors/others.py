@@ -79,7 +79,7 @@ class Prowlarr(Indexers):
             if url and "/download?" in url and "apikey=" in url:
                 url = self.own(url)
             out.append({"title": r["title"], "source": r.get("indexer"), "size": r.get("size") or 0, "seeds": r.get("seeders"),
-                        "leeches": r.get("leechers"), "date": r.get("publishDate"), "grabs": r.get("grabs"), "vpn": protocol == "torrent", "magnet": magnet, "url": url})
+                        "leeches": r.get("leechers"), "date": r.get("publishDate"), "grabs": r.get("grabs"), "vpn": protocol == "torrent", "magnet": magnet, "url": url, "imdb": str(r.get("imdbId") or "")})
         return out
 
     def own(self, url: str) -> str:

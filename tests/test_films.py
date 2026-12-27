@@ -1,0 +1,483 @@
+"""The film engine against stand-ins for TMDB, Radarr, the indexers and the downloaders."""
+import asyncio
+import json
+import os
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import httpx
+import pytest
+
+from server.connectors import ConnectorError
+from server.connectors.arr import Radarr
+from server.films import choose, files, info
+from server.films.engine import FIRST, BuiltinFilms
+from server.players import Players
+from server.posters import Posters
+from server.series import files as shared
+from server.series import names
+from server.store import Store
+from tests.test_series import Browser, Client, day, run, settle, stamp, texts
+
+GB = 1024 ** 3
+PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 50
+
+
+def movie(id, title, year, cinema=None, digital=None, disc=None, **kw):
+    kinds = ((3, cinema), (4, digital), (5, disc))
+    return {"id": id, "title": title, "original_title": title, "release_date": cinema or digital or f"{year}-06-01", "runtime": 120, "overview": "An invented film.", "poster_path": f"/{id}.jpg", "original_language": "en",
+            "imdb_id": f"tt{id:07}", "belongs_to_collection": None, "alternative_titles": {"titles": []}, "translations": {"translations": []},
+            "release_dates": {"results": [{"iso_3166_1": "NL", "release_dates": [{"type": k, "release_date": f"{d}T00:00:00.000Z"} for k, d in kinds if d]}]}} | kw
+
+
+Y = int(day(0)[:4])
+SET = {"id": 77, "name": "Tide Collection"}
+MOVIES = {m["id"]: m for m in [
+    movie(10, "Paper Harbour", 2019, "2019-03-01", "2019-06-01", "2019-07-01", alternative_titles={"titles": [{"title": "Porto di Carta"}]}),
+    movie(11, "Winter Timetable", int(day(-30)[:4]), day(-30)), movie(12, "Copper Sky", 2011, "2011-05-01", None, "2011-09-01"),
+    movie(13, "Low Tide", 2010, "2010-01-01", "2010-04-01", belongs_to_collection=SET), movie(14, "High Tide", 2013, "2013-01-01", "2013-04-01", belongs_to_collection=SET),
+    movie(15, "Spring Tide", int(day(200)[:4]), day(200), belongs_to_collection=SET), movie(16, "Harbor 2049", 2017, "2017-10-01", "2018-01-01"), movie(17, "Harbor", 1982, "1982-06-01", None, "1999-01-01"),
+    movie(18, "La Marée", 2015, "2015-01-01", "2015-05-01", original_language="fr", original_title="La Marée")]}
+
+
+class Web:
+    down, bad, asked = False, False, 0
+
+    def __call__(self, r):
+        self.asked += 1
+        p = r.url.path.removeprefix("/3")
+        if self.down:
+            raise httpx.ConnectError("down")
+        if "image" in r.url.host:
+            return httpx.Response(200, content=PNG)
+        if self.bad:
+            return httpx.Response(401)
+        if p == "/configuration":
+            return httpx.Response(200 if r.url.params.get("api_key") == "k" * 32 else 401, json={})
+        if p == "/search/movie":
+            brief = [{k: m[k] for k in ("id", "title", "original_title", "release_date", "overview", "poster_path", "original_language")} for m in MOVIES.values() if r.url.params["query"].lower() in m["title"].lower()]
+            return httpx.Response(200, json={"results": brief})
+        if p.startswith("/collection/"):
+            return httpx.Response(200, json=SET | {"parts": [m for m in MOVIES.values() if m["belongs_to_collection"]]})
+        m = MOVIES.get(int(p.rsplit("/", 1)[1]))
+        return httpx.Response(200, json=m) if m else httpx.Response(404)
+
+
+class FakeRadarr:
+    """Behind the real connector. Writing to it is a mistake."""
+    def __init__(self):
+        self.movies, self.history, self.off, self.queue = {}, [], False, []
+        self.collections = [{"tmdbId": 77, "title": "Tide Collection", "monitored": True, "qualityProfileId": 1, "movies": [{"tmdbId": 13}, {"tmdbId": 14}]}]
+
+    def add(self, id, tmdb, folder, file=None, **kw):
+        m = MOVIES[tmdb]
+        self.movies[id] = {"id": id, "tmdbId": tmdb, "title": m["title"], "year": int(m["release_date"][:4]), "path": f"/movies/{folder}", "hasFile": bool(file), "monitored": True, "isAvailable": True, "qualityProfileId": 1,
+                           "minimumAvailability": "released", "movieFile": {"quality": {"quality": {"name": "Bluray-720p"}}, "qualityCutoffNotMet": False}} | kw
+
+    def __call__(self, r):
+        if self.off:
+            raise httpx.ConnectError("down")
+        assert r.method == "GET" or r.url.path.startswith("/api/v3/command"), r
+        p = r.url.path.removeprefix("/api/v3/")
+        quality = [{"allowed": True, "quality": {"name": "Bluray-1080p", "resolution": 1080}}]
+        return httpx.Response(200, json={"movie": [*self.movies.values()], "qualityprofile": [{"id": 1, "name": "HD", "upgradeAllowed": True, "items": quality}], "collection": self.collections, "queue": {"records": self.queue},
+                                         "config/naming": {"renameMovies": True, "standardMovieFormat": "{Movie Title} ({Release Year}) {edition-{Edition Tags}} {[Quality Full]}{-Release Group}", "movieFolderFormat": "{Movie Title} ({Release Year})"},
+                                         "history/since": self.history, "calendar": [], "wanted/missing": {"totalRecords": 0, "records": []}, "command": {}}[p])
+
+
+class FilmClient(Client):
+    async def ask(self, method, path, **kw):
+        if method == "POST" and path != "/sweep":
+            assert kw["json"]["place"] == "film"
+            kw["json"]["place"] = "series"
+            out = await super().ask(method, path, **kw)
+            j = self.jobs[out[self.id]]
+            j.update(folder="Movie Downloads", result=j["result"].replace("TV Downloads", "Movie Downloads"))
+            return out
+        return await super().ask(method, path, **kw)
+
+
+class Finder(Browser):
+    async def find(self, source, query, category, protocol):
+        assert category == "films"
+        self.asked.append(query)
+        words = query.lower().split()[:1]
+        return [r for r in self.rows if r["protocol"] == protocol and all(x in r["title"].lower() for x in words)], []
+
+
+def row(title, gb=8.0, protocol="usenet", seeds=20, **kw):
+    return {"title": title, "size": int(gb * GB), "protocol": protocol, "seeds": seeds if protocol == "torrent" else None, "leeches": 0, "source": "Test", "date": stamp(-3), **kw}
+
+
+@pytest.fixture
+def w(tmp_path, monkeypatch):
+    monkeypatch.setenv("DOWNLOADS", str(tmp_path / "downloads"))
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "config"))
+    w = type("World", (), {})()
+    w.root, w.down = tmp_path / "films", tmp_path / "downloads"
+    (w.root / "Other").mkdir(parents=True)
+    w.browser, w.vpn, w.nzb, w.web, w.theirs, w.told = Finder(), FilmClient("hash"), FilmClient("id"), Web(), FakeRadarr(), []
+    w.store = Store(tmp_path / "config")
+    w.store.put("film_mode", "on")
+    w.store.put("tmdb", {"api_key": "k" * 32})
+    w.radarr = Radarr({"url": "http://radarr", "api_key": "x"}, transport=httpx.MockTransport(w.theirs))
+    w.e = BuiltinFilms(w.store, w.browser, w.vpn, w.nzb, lambda: w.radarr, str(w.root), w.told.append)
+    w.e.info.web = w.e.posters.web = httpx.AsyncClient(transport=httpx.MockTransport(w.web))
+    real = asyncio.sleep
+    monkeypatch.setattr(asyncio, "sleep", lambda s, *a: real(0))
+    return w
+
+
+async def add(w, tmdb, **kw):
+    id = await w.e.add(f"tmdb:{tmdb}", **kw)
+    await settle(w.e)
+    return id
+
+
+def video(path: Path, gb=6.0):
+    """Looks large, and takes no space."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("wb") as f:
+        f.truncate(int(gb * GB))
+    return path
+
+
+async def round_(w):
+    await w.e.follow_downloads()
+    await w.e.clear_up()
+    await settle(w.e)
+
+
+def taken(w):
+    return [j["name"] for c in (w.nzb, w.vpn) for j in c.jobs.values()]
+
+
+def film(tmdb, **kw):
+    f = asyncio.run(_details(tmdb))
+    return f | {"id": FIRST, "profile": 4, "start": "digital", "edition": "", "wanted_language": "", "monitored": 1, "upgrade": 1, "file": None} | kw
+
+
+async def _details(tmdb):
+    i = info.Films(type("S", (), {"get": lambda *a: {"api_key": "k"}})())
+    i.web = httpx.AsyncClient(transport=httpx.MockTransport(Web()))
+    return await i.details(tmdb)
+
+
+def judged(f, title, gb=8.0, **kw):
+    r = row(title, gb, **kw)
+    hit = choose.match(r, [f])
+    return choose.judge(r, f, hit and hit[1], blocked=lambda r: False, busy=False)
+
+
+# ---- reading names
+@pytest.mark.parametrize("title, fits", [
+    ("Paper.Harbour.2019.1080p.BluRay.x264-GRP", True), ("Paper Harbour (2019) [1080p] [WEBRip]", True), ("[ www.Site.org ] - Paper.Harbour.2019.1080p.WEB.H264-GRP", True), ("Porto.di.Carta.2019.ENG.1080p.BluRay-GRP", True),
+    ("Porto.di.Carta.AKA.Paper.Harbour.2019.1080p.BluRay-GRP", True), ("Paper.Harbour.EXTENDED.2019.1080p.BluRay-GRP", True), ("Paper.Harbour.2018.1080p.BluRay-GRP", False), ("Paper.Harbour.2.2019.1080p.BluRay-GRP", False),
+    ("Paper.Harbour.1080p.BluRay-GRP", False), ("The.Making.of.Paper.Harbour.2019.1080p-GRP", False), ("Paper.Harbour.2019.S01E02.1080p.WEB-GRP", False)])
+def test_which_film(title, fits):
+    assert bool(choose.match(row(title), [film(10)])) == fits
+
+
+def test_numbers_in_a_title():
+    films = [film(16), film(17)]
+    which = lambda t, **kw: (m := choose.match(row(t, **kw), films)) and m[0]["title"]
+    assert which("Harbor.2049.2017.1080p.BluRay-GRP") == "Harbor 2049" and which("Harbor.1982.1080p.BluRay-GRP") == "Harbor" and which("Harbor.2049.1080p.BluRay-GRP") is None
+    assert which("Harbor.1982.1080p.BluRay-GRP", imdb="tt0000017") == "Harbor" and which("Harbor.1982.1080p.BluRay-GRP", imdb="999") is None
+
+
+@pytest.mark.parametrize("rest, why", [
+    ("1080p.BluRay.x264-GRP", ""), ("1080p.WEB-DL.DDP5.1.H.264-GRP", ""), ("720p.WEBRip.x264-GRP", ""), ("REMASTERED.1080p.BluRay-GRP", ""), ("MULTi.1080p.WEB.H264-GRP", ""), ("NORDiC.1080p.WEB.H264-GRP", ""),
+    ("HDCAM.x264-GRP", "cinema"), ("1080p.TS.x264-GRP", "cinema"), ("TELESYNC.1080p-GRP", "cinema"), ("DVDSCR.x264-GRP", "cinema"), ("1080p.HDTS.x264-GRP", "cinema"), ("CAMRip-GRP", "cinema"),
+    ("3D.1080p.BluRay.Half-SBS-GRP", "3D"), ("1080p.BluRay.H-OU-GRP", "3D"), ("COMPLETE.BLURAY-GRP", "disc"), ("480p.DVDRip-GRP", "doesn't fit"), ("2160p.WEB-DL.HEVC-GRP", "doesn't fit"),
+    ("GERMAN.1080p.BluRay-GRP", "German"), ("1080p.HC.WEBRip-GRP", "part of the picture"), ("x264-GRP", "")])
+def test_what_is_refused(rest, why):
+    c = judged(film(10), "Paper.Harbour.2019." + rest, 5.0)
+    if rest == "x264-GRP":
+        assert c.why
+    else:
+        assert any(why in x for x in c.why) if why else c.ok, c.why
+
+
+def test_sizes():
+    f = film(10)
+    name = "Paper.Harbour.2019.{}.WEB-DL.H264-GRP".format
+    assert judged(f, name("1080p"), 9.9).ok and not judged(f, name("1080p"), 10.5).ok and not judged(f, name("1080p"), .3).ok
+    f = film(10, profile=6, runtime=150)
+    assert judged(f, name("2160p"), 29.9).ok and not judged(f, name("2160p"), 30.5).ok
+    assert not judged(f, "Paper.Harbour.2019.2160p.BluRay.REMUX-GRP", 60).ok
+
+
+def test_dates():
+    at = lambda f: (s := choose.starts(f)) and s.strftime("%Y-%m-%d")
+    assert at(film(10)) == "2019-06-01" and at(film(10, start="cinema")) == "2019-03-01" and at(film(12)) == "2011-09-01"
+    assert at(film(11)) == day(60) and not choose.started(film(11)) and choose.started(film(11, start="cinema")) and choose.started(film(11, start="now"))
+    assert at(film(17)) == "1983-06-01"          # long ago: not only from the day of a new disc
+    assert at(film(10, digital=None, disc=None, cinema=None)) is None
+
+
+def test_editions():
+    e = lambda t: choose.editions(t)
+    assert e("EXTENDED.1080p") == {"extended"} and e("Directors.Cut.1080p") == {"director"} and e("IMAX.2160p") == {"imax"} and e("Theatrical.Cut.1080p") == set() and e("DC.1080p") == {"director"} and e("Unrated.1080p") == {"other"}
+    f = film(10, edition="extended")
+    names_ = ["Paper.Harbour.2019.1080p.BluRay-GRP", "Paper.Harbour.2019.EXTENDED.720p.WEB-DL-GRP"]
+    assert max((judged(f, n, 4) for n in names_), key=lambda c: c.score).row["title"] == names_[1]
+    have = lambda **kw: {"path": "x", "quality": "Bluray1080p", "editions": [], "subs": []} | kw
+    # the normal one was taken first, and makes room for the one that was chosen
+    assert judged(film(10, edition="extended", file=have()), names_[1], 4).ok
+    assert not judged(film(10, edition="extended", file=have(editions=["extended"], quality="HDTV720p")), names_[0]).ok
+    assert not judged(film(10, file=have()), names_[1], 4).ok and not judged(film(10, edition="theatrical", file=have()), names_[1], 4).ok
+    # better until the chosen quality is there
+    assert judged(film(10, file=have(quality="WEBDL720p")), names_[0]).ok and not judged(film(10, file=have(quality="HDTV1080p")), names_[0]).ok
+    assert not judged(film(10, upgrade=0, file=have(quality="WEBDL720p")), names_[0]).ok
+
+
+def test_names_like_radarr():
+    f, q = film(10), names.quality("Paper.Harbour.2019.PROPER.1080p.BluRay.x264-GRP")
+    assert files.folder_name(f) == "Paper Harbour (2019)" and files.file_name(f, q) == "Paper Harbour (2019) Bluray-1080p Proper"
+    form = "{Movie Title} ({Release Year}) {edition-{Edition Tags}} {[Quality Full]}{[MediaInfo VideoCodec]}{-Release Group}"
+    assert files.file_name(f, q, "GRP", "Extended", form=form) == "Paper Harbour (2019) {edition-Extended} [Bluray-1080p Proper]-GRP"
+    assert files.file_name(f, q, "", "", form=form) == "Paper Harbour (2019) [Bluray-1080p Proper]"
+    assert files.file_name(f, q, form="{Movie.Title}.{Release.Year}.{Quality.Title}") == "Paper.Harbour.2019.Bluray-1080p" and files.file_name(f, q, source="Some.Name-GRP", form="{Original Filename}") == "Some.Name-GRP"
+    assert files.folder_name(f | {"title": "The A/B: Part?"}, "{Movie TitleThe} ({Release Year}) {tmdb-{TmdbId}}") == "A+B - Part, The (2019) {tmdb-10}"
+    assert files.folder_name(f | {"title": "..", "year": None}, "{Movie Title}") not in ("", ".", "..")
+
+
+# ---- the engine
+@run
+async def test_from_adding_to_filing(w):
+    w.browser.rows = [row("Paper.Harbour.2019.1080p.WEB-DL.H264-GRP"), row("Paper.Harbour.2019.1080p.BluRay.x264-GRP"), row("Paper.Harbour.2019.1080p.BluRay.x264-BIG", 40), row("Paper.Harbour.2019.CAM.x264-GRP", 2)]
+    id = await add(w, 10)
+    assert id >= FIRST and taken(w) == ["Paper.Harbour.2019.1080p.BluRay.x264-GRP"]
+    t = (await w.e.titles())[0]
+    assert (t.state, t.ref, t.poster.startswith("/posters/film-10-")) == ("wanted", "tmdb:10", True)
+    q = (await w.e.queue())[0]
+    assert (q.title_id, q.label) == (id, "Paper Harbour (2019)")
+    folder = w.down / "NzbDownloads/Movie Downloads/Paper.Harbour.2019.1080p.BluRay.x264-GRP"
+    video(folder / "abcdef.mkv")
+    video(folder / "Sample/abcdef-sample.mkv", .05)
+    video(folder / "Featurettes/making of.mkv", 1)
+    texts(folder, "Subs/2_English.srt", "Subs/3_Dutch.srt")
+    w.nzb.jobs["job0"].update(state="done", done=100)
+    await round_(w)
+    at = w.root / "Paper Harbour (2019)"
+    assert sorted(p.name for p in at.iterdir()) == [f"Paper Harbour (2019) Bluray-1080p.{x}" for x in ("en.srt", "mkv", "nl.srt")]
+    assert w.nzb.cleaned == ["Paper.Harbour.2019.1080p.BluRay.x264-GRP"] and w.told == ["film"]
+    assert (await w.e.titles())[0].state == "available" and w.e.one(id)["file"]["subs"] == ["en", "nl"]
+    # nothing more is wanted, until another quality is chosen
+    w.browser.rows.append(row("Paper.Harbour.2019.2160p.WEB-DL.HEVC-GRP", 18))
+    await w.e.news()
+    assert not w.nzb.jobs
+    await w.e.change(id, profile=6)
+    await settle(w.e)
+    assert taken(w) == ["Paper.Harbour.2019.2160p.WEB-DL.HEVC-GRP"]
+    video(w.down / "NzbDownloads/Movie Downloads/Paper.Harbour.2019.2160p.WEB-DL.HEVC-GRP/x.mkv", 17)
+    w.nzb.jobs["job0"].update(state="done")
+    await round_(w)
+    assert [p.name for p in at.iterdir()] == ["Paper Harbour (2019) WEBDL-2160p.mkv"]
+    found = await w.e.in_bin()
+    assert len(found) == 1 and found[0]["subtitles"] == 2 and round((found[0]["until"] - found[0]["since"]) / 86400) == 7
+    old = [p for p in (w.root / shared.RECYCLE).rglob("*") if p.is_file()]
+    for p in old:
+        os.utime(p, (time.time() - 8 * 86400,) * 2)
+    await w.e.upkeep()
+    assert not any(p.exists() for p in old) and "Deleted from the bin after 7 days: 3" in [x["what"] for x in w.e.log()]
+
+
+@run
+async def test_waits_for_the_release(w):
+    w.browser.rows = [row("Winter.Timetable.{}.1080p.WEB-DL.H264-GRP".format(MOVIES[11]["release_date"][:4]))]
+    id = await add(w, 11)
+    assert not taken(w) and not w.browser.asked and (await w.e.titles())[0].state == "unreleased" and w.e.due() == []
+    await w.e.news()
+    assert not w.browser.asked
+    rows, _ = await w.e.by_hand(id)
+    assert len(rows) == 1 and rows[0]["clear"]
+    await w.e.change(id, start="now")
+    await settle(w.e)
+    assert len(taken(w)) == 1
+
+
+@run
+async def test_failure_takes_the_next(w):
+    w.browser.rows = [row("Paper.Harbour.2019.1080p.BluRay.x264-ONE"), row("Paper.Harbour.2019.1080p.WEB-DL.H264-TWO", protocol="torrent")]
+    id = await add(w, 10)
+    w.nzb.jobs["job0"].update(state="failed", message="Too much is missing.")
+    await round_(w)
+    assert taken(w) == ["Paper.Harbour.2019.1080p.WEB-DL.H264-TWO"] and not w.nzb.jobs
+    # a torrent goes on sharing its own files, also after filing
+    source = video(w.root / ".huisbios-torrents/Paper.Harbour.2019.1080p.WEB-DL.H264-TWO/film.mkv")
+    j = next(iter(w.vpn))
+    j.update(state="seeding", done=100, shared=True)
+    await round_(w)
+    target = w.root / w.e.one(id)["file"]["path"]
+    assert source.exists() and target.samefile(source) and w.vpn.jobs and w.e.torrents() == {j["hash"]}
+    j["state"] = "done"
+    await round_(w)
+    assert not w.vpn.jobs and target.exists()
+    # both were refused or used; asking again lifts that
+    assert w.store.all("SELECT release FROM refused_releases") == [{"release": "Paper.Harbour.2019.1080p.BluRay.x264-ONE"}]
+    await w.e.want_all(id)
+    assert not w.store.all("SELECT release FROM refused_releases")
+
+
+@run
+async def test_downloads_that_are_no_good(w):
+    w.browser.rows = [row("Paper.Harbour.2019.1080p.BluRay.x264-ONE")]
+    id = await add(w, 10)
+    folder = w.down / "NzbDownloads/Movie Downloads/Paper.Harbour.2019.1080p.BluRay.x264-ONE"
+    video(folder / "Copper.Sky.2011.1080p.mkv")
+    w.nzb.jobs["job0"].update(state="done")
+    await round_(w)
+    assert w.e.one(id)["file"] is None and "which is another film" in w.store.one("SELECT why FROM refused_releases")["why"] and not w.nzb.jobs
+    f = w.e.one(id)
+    with pytest.raises(shared.Unusable, match="cut into parts"):
+        w.e.the_film([video(folder / "a.cd1.mkv"), video(folder / "a.cd2.mkv")], f)
+    with pytest.raises(shared.Unusable, match="several films"):
+        w.e.the_film([video(folder / "one.mkv"), video(folder / "two.mkv")], f)
+    assert w.e.the_film([video(folder / "one.mkv"), p := video(folder / "Paper.Harbour.2019.mkv")], f) == p
+
+
+@run
+async def test_by_hand(w):
+    w.browser.rows = [row("Paper.Harbour.2019.CAM.x264-GRP", 2), row("Paper.Harbour.Some.Fan.Cut.1080p-GRP")]
+    id = await add(w, 10)
+    assert not taken(w)
+    rows, _ = await w.e.by_hand(id)
+    assert not any(r["ok"] for r in rows) and [r["clear"] for r in rows] == [True, False]
+    await w.e.grab(rows[1]["guid"], 0)
+    assert taken(w) == ["Paper.Harbour.Some.Fan.Cut.1080p-GRP"]
+    video(w.down / "NzbDownloads/Movie Downloads/Paper.Harbour.Some.Fan.Cut.1080p-GRP/x.mkv")
+    w.nzb.jobs["job0"].update(state="done")
+    await round_(w)
+    assert w.e.one(id)["file"]["manual"]
+    w.browser.rows = [row("Paper.Harbour.2019.1080p.BluRay.x264-GRP")]
+    await w.e.news()
+    assert not taken(w)
+    await w.e.remove(id, True)
+    assert not (w.root / "Paper Harbour (2019)").exists() and len(await w.e.in_bin()) == 1 and (w.root / "Other").exists()
+
+
+async def trial(w):
+    w.store.put("film_mode", "off")
+    video(w.root / "Copper Sky (2011)/Copper Sky.mkv")
+    w.theirs.add(1, 12, "Copper Sky (2011)", True)
+    w.theirs.add(2, 16, "Harbor 2049 (2017)")
+    w.theirs.add(3, 17, "Harbor (1982)", True)            # the file isn't where Radarr says
+    await w.e.copy_from(w.radarr)
+    await settle(w.e)
+    assert w.e.copying["copied"] == 3 and not w.e.copying["skipped"]
+    await w.e.switch("trial")
+
+
+@run
+async def test_trial_beside_radarr(w):
+    await trial(w)
+    sky, harbor, lost = (w.e._film(w.store.one("SELECT * FROM films WHERE tmdb=?", t)) for t in (12, 16, 17))
+    assert sky["file"]["quality"] == "Bluray720p" and not sky["upgrade"] and harbor["file"] is None and lost["warning"] and not lost["monitored"]
+    w.browser.rows = [row("Harbor.2049.2017.1080p.BluRay-GRP"), row("Paper.Harbour.2019.1080p.BluRay-GRP"), row("Copper.Sky.2011.1080p.BluRay-GRP")]
+    # a new film is ours, and really downloaded
+    id = await add(w, 10)
+    assert taken(w) == ["Paper.Harbour.2019.1080p.BluRay-GRP"]
+    # those of Radarr stay there: listed once, and only decided about
+    refs = {t.ref: t.id for t in await w.e.titles()}
+    assert refs == {"tmdb:10": id, "tmdb:12": 1, "tmdb:16": 2, "tmdb:17": 3}
+    await w.e.news()
+    assert taken(w) == ["Paper.Harbour.2019.1080p.BluRay-GRP"] and [g["release"] for g in w.store.all("SELECT * FROM film_grabs WHERE state='trial'")] == ["Harbor.2049.2017.1080p.BluRay-GRP"]
+    with pytest.raises(ConnectorError, match="already in the library"):
+        await w.e.add("tmdb:12")
+    await w.e.search_now(2)             # goes to Radarr, and the stand-in refuses everything else that writes
+    # what Radarr took is compared
+    w.store.put("films_compared", time.time() - 9000)
+    w.theirs.history = [{"date": (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(), "sourceTitle": "Harbor.2049.2017.1080p.BluRay-GRP", "movie": {"tmdbId": 16}}]
+    await w.e.upkeep()
+    assert "Same choice as Radarr" in [x["what"] for x in w.e.log()]
+    w.theirs.off = True
+    assert len(await w.e.queue()) == 1          # ours is still shown
+    with pytest.raises(ConnectorError):         # but never a list without what Radarr has
+        await w.e.titles()
+
+
+@run
+async def test_the_switch_and_back(w):
+    await trial(w)
+    w.browser.rows = [row("Harbor.2049.2017.1080p.BluRay-GRP"), row("Copper.Sky.2011.1080p.BluRay-GRP")]
+    video(w.root / "Harbor 2049 (2017)/h.mkv")                    # Radarr finished it a moment ago
+    w.theirs.movies[2]["hasFile"] = True
+    w.theirs.add(4, 13, "Low Tide (2010)")                      # and someone added this there
+    w.theirs.queue = [{"id": 9, "movieId": 4, "movie": {"title": "Low Tide"}, "title": "x"}]
+    await w.e.switch("on")
+    await settle(w.e)
+    assert {f["title"]: bool(f["file"]) for f in w.e.every(mine=True)} == {"Copper Sky": True, "Harbor": False, "Harbor 2049": True, "Low Tide": False}
+    w.browser.rows.append(row("Low.Tide.2010.1080p.BluRay-GRP"))
+    await w.e.news()
+    await w.e.upkeep()
+    assert not taken(w)                         # Radarr is still busy with it, and the rest is there
+    w.store.run("UPDATE films SET hold=0")
+    await w.e.news()
+    assert taken(w) == ["Low.Tide.2010.1080p.BluRay-GRP"]
+    w.theirs.off = True
+    with pytest.raises(ConnectorError, match="Start it first"):
+        await w.e.switch("off")
+    w.theirs.off = False
+    await w.e.switch("off")
+    # what Radarr has goes back to it; a film that is only here waits for the next switch
+    assert not w.e.works and all(f["tmdb"] not in {int(t.ref.split(':')[1]) for t in await w.theirs.titles()} for f in w.e.every(mine=True))
+
+
+@run
+async def test_collections(w):
+    id = await add(w, 13)
+    c = await w.e.collection(77)
+    assert [(p["title"], p["id"]) for p in c["parts"]] == [("Low Tide", id), ("High Tide", None), ("Spring Tide", None)] and not c["follow"]
+    await w.e.follow(77, True)
+    await settle(w.e)
+    # only what is still to come is added by itself, and it doesn't come back
+    ours = lambda: sorted(f["title"] for f in w.e.every())
+    assert ours() == ["Low Tide", "Spring Tide"] and (await w.e.collection(77))["follow"]
+    await w.e.remove(w.store.one("SELECT id FROM films WHERE tmdb=15")["id"], False)
+    w.store.run("UPDATE collections SET looked=0")
+    await w.e.new_parts()
+    assert ours() == ["Low Tide"]
+    start, end = datetime.now(timezone.utc) - timedelta(days=9000), datetime.now(timezone.utc)
+    assert {x["detail"] for x in await w.e.calendar(start, end)} == {"In cinemas", "Digital release"}
+
+
+@run
+async def test_key_and_posters(w):
+    with pytest.raises(ConnectorError, match="doesn't accept"):
+        await w.e.info.save_key("wrong" * 5)
+    await w.e.info.save_key("k" * 32)
+    id = await add(w, 10)
+    name = (await w.e.titles())[0].poster.rsplit("/", 1)[1]
+    assert w.e.posters.read(name) == (PNG, "image/png") and w.e.posters.read("../../huisbios.db") is None and w.e.posters.read("film-1-00000000.img") is None
+    w.web.down = True               # the library doesn't need TMDB
+    assert (await w.e.titles())[0].id == id and w.e.about(id)["starts"] == "2019-06-01"
+    with pytest.raises(ConnectorError, match="can't be reached"):
+        await w.e.lookup("Paper")
+    w.store.put("tmdb", {})
+    with pytest.raises(ConnectorError, match="needs a TMDB key"):
+        await w.e.add("tmdb:11")
+
+
+@run
+async def test_players(w):
+    seen = []
+
+    def web(r):
+        seen.append((r.method, r.url.path, r.headers.get("x-plex-token") or r.headers.get("authorization", "")[-10:]))
+        if r.url.path == "/library/sections":
+            return httpx.Response(200, json={"MediaContainer": {"Directory": [{"key": "1", "type": "movie"}, {"key": "2", "type": "show"}, {"key": "3", "type": "artist"}]}})
+        if r.url.path == "/Library/VirtualFolders":
+            return httpx.Response(200, json=[{"ItemId": "a", "CollectionType": "movies"}, {"ItemId": "b", "CollectionType": "tvshows"}, {"ItemId": "c", "CollectionType": "music"}])
+        return httpx.Response(200)
+    p = Players(w.store, httpx.MockTransport(web))
+    assert await p.save("plex", {"url": "http://plex:32400", "api_key": "secret-1"}) == 2 and await p.save("jellyfin", {"url": "http://jelly:8096", "api_key": "secret-2"}) == 2
+    assert "secret" not in json.dumps(p.public())
+    seen.clear()
+    p.ready("film")
+    p.ready("film")
+    await asyncio.gather(*p.waiting.values())
+    assert [x[:2] for x in seen] == [("GET", "/library/sections"), ("GET", "/library/sections/1/refresh"), ("GET", "/Library/VirtualFolders"), ("POST", "/Items/a/Refresh")]
+    p.forget("plex")
+    assert [x["on"] for x in p.public()] == [False, True]

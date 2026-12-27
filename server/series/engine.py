@@ -14,6 +14,7 @@ from pathlib import Path
 
 from ..connectors.base import ConnectorError, Library, QueueItem, Title
 from ..diary import note, speed
+from ..posters import Posters
 from ..store import Store
 from . import align, choose, files, hints, lines, names, subs, tracks
 from .guide import Guide, number_scene
@@ -55,12 +56,14 @@ def aired(e: dict, grace: float = 0) -> bool:
 class BuiltinSeries(Library):
     label, kind, needs = "Thuisbios", "series", ()
 
-    def __init__(self, store: Store, browser, vpn, usenet, sonarr=lambda: None, root: str | None = None):
+    def __init__(self, store: Store, browser, vpn, usenet, sonarr=lambda: None, root: str | None = None, ready=lambda kind: None):
         super().__init__({})
         self.store, self.browser, self.vpn, self.usenet = store, browser, vpn, usenet
         self.root = Path(root or os.environ.get("SERIES_DIR", "/series"))
         self.downloads = Path(os.environ.get("DOWNLOADS", "/downloads"))
         self.guide, self.sonarr = Guide(store), sonarr         # sonarr() is the connector, while that is connected
+        self.ready = ready              # called when something was filed
+        self.posters = Posters(Path(os.environ.get("CONFIG_DIR", "/config")) / "posters")
         self.copying: dict | None = None
         with store.lock:
             store.db.executescript(SCHEMA)
@@ -96,10 +99,12 @@ class BuiltinSeries(Library):
         self.store.run("INSERT INTO series_log (created,series,what,detail,trial) VALUES (?,?,?,?,?)", time.time(), series, what, detail[:600], int(self.mode != "on"))
         self.store.run("DELETE FROM series_log WHERE id < (SELECT MAX(id) FROM series_log) - 3000")
 
+    log_table = "series_log"
+
     def log(self, limit: int = 200) -> list[dict]:
         """What happened, newest first. Several failed tries for the same episode are one line, so they don't push everything else out."""
         began, runs, out = {}, {}, []
-        for x in self.store.all("SELECT * FROM series_log ORDER BY id"):
+        for x in self.store.all(f"SELECT * FROM {self.log_table} ORDER BY id"):
             key = None
             if x["what"].startswith("Downloading "):
                 began[x["series"], x["detail"].rsplit(" from ", 1)[0]] = x
@@ -192,14 +197,14 @@ class BuiltinSeries(Library):
         for r in self.store.all("SELECT series_id, file FROM episodes WHERE file IS NOT NULL"):
             f = json.loads(r["file"])
             sizes.setdefault(r["series_id"], {})[f["path"]] = f["size"]
-        out = []
+        out, there = [], await asyncio.to_thread(self.posters.names)
         for s in self.every():
             c = counts.get(s["id"], {})
             seasons = [{"number": n, "monitored": x[2], "have": x[1], "total": x[0]} for n, x in sorted(c.items())]
             have, due = sum(x[1] for n, x in c.items() if n), sum(x[3] for n, x in c.items() if n)
             gaps = any(x["number"] and not x["monitored"] and x["have"] < x["total"] for x in seasons)
             state = ("partial" if gaps or have < due else "available") if have else ("wanted" if s["started"] else "unreleased")
-            out.append(Title("series", f"tvdb:{s['tvdb']}", s["title"], s["year"], s["overview"], s["poster"], s["id"], state, have, due, sum(sizes.get(s["id"], {}).values()), bool(s["monitored"]),
+            out.append(Title("series", f"tvdb:{s['tvdb']}", s["title"], s["year"], s["overview"], self.posters.link("series", s["tvdb"], s["poster"], there), s["id"], state, have, due, sum(sizes.get(s["id"], {}).values()), bool(s["monitored"]),
                              datetime.fromtimestamp(s["added"], timezone.utc).isoformat(), seasons))
         return out
 
@@ -558,6 +563,7 @@ class BuiltinSeries(Library):
                     self.store.run("DELETE FROM episodes WHERE id=?", have[key]["id"])
             self.store.run("UPDATE series SET ended=?,started=?,overview=?,poster=?,runtime=?,names=?,refreshed=?,scene=?,warning=CASE WHEN warning LIKE 'Numbering%' OR warning LIKE 'Folder%' THEN warning ELSE ? END WHERE id=?",
                            int(show["ended"]), int(show["started"]), show["overview"], show["poster"], show["runtime"], json.dumps(other), time.time(), scene, warning, id)
+        await self.posters.keep("series", s["tvdb"], show["poster"])
 
     async def look_at_files(self, id: int) -> tuple[int, list[str]]:
         """Matches the files on disk with episodes. Changes nothing on disk."""
@@ -958,6 +964,9 @@ class BuiltinSeries(Library):
                 if not j or j["state"] == "done" or time.time() - g["moved"] > days * 86400:
                     self.discard(g)
                     self.store.run("UPDATE grabs SET state='cleared' WHERE id=?", g["id"])
+        await self.clear_leftovers()
+
+    async def clear_leftovers(self) -> None:
         for x in self.store.all("SELECT * FROM leftovers"):
             client, path = (self.usenet, "/jobs") if x["protocol"] == "usenet" else (self.vpn, "/torrents")
             try:
@@ -1068,6 +1077,8 @@ class BuiltinSeries(Library):
             if self.mode == "on":
                 self.owe(missed)
                 self.later(self.search(s["id"], only=missed))
+        if count:
+            self.ready("series")
         self.note(s["title"], f"Filed {count} episode{'s' if count != 1 else ''}" if count else "Not filed: what you have is as good",
                   g["release"] + (f". Not an episode that was asked for: {', '.join(extra[:5])}" if extra else ""))
 
@@ -1207,6 +1218,10 @@ class BuiltinSeries(Library):
                 except ConnectorError as e:
                     if "TVmaze" in str(e):
                         break
+        there = await asyncio.to_thread(self.posters.names)
+        for s in self.store.all("SELECT tvdb, poster FROM series WHERE poster IS NOT NULL"):
+            if self.posters.name("series", s["tvdb"], s["poster"]) not in there:
+                await self.posters.keep("series", s["tvdb"], s["poster"])
         # an episode that aired and didn't come by in the news gets a search of its own
         old = self.store.all("SELECT DISTINCT e.series_id FROM episodes e JOIN series s ON s.id=e.series_id WHERE e.monitored AND s.monitored AND e.file IS NULL AND e.season>0 "
                              "AND COALESCE(e.stamp, e.date) BETWEEN ? AND ? AND e.searched < ?", (datetime.now(timezone.utc) - timedelta(days=14)).isoformat(),

@@ -69,6 +69,7 @@ def parse_feed(data: bytes) -> list[dict]:
                     "leeches": max(peers - (seeds or 0), 0) if peers is not None else None, "grabs": number(attr.get("grabs")),
                     "locked": (attr.get("password") or "0") not in ("0", ""),
                     "subs": [a.get("value", "") for tag in ATTR for a in i.iter(tag) if a.get("name") == "subs"],
+                    "imdb": (attr.get("imdb") or attr.get("imdbid") or "").strip(),
                     "size": number(attr.get("size")) or number(i.findtext("size")) or number(enclosure.get("length") if enclosure is not None else None) or 0})
     return out
 
