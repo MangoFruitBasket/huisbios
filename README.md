@@ -103,6 +103,9 @@ Huisbios can follow, find, download and file series itself. Under Settings, open
 3. Start a trial. Huisbios chooses what it would download and compares it with Sonarr. It changes nothing.
 4. Switch to Huisbios, and stop the Sonarr container. You can go back at any time.
 
+You can also leave Sonarr running for the series it has, and only add new ones in Huisbios. What is in Sonarr is then
+not added or requested again. When Sonarr doesn't answer, its last known list counts, until you remove it under Connected apps.
+
 Huisbios takes the original version of a series. You can choose another language per series, or any. A release that
 names no language counts as the original.
 

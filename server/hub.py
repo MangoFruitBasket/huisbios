@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from .connectors import ENGINES, Connector, ConnectorError, Library, Title
@@ -95,9 +96,57 @@ class Hub:
     def forget(self, kind: str) -> None:
         self.cache.pop(f"titles.{kind}", None)
         self.cache.pop(f"queue.{kind}", None)
+        self.cache.pop(f"theirs.{kind}", None)
 
     async def titles(self, kind: str) -> list[Title]:
         return await self.cached(f"titles.{kind}", 30, lambda: self.library(kind).titles())
+
+    async def theirs(self, kind: str) -> tuple[list[Title], bool]:
+        """What the app of your own has while Thuisbios does this kind itself, and whether that app answered.
+
+        When it doesn't answer, for example during a restart, the list from the last time counts,
+        so a title of that app isn't downloaded twice.
+        """
+        if not self.built_in(kind) or not self.config(kind):
+            return [], False
+        key = f"theirs.{kind}"
+
+        async def ask():
+            try:
+                found = await asyncio.wait_for(self.connected(kind).titles(), 10)
+            except (ConnectorError, TimeoutError):
+                return [Title(kind, ref, title) for ref, title in self.store.get(key, [])], False
+            known = sorted([t.ref, t.title] for t in found)
+            if known != self.store.get(key):
+                self.store.put(key, known)
+            return found, True
+        return await self.cached(key, 30, ask)
+
+    async def outside(self, kind: str) -> dict[str, Title]:
+        """Titles that only the app of your own has. Their id is of that app, not of our library."""
+        theirs, _ = await self.theirs(kind)
+        if not theirs:
+            return {}
+        mine = {t.ref for t in await self.titles(kind)}
+        return {t.ref: t for t in theirs if t.ref not in mine}
+
+    async def in_both(self, kind: str) -> list[str]:
+        """What Thuisbios and the app of your own both look for, so it would be downloaded twice."""
+        theirs, answered = await self.theirs(kind)
+        if not answered:
+            return []
+        mine = {t.ref for t in await self.titles(kind) if t.monitored}
+        return sorted(t.title for t in theirs if t.monitored and t.ref in mine)
+
+    async def add(self, kind: str, ref: str, scope: str, profile: int | None, folder: str | None, **more) -> int:
+        self.forget(kind)
+        try:
+            if ref in await self.outside(kind):
+                name = self.connected(kind).label
+                raise ConnectorError(f"This title is already in {name}, so Thuisbios doesn't download it again.")
+            return await self.library(kind).add(ref, scope, profile, folder, **more)
+        finally:
+            self.forget(kind)
 
     async def queue(self, kind: str):
         return await self.cached(f"queue.{kind}", 5, lambda: self.library(kind).queue())
@@ -115,18 +164,23 @@ class Hub:
         if t:
             episodes, busy = await asyncio.gather(self.library(kind).episodes(t.id), self.busy(kind))
             return t.dict() | {"episodes": episodes, "busy": t.id in busy}
+        there = (await self.outside(kind)).get(ref)
+        if there and there.id:
+            app = self.connected(kind)
+            return replace(there, id=None).dict() | {"episodes": await app.episodes(there.id), "busy": False, "app": app.label}
         t, episodes = await self.library(kind).preview(ref)
-        return t and t.dict() | {"episodes": episodes, "busy": False}
+        return t and t.dict() | {"episodes": episodes, "busy": False, "app": self.connected(kind).label if there else None}
 
     async def search(self, term: str) -> dict:
         async def one(kind):
-            found, have = await asyncio.gather(self.library(kind).lookup(term), self.titles(kind))
+            found, have, outside = await asyncio.gather(self.library(kind).lookup(term), self.titles(kind), self.outside(kind))
             known = {t.ref: t for t in have}
             busy = await self.busy(kind)
             out = []
             for t in found[:20]:
                 t = known.get(t.ref, t)
-                out.append(t.dict() | {"busy": t.id in busy if t.id else False})
+                there = outside.get(t.ref)
+                out.append(t.dict() | {"busy": t.id in busy if t.id else False, "app": self.connected(kind).label if there else None} | ({"state": there.state} if there else {}))
             return out
         results = await asyncio.gather(*(outcome(lambda k=k: one(k)) for k in KINDS))
         return dict(zip(KINDS, results))

@@ -1,4 +1,5 @@
 """End to end: the real app, on real ports, against the stand-ins."""
+import asyncio
 import base64
 import hmac
 import http.server
@@ -17,6 +18,8 @@ from pathlib import Path
 import httpx
 import pytest
 
+from server.connectors import ConnectorError, Title
+from server.hub import Hub
 from server.phoneapp import lock
 from server.series.align import invented
 from server.store import Store, digest
@@ -590,6 +593,81 @@ def test_series_without_sonarr(owner, world):
     assert owner.put("/api/series", json={"mode": "off"}).status_code == 200
     assert owner.get("/api/library/series").json() == before
     assert client(OWNER).get("/api/series").status_code == 401
+
+
+def test_what_sonarr_has_is_not_downloaded_again(owner):
+    """Thuisbios does the new series while Sonarr still does its own."""
+    dora = friend(owner, "Dora", auto_approve=True)
+    assert owner.get("/api/series").json()["both"] == []              # Thuisbios does nothing yet, so nothing comes twice
+    ask = {"kind": "series", "ref": "tvdb:1002", "scope": "all"}
+    assert owner.put("/api/series", json={"mode": "on"}).status_code == 200
+    both = owner.get("/api/series").json()["both"]
+    assert "Polder" in both and "Broken Upstream" not in both           # the last one is only in Thuisbios
+    assert "The Tide Tables" not in both            # copied, but its folder wasn't found, so Thuisbios leaves it alone
+    ours = {t["ref"]: t["id"] for t in owner.get("/api/library/series").json()}
+    # asked for while Thuisbios had it, and from then on only in Sonarr
+    assert friend(owner, "Fleur").post("/api/requests", json=ask).status_code == 200
+    rid = next(r["id"] for r in owner.get("/api/requests").json() if r["ref"] == "tvdb:1002" and r["status"] == "pending")
+    assert owner.delete(f"/api/library/series/{ours['tvdb:1002']}").status_code == 200
+    before = log("sonarr")
+    found = next(t for t in owner.get("/api/search?q=Tide").json()["series"]["data"] if t["ref"] == "tvdb:1002")
+    assert (found["app"], found["id"], found["state"]) == ("Sonarr", None, "partial")
+    said = "This title is already in Sonarr, so Thuisbios doesn't download it again."
+    r = owner.post("/api/library/series", json={"ref": "tvdb:1002"})
+    assert r.status_code == 502 and r.json()["detail"] == said
+    r = owner.post(f"/api/requests/{rid}/approve", json={})
+    assert r.status_code == 502 and r.json()["detail"] == said
+    assert next(x for x in owner.get("/api/requests").json() if x["id"] == rid)["status"] == "pending"
+    t = owner.get(f"/api/requests/{rid}/title").json()
+    assert (t["app"], t["id"], t["state"]) == ("Sonarr", None, "partial")
+    # a friend sees how far it is, and nothing about where
+    seen = next(t for t in dora.get("/api/search?q=Tide").json()["items"] if t["ref"] == "tvdb:1002")
+    assert seen["fixed"] and seen["state"] == "partial" and "Sonarr" not in json.dumps(seen)
+    assert dora.get("/api/title/tvdb:1002").json()["fixed"]
+    assert dora.post("/api/requests", json=ask).json()["code"] == "already_there"
+    assert dora.get("/api/requests").json() == [] and log("sonarr") == before
+    assert "tvdb:1002" not in {t["ref"] for t in owner.get("/api/library/series").json()}
+    assert owner.put("/api/series", json={"mode": "off"}).status_code == 200
+
+
+def test_sonarr_that_does_not_answer(tmp_path):
+    """The list from the last time counts, also after a restart of Thuisbios."""
+    store = Store(tmp_path)
+
+    class App:
+        label = "Sonarr"
+
+        def __init__(self, refs):
+            self.refs = refs
+
+        async def titles(self):
+            return [Title("series", r, r, id=1, monitored=True) for r in self.refs]
+
+        async def add(self, *_):
+            return 9
+
+    def hub():
+        h = Hub(store)
+        h.own_series, h.live["series"] = App(["tvdb:1"]), App(["tvdb:1", "tvdb:2"])
+        h.own_series.mode = "on"
+        return h
+    store.put("connection.series", {"engine": "sonarr"})
+    assert asyncio.run(hub().in_both("series")) == ["tvdb:1"]
+    assert list(asyncio.run(hub().outside("series"))) == ["tvdb:2"]
+    down = hub()
+
+    async def nothing():
+        raise ConnectorError("Sonarr can't be reached.")
+    down.live["series"].titles = nothing
+
+    async def look():
+        assert await down.in_both("series") == []           # it isn't running, so nothing comes twice
+        with pytest.raises(ConnectorError, match="already in Sonarr"):
+            await down.add("series", "tvdb:2", "all", None, None)
+        assert await down.add("series", "tvdb:3", "all", None, None) == 9
+        store.run("DELETE FROM settings WHERE key='connection.series'")
+        assert await down.add("series", "tvdb:2", "all", None, None) == 9       # Sonarr was disconnected
+    asyncio.run(look())
 
 
 def test_calls_exist_in_official_api(owner):
