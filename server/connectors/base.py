@@ -32,6 +32,7 @@ class Title:
     monitored: bool = False
     added: str | None = None
     seasons: list[dict] = field(default_factory=list)
+    dates: dict[str, str] = field(default_factory=dict)        # of a film: cinema, digital and disc
 
     def dict(self) -> dict:
         return asdict(self)
@@ -119,6 +120,10 @@ class Library(Connector):
 
     async def episodes(self, id: int) -> list[dict]:
         return []
+
+    async def preview(self, ref: str) -> tuple[Title | None, list[dict]]:
+        """A title that isn't in the library, with its episodes when they are known."""
+        return next((t for t in await self.lookup(ref) if t.ref == ref), None), []
 
     async def watch_season(self, id: int, season: int, on: bool) -> None:
         raise ConnectorError("Only series have seasons.")

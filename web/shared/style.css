@@ -89,11 +89,22 @@ input::placeholder, textarea::placeholder { color: var(--dim); }
 .ticket.open .stub button { border-color: var(--ink); color: var(--ink); }
 .ticket.open .stub button:hover { background: #ffdc91; }
 .ticket.open .stub button.main { background: var(--ink); color: var(--screen); }
+/* the title opens the popup; everything but the stub works as that button */
+.ticket { position: relative; }
+.ticket .stub { position: relative; z-index: 1; }
+.ticket .peek { font: inherit; text-align: left; border: 0; padding: 0; min-height: 0; background: none; }
+.ticket .peek::after { content: ""; position: absolute; inset: 0; }
+.ticket:hover .peek:hover { text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 36rem) {
   .ticket { grid-template-columns: 5.5rem 1fr; mask: none; }
   .ticket .stub { grid-column: 1 / -1; width: auto; border-left: 0; border-top: 2px dashed var(--rail); padding: .75rem 1rem; display: flex; flex-wrap: wrap; }
   .ticket .stub button { flex: 1; }
 }
+
+details { border-top: 1px solid var(--seat); }
+summary { padding: .75rem 0; cursor: pointer; font-weight: 600; }
+.eps { list-style: none; margin: 0 0 1rem; padding: 0; }
+.eps li { display: grid; grid-template-columns: 2.25rem 1fr auto; gap: .5rem; align-items: center; min-height: 2.75rem; }
 
 dialog { background: var(--wall); color: var(--screen); border: 1px solid var(--seat); border-radius: 10px; padding: 1.5rem;
   width: min(46rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 2rem); overflow: auto; }

@@ -257,7 +257,8 @@ class Radarr(Arr):
         return Title("film", f"tmdb:{m.get('tmdbId') or 0}", m["title"], m.get("year") or None,
                      m.get("overview") or "", poster_of(m), m.get("id") or None, state, int(have), 1,
                      m.get("sizeOnDisk") or (m.get("statistics") or {}).get("sizeOnDisk") or 0,
-                     bool(m.get("monitored")), m.get("added"))
+                     bool(m.get("monitored")), m.get("added"),
+                     dates={k: m[v] for k, v in (("cinema", "inCinemas"), ("digital", "digitalRelease"), ("disc", "physicalRelease")) if m.get(v)})
 
     async def add(self, ref, scope="all", profile=None, folder=None) -> int:
         item = await self._lookup_one(ref)

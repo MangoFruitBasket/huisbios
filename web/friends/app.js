@@ -1,4 +1,4 @@
-import { h, $, api, toast, poster, modal, shell, logo, inApp, lang, follow, chooser } from "/shared/ui.js";
+import { h, $, api, toast, poster, modal, shell, logo, inApp, lang, locale, follow, chooser } from "/shared/ui.js";
 
 const TEXT = {
   en: {
@@ -8,6 +8,9 @@ const TEXT = {
     find: "What do you want to watch?", hint: "Search for a film or series", none: "Nothing found. Check the spelling or try the original title.",
     failed: "Part of the search isn't working right now, so results may be missing.", mine: "Your requests", fresh: "New on the server", results: "Search results",
     noRequests: "You haven't asked for anything yet. Search for a title to start.", ask: "Request", askRest: "Request the rest", withdraw: "Withdraw", language: "Language", device: "Same as this device", close: "Close",
+    season: n => n ? `Season ${n}` : "Specials", episodes: n => n === 1 ? "1 episode" : `${n} episodes`, of: (a, b) => `${a} of ${b} ready`, loading: "Loading episodes", loadingFilm: "Loading",
+    ready: "Ready to watch", airs: d => `Airs ${d}`, aired: d => `Aired ${d}`, looking: d => `Aired ${d}, being searched for`, noDate: "Date not known yet", next: "Next episode", noNext: "No date known for a next episode.",
+    dates: { cinema: "In cinemas", digital: "Digital release", disc: "Disc release" }, noInfo: "The details can't be loaded right now.",
     asked: "Requested", film: "Film", series: "Series", seasons: n => n === 1 ? "1 season" : `${n} seasons`, which: "Which seasons?",
     all: "All seasons", first: "Only the first season", last: "Only the latest season", reason: "Reason",
     quota: (u, l) => l ? `${Math.max(l - u, 0)} of ${l} requests left this week` : "",
@@ -25,6 +28,9 @@ const TEXT = {
     find: "Wat wil je kijken?", hint: "Zoek een film of serie", none: "Niets gevonden. Controleer de spelling of probeer de originele titel.",
     failed: "Een deel van het zoeken werkt nu niet, dus er kunnen resultaten ontbreken.", mine: "Jouw aanvragen", fresh: "Nieuw op de server", results: "Zoekresultaten",
     noRequests: "Je hebt nog niets aangevraagd. Zoek een titel om te beginnen.", ask: "Aanvragen", askRest: "Vraag de rest aan", withdraw: "Intrekken", language: "Taal", device: "Zoals dit apparaat", close: "Sluiten",
+    season: n => n ? `Seizoen ${n}` : "Specials", episodes: n => n === 1 ? "1 aflevering" : `${n} afleveringen`, of: (a, b) => `${a} van ${b} klaar`, loading: "Afleveringen laden", loadingFilm: "Laden",
+    ready: "Klaar om te kijken", airs: d => `Te zien vanaf ${d}`, aired: d => `Uitgezonden op ${d}`, looking: d => `Uitgezonden op ${d}, wordt gezocht`, noDate: "Datum nog niet bekend", next: "Volgende aflevering", noNext: "Nog geen datum bekend voor een volgende aflevering.",
+    dates: { cinema: "In de bioscoop", digital: "Digitaal uit", disc: "Op schijf uit" }, noInfo: "De details kunnen nu niet worden geladen.",
     asked: "Aangevraagd", film: "Film", series: "Serie", seasons: n => n === 1 ? "1 seizoen" : `${n} seizoenen`, which: "Welke seizoenen?",
     all: "Alle seizoenen", first: "Alleen het eerste seizoen", last: "Alleen het nieuwste seizoen", reason: "Reden",
     quota: (u, l) => l ? `Nog ${Math.max(l - u, 0)} van ${l} aanvragen deze week` : "",
@@ -99,8 +105,24 @@ async function find() {
 const card = i => h("button.film", { onclick: () => open(i) }, poster(i), h("span.title", {}, i.title),
   h("span.dim.small", {}, `${t[i.kind]} ${i.year ?? ""} `), (i.asked || i.state) && stateOf(i.asked ? "pending" : i.state));
 
-function open(i) {
-  const can = !i.asked && ["partial", "wanted", null, undefined].includes(i.state);
+const date = d => new Date(d).toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" });
+const later = e => e.date && new Date(e.date) > new Date();
+const airing = e => e.have ? h("span.small.good", {}, t.ready) : h("span.small.dim", {}, !e.date ? t.noDate : (later(e) ? t.airs : e.wanted ? t.looking : t.aired)(date(e.date)));
+function season(s, x) {
+  const eps = x.episodes.filter(e => e.season === s.number).sort((a, b) => b.number - a.number);
+  const name = [t.season(s.number), h("span.dim.small", {}, "  " + (x.state ? t.of(s.have, s.total) : t.episodes(s.total)))];
+  return eps.length ? h("details", {}, h("summary", {}, name), h("ul.eps", {}, eps.map(e => h("li", {}, h("span.num.dim", {}, e.number), h("span", {}, h("div", {}, e.title), airing(e)))))) : h("p", {}, name);
+}
+function details(x) {
+  if (x.kind === "film") return x.state === "available" ? [] : Object.entries(x.dates).map(([k, v]) => h("p", {}, `${t.dates[k]}: ${date(v)}`));
+  const next = x.episodes.filter(e => e.season && !e.have && later(e)).sort((a, b) => new Date(a.date) - new Date(b.date))[0];
+  return [h("p", {}, next ? [h("strong", {}, t.next + ": "), `S${next.season}E${next.number}, ${date(next.date)}`] : x.episodes.length ? t.noNext : ""),
+    h("div", {}, [...x.per_season].sort((a, b) => (b.number || -1) - (a.number || -1)).map(s => season(s, x)))];
+}
+
+// mine: one of your own requests, so there is nothing left to ask
+function open(i, mine = false) {
+  const can = !mine && !i.asked && ["partial", "wanted", null, undefined].includes(i.state);
   const scope = h("select", {}, ["all", "first", "last"].map(s => h("option", { value: s }, t[s])));
   const pick = can && !i.state && i.kind === "series" && i.seasons > 1;
   const go = h("button.main", { onclick: async () => {
@@ -110,11 +132,13 @@ function open(i) {
       d.close(); toast(t.asked); showQuota(r.quota); $(".find input").value = ""; find(); fill(); scrollTo(0, 0);
     } catch (e) { go.disabled = false; lost(e); }
   } }, i.state === "partial" ? t.askRest : t.ask);
+  const more = h(".stack", { "aria-live": "polite" }, h("p.dim", {}, i.kind === "film" ? t.loadingFilm : t.loading));
+  api("GET", "title/" + i.ref).then(x => more.replaceChildren(...details(x).flat()), e => { if (e.status === 401) { d.close(); start(); } else more.replaceChildren(h("p.dim", {}, e.status === 429 ? say(e) : t.noInfo)); });
   const d = modal(h(".stack", {}, h(".head", {}, poster(i), h(".stack", {}, h("h2", {}, i.title),
       h("p.dim", {}, [t[i.kind], i.year, i.kind === "series" && i.seasons ? t.seasons(i.seasons) : null].filter(Boolean).join(", ")),
       (i.asked || i.state) && stateOf(i.asked ? "pending" : i.state))),
     h("p", {}, i.overview), pick && h("label", {}, t.which, scope),
-    h(".row", {}, can && go, h("button", { onclick: () => d.close() }, t.close))));
+    h(".row", {}, can && go, h("button", { onclick: () => d.close() }, t.close)), more));
 }
 
 async function fill() {
@@ -127,7 +151,7 @@ async function fill() {
   } catch (e) { lost(e); }
 }
 const ticket = r => h("article.ticket", {}, poster(r),
-  h(".body", {}, h("h3", {}, r.title), h("p.dim.small", {}, [t[r.kind], r.year, r.scope !== "all" && t[r.scope]].filter(Boolean).join(", ")),
+  h(".body", {}, h("h3", {}, h("button.peek", { onclick: () => open({ ...r, state: r.progress }, true) }, r.title)), h("p.dim.small", {}, [t[r.kind], r.year, r.scope !== "all" && t[r.scope]].filter(Boolean).join(", ")),
     r.reason && h("p.small", {}, `${t.reason}: ${r.reason}`)),
   h(".stub", {}, stateOf(r.progress), r.progress === "pending" && h("button", { onclick: async e => {
     e.target.disabled = true;

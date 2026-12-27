@@ -9,7 +9,7 @@ const SCOPE = { all: T("All seasons"), first: T("First season"), last: T("Latest
 const PAGES = { home: T("Home"), library: T("Library"), missing: T("Missing"), downloads: T("Downloads"), torrents: T("Torrents"), nzb: T("NZB"), requests: T("Requests"), indexers: T("Indexers"), settings: T("Settings") };
 const TITLES = { ...PAGES, series: T("Series without Sonarr") };
 const NZB = { torrent: T("Torrents"), usenet: T("NZB") };
-const EXTRA = ["missing", "downloads", "indexers", "settings"];      // behind More on a phone
+const EXTRA = ["missing", "indexers", "settings"];      // behind More on a phone
 let me, turn = 0, poll, libKind = "series";
 
 const size = b => { if (!b) return "0 GB"; const u = ["B", "KB", "MB", "GB", "TB"]; const i = Math.min(4, Math.floor(Math.log(b) / Math.log(1024))); return `${(b / 1024 ** i).toFixed(i > 2 && b / 1024 ** i < 100 ? 1 : 0)} ${u[i]}`; };
@@ -526,10 +526,27 @@ function download(r, tools) {
 function ticket(r) {
   const open = r.status === "pending";
   return h("article.ticket", { class: open ? "open" : "" }, poster(r),
-    h(".body", {}, h("h3", {}, r.title), h("p.dim.small", {}, [r.kind === "film" ? T("Film") : T("Series|one"), r.year, r.kind === "series" && SCOPE[r.scope]].filter(Boolean).join(", ")),
+    h(".body", {}, h("h3", {}, h("button.peek", { onclick: act(() => peek(r)) }, r.title)), h("p.dim.small", {}, [r.kind === "film" ? T("Film") : T("Series|one"), r.year, r.kind === "series" && SCOPE[r.scope]].filter(Boolean).join(", ")),
       h("p.small", {}, T`For ${r.people.join(", ") || T("a removed friend")}, ${date(r.created * 1000)}`), r.reason && h("p.small", {}, T`Reason: ${r.reason}`)),
     h(".stub", {}, open ? [h("button.main", { onclick: act(async () => { try { await api("POST", `requests/${r.id}/approve`, {}); } finally { show(); } }, T`${r.title} approved.`) }, T("Approve")),
       h("button", { onclick: () => decide(r) }, T("More options"))] : stateOf(r.progress)));
+}
+// A title from the requests: the popup of the library, or what is known about it when it isn't there yet
+async function peek(r) {
+  const t = await api("GET", `requests/${r.id}/title`).catch(e => { if (e.status === 401 || e.status === 404) throw e; toast(e.message, true); }) ?? { ...r, id: null, seasons: [], episodes: [], dates: {} };
+  if (t.id) return title(t.kind, t.id);
+  const season = s => {
+    const eps = t.episodes.filter(e => e.season === s.number).sort((a, b) => b.number - a.number), name = [s.number ? T`Season ${s.number}` : T("Specials"), h("span.dim.num", {}, `  ${one(s.total, "episode")}`)];
+    return eps.length ? h("details", {}, h("summary", {}, name), h("ul.eps", {}, eps.map(e => h("li", {}, h("span.num.dim", {}, e.number), h("span", {}, e.title, e.date && h("span.small.dim", {}, `  ${date(e.date)}`)))))) : h("p", {}, name);
+  };
+  const film = { cinema: T("In cinemas"), digital: T("Digital release"), disc: T("Disc release") };
+  const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.year, r.kind === "series" && SCOPE[r.scope]].filter(Boolean).join(", ")), stateOf(r.progress))), h("p", {}, t.overview),
+    Object.entries(t.dates).map(([k, v]) => h("p.small", {}, `${film[k]}: ${date(v)}`)),
+    r.status === "pending" && h("p.dim.small", {}, T("Approving adds it to the library and starts the search. After that you can also search by hand here.")),
+    h(".row", {}, r.status === "pending" ? [h("button.main", { onclick: act(async () => { try { await api("POST", `requests/${r.id}/approve`, {}); } finally { show(); } d.close(); await peek(r); }, T`${r.title} approved.`) }, T("Approve")),
+        h("button", { onclick: () => { d.close(); decide(r); } }, T("More options"))] : t.ref && h("button.main", { onclick: () => { d.close(); add(t); } }, T("Add and search")),
+      h("button", { onclick: () => d.close() }, T("Close"))),
+    h("div", {}, [...t.seasons].sort((a, b) => (b.number || -1) - (a.number || -1)).map(season))));
 }
 async function placement(kind) {
   const o = await api("GET", "options/" + kind);

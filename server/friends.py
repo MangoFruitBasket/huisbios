@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import Depends, HTTPException, Request, Response
+from fastapi import Path as PathParam
 from pydantic import BaseModel, Field
 
 from .hub import KINDS, Hub, outcome
@@ -23,6 +24,9 @@ from .web import NAME, Door, Limiter, base_app
 # With this Android opens your invitation links in the app. The fingerprint of the key the app is signed with; it isn't secret.
 APP = {"namespace": "android_app", "package_name": "nl.thuisbios.app",
        "sha256_cert_fingerprints": ["2C:D2:1C:99:AF:08:94:82:04:19:B8:DC:4D:E9:B8:15:C7:C7:D7:7A:C7:9C:82:89:4E:81:26:44:3F:C5:89:F4"]}
+
+
+Ref = Annotated[str, PathParam(pattern=r"^(tvdb|tmdb):[1-9]\d{0,9}$")]
 
 
 class Join(BaseModel):
@@ -53,10 +57,16 @@ def public(t: dict) -> dict:
             "seasons": len([s for s in t["seasons"] if s["number"] > 0])}
 
 
+def in_full(t: dict) -> dict:
+    """The same for one title, with its seasons and episodes, or the dates of a film."""
+    return public(t) | {"dates": t["dates"], "per_season": [{k: s[k] for k in ("number", "have", "total")} for s in t["seasons"]],
+                        "episodes": [{k: e[k] for k in ("season", "number", "title", "date", "have")} | {"wanted": t["id"] is not None and e["monitored"]} for e in t["episodes"]]}
+
+
 def build(store: Store, hub: Hub, requests: Requests, push: Push):
     app = base_app("friends")
     door = Door(store, "friend", days=90)
-    searches, joins = Limiter(40, 60), Limiter(30, 900)
+    searches, looks, joins = Limiter(40, 60), Limiter(40, 60), Limiter(30, 900)
 
     def quota(u: dict) -> dict:
         return {"limit": u["weekly_limit"], "used": requests.used(u["id"])}
@@ -133,6 +143,16 @@ def build(store: Store, hub: Hub, requests: Requests, push: Push):
         return {"items": [public(t) | {"asked": t["ref"] in asked} for t in mixed],
                 "failed": any(not found[k]["ok"] and found[k]["connected"] for k in KINDS)}
 
+    @app.get("/api/title/{ref}")
+    async def title(ref: Ref, user: dict = Depends(door.user)):
+        if looks.full(str(user["id"])):
+            raise HTTPException(429, "Too many searches. Wait a minute.")
+        looks.hit(str(user["id"]))
+        t = await hub.about("series" if ref.startswith("tvdb") else "film", ref)
+        if not t:
+            raise RequestError("not_found", "This title can't be found.")
+        return in_full(t)
+
     @app.get("/api/new")
     async def new(user: dict = Depends(door.user)):
         titles = []
@@ -144,7 +164,7 @@ def build(store: Store, hub: Hub, requests: Requests, push: Push):
 
     @app.get("/api/requests")
     async def mine(user: dict = Depends(door.user)):
-        keys = ("id", "kind", "ref", "title", "year", "poster", "scope", "progress", "reason", "created")
+        keys = ("id", "kind", "ref", "title", "year", "poster", "overview", "scope", "progress", "reason", "created")
         return [{k: r[k] for k in keys} for r in await requests.listing(user["id"])]
 
     @app.post("/api/requests")

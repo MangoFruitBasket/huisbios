@@ -30,10 +30,6 @@ form.row { align-items: end; } form.row > .grow { flex-basis: 14rem; }
 .facts { display: flex; flex-wrap: wrap; gap: .75rem 2.5rem; margin: 0; } .facts dt { color: var(--dim); font-size: .875rem; } .facts dd { margin: 0; font-weight: 600; }
 .filters select { width: auto; }
 .filters input { width: 14rem; }
-details { border-top: 1px solid var(--seat); }
-summary { padding: .75rem 0; cursor: pointer; font-weight: 600; }
-.eps { list-style: none; margin: 0 0 1rem; padding: 0; }
-.eps li { display: grid; grid-template-columns: 2.25rem 1fr auto; gap: .5rem; align-items: center; min-height: 2.75rem; }
 .release { width: 100%; }
 .conn { border-top: 1px solid var(--seat); padding: 1.25rem 0; display: grid; gap: .75rem; }
 .conn form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: .75rem 1rem; align-items: end; }
@@ -45,7 +41,7 @@ code.link { display: block; background: var(--night); padding: .75rem; border-ra
   .mast, .in-app .mast { padding-inline: 1rem; grid-template-columns: minmax(0, 1fr); row-gap: 1.4rem; padding-bottom: 1.25rem; }
   .in-app .mast { padding-bottom: 0; }
   .mast > button { display: none; }
-  .side nav { grid-template-columns: repeat(6, auto); gap: 0; }
+  .side nav { grid-template-columns: repeat(7, auto); gap: 0; }
   .side nav .extra { display: none; }
   .side nav.open { grid-auto-flow: row; }
   .side nav.open .extra { display: flex; grid-column: 1 / -1; justify-content: start; order: -1; font-size: 1rem; padding: .8rem 1rem; }
@@ -59,3 +55,6 @@ code.link { display: block; background: var(--night); padding: .75rem; border-ra
   .programme dd { border-top: 0; }
   dialog .head { grid-template-columns: 5rem 1fr; }
 }
+/* seven words in the menu are too wide for the smallest phones */
+@media (max-width: 24rem) { .side nav a, .more { font-size: .68rem; } }
+@media (max-width: 21.5rem) { .side nav a, .more { font-size: .58rem; } }

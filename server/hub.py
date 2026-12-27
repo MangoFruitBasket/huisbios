@@ -99,6 +99,15 @@ class Hub:
         except ConnectorError:
             return set()
 
+    async def about(self, kind: str, ref: str) -> dict | None:
+        """One title with its episodes, also when it isn't in the library."""
+        t = next((t for t in await self.titles(kind) if t.ref == ref), None)
+        if t:
+            episodes, busy = await asyncio.gather(self.library(kind).episodes(t.id), self.busy(kind))
+            return t.dict() | {"episodes": episodes, "busy": t.id in busy}
+        t, episodes = await self.library(kind).preview(ref)
+        return t and t.dict() | {"episodes": episodes, "busy": False}
+
     async def search(self, term: str) -> dict:
         async def one(kind):
             found, have = await asyncio.gather(self.library(kind).lookup(term), self.titles(kind))

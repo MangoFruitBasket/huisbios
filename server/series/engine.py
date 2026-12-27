@@ -177,14 +177,23 @@ class BuiltinSeries(Library):
         return out
 
     async def lookup(self, term: str) -> list[Title]:
-        out = []
-        for s in await self.guide.search(term):
-            seasons = []
-            if term.startswith("tvdb:"):
-                _, eps, _ = await self.guide.details(s["maze"])
-                seasons = [{"number": n, "monitored": False, "have": 0, "total": sum(e["season"] == n for e in eps)} for n in sorted({e["season"] for e in eps})]
-            out.append(Title("series", f"tvdb:{s['tvdb']}", s["title"], s["year"], s["overview"], s["poster"], seasons=seasons))
-        return out
+        if term.startswith("tvdb:"):
+            title, _ = await self.preview(term)
+            return [title] if title else []
+        return [self.found(s) for s in await self.guide.search(term)]
+
+    @staticmethod
+    def found(s: dict) -> Title:
+        return Title("series", f"tvdb:{s['tvdb']}", s["title"], s["year"], s["overview"], s["poster"])
+
+    async def preview(self, ref: str) -> tuple[Title | None, list[dict]]:
+        shows = await self.guide.search(ref)
+        if not shows:
+            return None, []
+        _, eps, _ = await self.guide.details(shows[0]["maze"])
+        title = self.found(shows[0])
+        title.seasons = [{"number": n, "monitored": False, "have": 0, "total": sum(e["season"] == n for e in eps)} for n in sorted({e["season"] for e in eps})]
+        return title, [{"id": None, "season": e["season"], "number": e["number"], "title": e["title"], "date": e["stamp"] or e["date"], "have": False, "monitored": False} for e in eps]
 
     async def options(self) -> dict:
         free = None

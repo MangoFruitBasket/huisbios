@@ -191,6 +191,27 @@ def test_friend_request_flow(owner):
     assert owner.get("/api/requests").json()[0]["status"] == "pending"
 
 
+def test_title_popups(owner):
+    """What opens when you tap a request, for you and for the friend who asked."""
+    eve = friend(owner, "Popup", weekly_limit=0)
+    assert eve.post("/api/requests", json={"kind": "series", "ref": "tvdb:1002"}).status_code == 200
+    row = next(r for r in owner.get("/api/requests").json() if r["ref"] == "tvdb:1002")
+    # in the library already: the id opens the popup of the library
+    assert owner.get(f"/api/requests/{row['id']}/title").json()["id"] == 2
+    assert owner.get("/api/requests/9999/title").status_code == 404
+    assert "overview" in eve.get("/api/requests").json()[0]
+    t = eve.get("/api/title/tvdb:1002").json()
+    assert not {"id", "size", "monitored"} & t.keys() and "id" not in t["episodes"][0]
+    assert {(e["season"], e["number"]): (e["have"], e["wanted"]) for e in t["episodes"]}[(1, 1)] == (True, True)
+    assert t["per_season"] == [{"number": 1, "have": 10, "total": 10}, {"number": 2, "have": 6, "total": 10}]
+    assert set(eve.get("/api/title/tmdb:503").json()["dates"]) == {"digital"}
+    # not in the library
+    new = eve.get("/api/title/tmdb:602").json()
+    assert new["state"] is None and new["episodes"] == []
+    assert eve.get("/api/title/tvdb:9999").json()["code"] == "not_found"
+    assert eve.get("/api/title/nonsense").status_code == 422 and client(FRIENDS).get("/api/title/tvdb:1002").status_code == 401
+
+
 def test_asking_again_lifts_blocks(owner):
     """A friend may ask again for something that is still missing, and then old refusals don't count."""
     cas = friend(owner, "Cas", auto_approve=True)
@@ -526,6 +547,8 @@ def test_series_without_sonarr(owner, world):
     assert owner.put("/api/series", json={"stalled": 0}).status_code == 422
     assert owner.put("/api/series", json={"stalled": 36}).status_code == 200 and owner.get("/api/series").json()["stalled"] == 36
     assert owner.put("/api/series", json={"share_days": 7}).status_code == 200 and owner.get("/api/series").json()["share_days"] == 7
+    new = friend(owner, "Preview").get("/api/title/tvdb:2003").json()           # not in the library, and still with its episodes
+    assert new["state"] is None and len(new["episodes"]) == 6 and new["episodes"][0]["date"] and not new["episodes"][0]["wanted"]
     # a friend's request goes to the new engine, with no change for the friend
     bea = friend(owner, "Bea", auto_approve=True)
     assert bea.post("/api/requests", json={"kind": "series", "ref": "tvdb:2003", "scope": "all"}).status_code == 200

@@ -297,7 +297,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     @app.get("/api/library/{kind}", dependencies=[me])
     async def library(kind: Kind):
         titles, busy = await asyncio.gather(hub.titles(kind), hub.busy(kind))
-        return [{k: v for k, v in t.dict().items() if k not in ("overview", "seasons")} | {"busy": t.id in busy}
+        return [{k: v for k, v in t.dict().items() if k not in ("overview", "seasons", "dates")} | {"busy": t.id in busy}
                 for t in titles]
 
     @app.get("/api/search", dependencies=[me])
@@ -611,6 +611,14 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     @app.get("/api/requests", dependencies=[me])
     async def request_list():
         return await requests.listing()
+
+    @app.get("/api/requests/{id}/title", dependencies=[me])
+    async def request_title(id: int):
+        """What was asked for. With an id when it is in the library."""
+        r = store.one("SELECT kind, ref FROM requests WHERE id=?", id)
+        if not r:
+            raise HTTPException(404, "This request is no longer there.")
+        return await hub.about(r["kind"], r["ref"])
 
     @app.post("/api/requests/{id}/approve", dependencies=[me])
     async def approve(id: int, body: Approve):
