@@ -1025,3 +1025,15 @@ def test_downloads_of_every_downloader(w):
         w.vpn.state = "off"
         assert (await hub.downloads())["status"] is None
     asyncio.run(go())
+
+
+@run
+async def test_subtitles_are_not_the_language_that_is_spoken(w):
+    id = await add(w, 1006)
+    for name in ("Dutch.Subs.1080p.WEB-DL", "1080p.WEB-DL.DUTCH.SUBBED", "1080p.WEB-DL.Subs.Dutch", "1080p.Danish+Dutch.Subs.WEB-DL", "DutchSubs.1080p.WEB-DL", "1080p.WEB-DL.English.Dutch.Subs"):
+        assert judged(w, f"Signal.Box.S01E01.{name}-GRP").why == [], name
+    for name, language in (("DUTCH.1080p.WEB-DL", "Dutch"), ("FRENCH.1080p.ENG.SUBS.WEB-DL", "French"), ("DUTCH.1080p.Dutch.Subs.WEB-DL", "Dutch"), ("DUTCH.NL.Subs.1080p.WEB-DL", "Dutch"), ("GERMAN.1080p.WEB-DL.SUBMERGE", "German")):
+        assert language in judged(w, f"Signal.Box.S01E01.{name}-GRP").why[0], name
+    # and someone who wants Dutch speech isn't served with Dutch subtitles
+    w.store.run("UPDATE series SET wanted_language='Dutch' WHERE id=?", id)
+    assert judged(w, "Signal.Box.S01E01.DUTCH.1080p.WEB-DL-GRP").ok and not judged(w, "Signal.Box.S01E01.Dutch.Subs.1080p.WEB-DL-GRP").ok
