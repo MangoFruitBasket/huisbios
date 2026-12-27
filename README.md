@@ -118,6 +118,9 @@ Bazarr depends on Sonarr, so new episodes don't get subtitles from it any more.
 Open a season to see which subtitles each episode has, built in and as separate files. This works for mkv, webm, mp4,
 m4v and mov, and only for series that Huisbios does itself. Text that is part of the picture can't be seen this way.
 
+An episode with Dutch and English subtitles has a link `Test subtitle timing`. It breaks the timing of the Dutch one in several
+ways, repairs it with the English one and shows what is left of the difference. This happens in memory: no file changes.
+
 Release names are read with the rules of Sonarr (`tools/import_sonarr.py` renews them). Episodes come from
 [TVmaze](https://www.tvmaze.com) (CC BY-SA 4.0), scene numbering from [TheXEM](https://thexem.info).
 

@@ -18,9 +18,11 @@ import httpx
 import pytest
 
 from server.phoneapp import lock
+from server.series.align import invented
 from server.store import Store, digest
 from tests.fakes import KEY, PORTS
 from tests.news import News, certificate, post
+from tests.test_subtitles import srt
 
 OWNER, FRIENDS = "http://127.0.0.1:28700", "http://127.0.0.1:28701"
 H = {"x-app": "huisbios"}
@@ -537,6 +539,13 @@ def test_series_without_sonarr(owner, world):
     subs = owner.get(f"/api/library/series/{t['id']}/season/1/subtitles").json()
     assert list(subs) == [str(t["episodes"][1]["id"])] and [(*x.values(),)[0] for x in subs[list(subs)[0]]["separate"]] == ["nl"] and subs[list(subs)[0]]["built_in"] is None
     assert client(OWNER).get(f"/api/library/series/{t['id']}/season/1/subtitles").status_code == 401
+    test = f"/api/library/series/{t['id']}/episode/{t['episodes'][1]['id']}/align-test"
+    assert "needs a full Dutch" in owner.post(test).json()["detail"] and client(OWNER).post(test).status_code == 401
+    for code, found in zip(("en", "nl"), invented(1)):
+        srt(folder / f"Polder - S01E02 - Chapter 2 WEBDL-1080p.{code}.srt", found)
+    kept = {p: p.read_bytes() for p in folder.iterdir()}
+    r = owner.post(test).json()
+    assert [x["sure"] for x in r["rows"]] == [True] * 7 + [False] and r["dutch"].endswith(".nl.srt") and kept == {p: p.read_bytes() for p in folder.iterdir()}
     assert owner.put(f"/api/series/{t['id']}", json={"profile": 3}).status_code == 200
     assert (t["own"]["language"], t["own"]["wanted_language"]) == ("English", "")
     assert owner.put(f"/api/series/{t['id']}", json={"language": "Dutch"}).status_code == 200 and owner.put(f"/api/series/{t['id']}", json={"language": "Klingon"}).status_code == 422

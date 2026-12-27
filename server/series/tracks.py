@@ -67,9 +67,9 @@ def _number(f, keep: bool) -> int | None:
     return -1 if value == (1 << 7 * size) - 1 else value
 
 
-def _elements(f, end: int):
+def _elements(f, end: int, most: int = MOST):
     """Id, place and length of everything up to the end. The caller may read in between."""
-    for _ in range(MOST):
+    for _ in range(most):
         if f.tell() >= end or (id := _number(f, True)) is None or (size := _number(f, False)) is None:
             return
         start = f.tell()
@@ -87,6 +87,11 @@ def _content(f, size: int) -> bytes:
 
 
 def matroska(f, length: int) -> list[dict]:
+    return [t for _, t, _ in _entries(f, *find_tracks(f, length)[1:])]
+
+
+def find_tracks(f, length: int) -> tuple[tuple[int, int], int, int]:
+    """Where the segment, which is all of the content, and its list of tracks start and end."""
     if f.read(4) != b"\x1a\x45\xdf\xa3":
         raise Unreadable
     f.seek(0)
@@ -99,7 +104,7 @@ def matroska(f, length: int) -> list[dict]:
     later = None
     for id, start, size in _elements(f, end):
         if id == TRACKS:
-            return _tracks(f, start + size)
+            return (base, end), start, start + size
         if id == SEEK_HEAD:
             for kind, at, n in _elements(f, start + size):
                 if kind != SEEK:
@@ -116,22 +121,24 @@ def matroska(f, length: int) -> list[dict]:
     id, start, size = next(_elements(f, length), (0, 0, 0))
     if id != TRACKS:
         raise Unreadable
-    return _tracks(f, start + size)
+    return (base, end), start, start + size
 
 
-def _tracks(f, end: int) -> list[dict]:
+def _entries(f, start: int, end: int) -> list[tuple[int, dict, dict]]:
+    """Number, description and raw values of each subtitle."""
+    f.seek(start)
     out = []
     for id, start, size in _elements(f, end):
         if id != ENTRY:
             continue
         f.seek(start)
-        # kind, codec, name, two ways to write the language, forced and for the hard of hearing
-        got = {k: _content(f, n) for k, _, n in _elements(f, start + size) if k in (0x83, 0x86, 0x536E, 0x22B59C, 0x22B59D, 0x55AA, 0x55AB)}
+        # number, kind, codec, compression, name, two ways to write the language, forced and for the hard of hearing
+        got = {k: _content(f, n) for k, _, n in _elements(f, start + size) if k in (0xD7, 0x83, 0x86, 0x6D80, 0x536E, 0x22B59C, 0x22B59D, 0x55AA, 0x55AB)}
         if int.from_bytes(got.get(0x83, b"")) != 0x11:
             continue
         text = {k: v.rstrip(b"\0").decode("utf-8", "replace") for k, v in got.items()}
         # without a language it is English: that is the rule of the format
-        out.append(track(text.get(0x22B59D) or text.get(0x22B59C, "eng"), text.get(0x536E, ""), any(got.get(0x55AA, b"")), any(got.get(0x55AB, b"")), not text.get(0x86, "").startswith("S_TEXT")))
+        out.append((int.from_bytes(got.get(0xD7, b"")), track(text.get(0x22B59D) or text.get(0x22B59C, "eng"), text.get(0x536E, ""), any(got.get(0x55AA, b"")), any(got.get(0x55AB, b"")), not text.get(0x86, "").startswith("S_TEXT")), got))
     return out
 
 

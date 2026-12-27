@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from server.series import tracks
+from server.series import align, lines, tracks
 
 HERE = Path(__file__).parent / "subtitles"
 
@@ -80,3 +80,45 @@ def test_two_files_that_are_one(tmp_path):
     for x in ("mkv", "nl.idx", "nl.sub"):
         (tmp_path / f"a.{x}").write_text("x")
     assert short(tracks.separate(tmp_path / "a.mkv")) == [("nl", "image")]
+
+
+# ---- the timing
+def srt(path, found):
+    clock = lambda t: f"{int(t // 3600):02}:{int(t // 60 % 60):02}:{int(t % 60):02},{int(t % 1 * 1000):03}"
+    path.write_text("".join(f"{i}\n{clock(a)} --> {clock(b)}\nhello\n\n" for i, (a, b) in enumerate(found, 1)))
+
+
+@pytest.mark.parametrize("seed", range(3))
+@pytest.mark.parametrize("loose", [1, 2])
+def test_broken_timing_is_repaired(seed, loose):
+    english, dutch = align.invented(seed, 45, loose)
+    *rows, other = align.trial(dutch, english)
+    assert [r["damage"] for r in rows] == [*align.DAMAGE][:len(rows)] and len(rows) == 7
+    for r in rows:
+        assert r["sure"] and r["after"] < .1 and r["worst"] < .2 and r["good"] >= 98, r
+    assert not other["sure"]
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_another_episode_is_left_alone(seed):
+    assert not align.align(align.invented(seed + 50)[1], align.invented(seed)[0]).sure
+    assert align.align([(1, 2)] * 5, align.invented(seed)[0]) is None
+
+
+def test_lines_of_files(tmp_path):
+    srt(tmp_path / "a.srt", [(1.5, 2.25), (3661, 3662)])
+    (tmp_path / "a.vtt").write_text("WEBVTT\n\n00:01.500 --> 00:02.250 line:0\nhi\n")
+    (tmp_path / "a.ass").write_text("[Events]\nDialogue: 0,0:00:01.50,0:00:02.25,Default,,0,0,0,,Hi, you\n")
+    assert lines.of_file(tmp_path / "a.srt") == [(1.5, 2.25), (3661, 3662)]
+    assert lines.of_file(tmp_path / "a.vtt") == lines.of_file(tmp_path / "a.ass") == [(1.5, 2.25)]
+
+
+def test_lines_of_a_video(tmp_path):
+    assert lines.of_video(HERE / "normal.mkv", {2, 4}) == {2: [(.1, .9)], 4: [(.1, .9)]}
+    video = tmp_path / "a.mkv"
+    shutil.copy(HERE / "normal.mkv", video)
+    # the full subtitles, and not the forced one or the one for the hard of hearing
+    assert lines.pair(video) == [("built in", [(.1, .9)])] * 2
+    (tmp_path / "b.mp4").write_bytes((HERE / "chapters.mp4").read_bytes())
+    srt(tmp_path / "b.nl.srt", [(1, 2)])
+    assert lines.pair(tmp_path / "b.mp4") == [("b.nl.srt", [(1, 2)]), ("", [])]

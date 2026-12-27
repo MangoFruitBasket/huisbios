@@ -5,5 +5,7 @@ guide.py     episode data from TVmaze and scene numbering from TheXEM
 choose.py    decides which release is wanted and which is best
 files.py     finds, imports, names and replaces episode files, never deleting outright
 tracks.py    reads which subtitles are in and beside an episode file
+lines.py     reads when each line of a subtitle is on screen
+align.py     gives a subtitle the timing of another one, and tests how well that goes
 engine.py    the library itself, as an alternative to the Sonarr connector
 """

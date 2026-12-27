@@ -589,6 +589,22 @@ function subtitles({ built_in, separate }) {
   if (built_in && !built_in.length && !separate.length) return [h("p", {}, T("No subtitles"))];
   return [!built_in ? h("p", {}, T("Built-in subtitles can't be read from this file.")) : built_in.length > 0 && line(T("Built in: "), built_in), separate.length > 0 && line(T("Separate file: "), separate)].filter(Boolean);
 }
+const canAlign = v => ["nl", "en"].every(l => [...v.built_in ?? [], ...v.separate].some(x => x.language.split("-")[0] === l && !x.forced && !x.image));
+const DAMAGE = { none: T("Left as it is"), late: T("3.7 seconds late"), far: T("48 seconds early"), speed: T("Other speed (25 instead of 24 frames)"), both: T("Other speed and 12 seconds late"), cut: T("25 seconds cut out halfway"), breaks: T("Three breaks added"), other: T("Subtitle that doesn't belong here") };
+async function alignTest(id, episode, name) {
+  const box = h("div", {}, h("p.dim", { role: "status" }, T("Reading the whole file. This can take a few minutes for a large one.")));
+  const d = modal(h(".stack", {}, h("h2", {}, T("Test subtitle timing")), h("p", {}, name), h("p.dim.small", {}, T("Thuisbios breaks the timing of the Dutch subtitle on purpose, repairs it with the English one and measures the difference with the original. Only in memory: your files stay as they are.")), box, h(".row", {}, h("button", { onclick: () => d.close() }, T("Close")))));
+  try {
+    const r = await api("POST", `library/series/${id}/episode/${episode}/align-test`), sec = x => x.toLocaleString(locale, { maximumFractionDigits: 2 });
+    const from = x => x === "built in" ? T("built in") : x;
+    box.replaceChildren(h("ul.list", {}, r.rows.map(x => {
+      const other = x.damage === "other", ok = other ? !x.sure : x.sure && x.good >= 95;
+      return h("li", {}, h(".grow", {}, h("strong", {}, DAMAGE[x.damage]), h("p.dim.small.num", {}, other ? (x.sure ? T("Was changed, and that is wrong") : T("Recognised and left alone"))
+          : [T`${sec(x.before)} s off, after the repair ${sec(x.after)} s`, T`${x.good}% of the lines within half a second`, !x.sure && T("too unsure to use")].filter(Boolean).join(", "))),
+        h("span", { class: ok ? "good" : "bad" }, ok ? T("Passed") : T("Failed")));
+    })), h("p.dim.small", {}, T`Dutch: ${from(r.dutch)}, ${r.lines[0]} lines. English: ${from(r.english)}, ${r.lines[1]} lines.`));
+  } catch (e) { box.replaceChildren(h("p.note", {}, e.message)); }
+}
 async function title(kind, id) {
   let t; try { t = await api("GET", `library/${kind}/${id}`); } catch (e) { return lost(e); }
   const files = h("input", { type: "checkbox" });
@@ -600,7 +616,7 @@ async function title(kind, id) {
       e.target.dataset.read = "yes";
       const say = x => eps.forEach(e => e.have && subs.get(e.id).replaceChildren(x));
       say(T("Looking for subtitles"));
-      try { const found = await api("GET", `library/series/${id}/season/${s.number}/subtitles`); say(""); for (const [k, v] of Object.entries(found)) subs.get(+k)?.replaceChildren(...subtitles(v)); }
+      try { const found = await api("GET", `library/series/${id}/season/${s.number}/subtitles`); say(""); for (const [k, v] of Object.entries(found)) subs.get(+k)?.replaceChildren(...subtitles(v), canAlign(v) ? h("button.plain.others", { onclick: () => alignTest(id, +k, `${t.title} S${s.number}E${eps.find(e => e.id === +k)?.number}`) }, T("Test subtitle timing")) : ""); }
       catch (x) { say(""); delete e.target.dataset.read; lost(x); }
     };
     return h("details", { ontoggle: look }, h("summary", {}, s.number ? T`Season ${s.number}` : T("Specials"), h("span.dim.num", {}, `  ${s.have}/${s.total}${s.monitored ? "" : T(", not followed")}`)),
