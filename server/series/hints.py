@@ -47,6 +47,19 @@ def from_indexer(values: list[str]) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+def missing(known: dict, there: list[dict]) -> list[str]:
+    """Dutch or English that this release should have, and a file that is here doesn't. A file that can't be read, or has a subtitle without a language, may have it."""
+    out = []
+    for code in ("nl", "en"):
+        if code in known["listed"] or code in known["named"]:
+            for look in there:
+                has = {x["language"].split("-")[0] for x in [*(look["built_in"] or []), *look["separate"]] if not x["forced"]}
+                if look["built_in"] is not None and not has & {code, ""}:
+                    out.append(code)
+                    break
+    return out
+
+
 def read(row: dict) -> dict:
     """What is known, and points: Dutch counts most, then English. Below nothing are subtitles of only other languages."""
     listed = from_indexer(row.get("subs") or [])

@@ -361,14 +361,19 @@ class BuiltinSeries(Library):
             ask = [self.plain_title(s)]
         choices, errors = await self.look(s, eps, wanted, whole=False, by_hand=True, ask=ask)
         here, rows = {e["id"] for e in wanted}, []
+        paths = {e["id"]: self.root / e["file"]["path"] for e in wanted if e["file"]}
+        there = await asyncio.to_thread(lambda: {p: tracks.look(p) for p in set(paths.values())}) if any(hints.read(c.row)["points"] > 1 for c in choices) else {}
         for c in choices:
             if wanted and c.episodes and not here & {e["id"] for e in c.episodes}:
                 continue                    # clearly something else than what was asked for
             q = c.parsed.quality if c.parsed else names.quality(c.row["title"])
             clear = bool(c.episodes)
+            known = hints.read(c.row)
+            replaced = {paths[i] for i in ({e["id"] for e in c.episodes} or here) if i in paths} if there else set()
             rows.append({"guid": self.browser.ticket(c.row | {"meant": [e["id"] for e in wanted], "series_id": id}), "indexer_id": 0, "indexer": c.row.get("source"), "title": c.row["title"],
                          "size": c.row["size"], "age": self.age(c.row), "quality": q.label, "languages": [x for x in (c.parsed.languages if c.parsed else []) if x != "Unknown"],
-                         "protocol": c.row["protocol"], "seeders": c.row.get("seeds"), "score": 0, "ok": c.ok, "why": c.why, "clear": clear or episode_id is not None, "subs": hints.read(c.row)})
+                         "protocol": c.row["protocol"], "seeders": c.row.get("seeds"), "score": 0, "ok": c.ok, "why": c.why, "clear": clear or episode_id is not None,
+                         "subs": known | {"missing": hints.missing(known, [there[p] for p in replaced]), "files": len(replaced)}})
         return sorted(rows, key=lambda r: (not r["ok"], not r["clear"])), errors
 
     async def would_pick(self, id: int, season: int) -> dict:

@@ -6,6 +6,7 @@ import random
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 import httpx
 import pytest
@@ -301,7 +302,7 @@ async def test_upgrade_goes_through_the_bin(w):
     (old.with_suffix(".nl.srt")).write_text("hoi")
     id = await add(w, 1001)
     assert have(w, id)[(1, 1)]["quality"] == "HDTV720p"
-    assert judged(w, "Lighthouse.North.S01E01.720p.HDTV-GRP", size=1500).why == ["What you have is as good or better."]
+    assert judged(w, "Lighthouse.North.S01E01.720p.HDTV-GRP", size=1500).why == ["The picture quality of what you have is as good or better."]
     assert judged(w, "Lighthouse.North.S01E01.PROPER.720p.HDTV-GRP", size=1500).ok
     w.browser.rows = [row("Lighthouse.North.S01E01.1080p.WEB-DL-GRP")]
     await w.e.news()
@@ -1029,6 +1030,14 @@ async def test_manual_search(w):
     # one with a name that says nothing is only possible where you say what it is
     with pytest.raises(ConnectorError, match="manual search of the season"):
         await w.e.grab(next(r["guid"] for r in everything if r["title"] == vague["title"]), 0)
+    # what the file you have lacks, when that is certain
+    w.browser.rows[4] = pack | {"subs": ["English", "Dutch"]}
+    danish = {"language": "da", "forced": False}
+    for built_in, missing in (([danish], ["nl", "en"]), ([danish, {"language": "en", "forced": False}, {"language": "nl", "forced": True}], ["nl"]), ([{"language": "", "forced": False}], []), (None, [])):
+        with mock.patch.object(tracks, "look", lambda p: {"built_in": built_in, "separate": []}):
+            rows = {r["title"]: r["subs"] for r in await w.e.releases(id, episode_id=one)}
+        assert (rows[pack["title"]]["missing"], rows[pack["title"]]["files"]) == (missing, 1) and rows[huge["title"]]["missing"] == []
+    w.browser.rows[4] = pack
     # a lower quality, far too small, with nobody sharing it: chosen is chosen, and it replaces what was there
     await w.e.releases(id, episode_id=one)
     await w.e.grab(tiny["title"], 0)
