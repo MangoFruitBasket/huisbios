@@ -131,6 +131,7 @@ def test_library(owner, world):
     assert owner.get("/api/library/series/2").json()["episodes"]
     assert owner.get("/api/library/series/99").status_code == 404
     rel = owner.get("/api/library/series/2/releases", params={"episode": 12}).json()["rows"]
+    assert all(r["subs"]["points"] == 0 for r in rel)
     assert [r["ok"] for r in rel] == [True, False]
     owner.post("/api/library/series/grab", json={"guid": "g1", "indexer_id": 3})
     owner.put("/api/library/series/3/season/2", json={"on": True})

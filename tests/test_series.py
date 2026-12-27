@@ -922,7 +922,12 @@ async def test_manual_search(w):
     assert set(found) == {r["title"] for r in (huge, tiny, vague, pack)}           # everything but the other episode
     assert {found[r["title"]]["protocol"] for r in (huge, tiny)} == {"usenet", "torrent"} and [t for t, r in found.items() if r["ok"]] == [pack["title"]]
     assert w.browser.asked == ["Signal Box S01E01"] * 2 + ["Signal Box S01"] * 2
+    assert found[pack["title"]]["subs"]["points"] == 0
+    w.browser.rows[4] = pack | {"subs": ["English", "Dutch"]}
     everything = await w.e.releases(id)
+    known = next(r for r in everything if r["title"] == pack["title"])["subs"]
+    assert (known["points"], known["listed"]) == (6, ["en", "nl"])
+    w.browser.rows[4] = pack
     assert len(everything) == 5
     # one with a name that says nothing is only possible where you say what it is
     with pytest.raises(ConnectorError, match="manual search of the season"):

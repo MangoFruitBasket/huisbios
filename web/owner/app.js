@@ -639,17 +639,20 @@ async function alignTest(id, episode, name) {
     run({ text });
   });
 }
+// What is known about the subtitles of a release that isn't here yet, and whether that is good news
+function expected(r) {
+  const langs = l => { const all = [...l].sort((a, b) => (b === "nl") - (a === "nl") || (b === "en") - (a === "en")).map(x => /^[a-z]{2,3}(-\w+)?$/.test(x) ? LANGUAGE.of(x) : x); return all.length > 6 ? T`${all.slice(0, 6).join(", ")} and ${all.length - 6} more` : all.join(", "); };
+  const all = [r.listed.length > 0 && T`The indexer lists: ${langs(r.listed)}`, r.named.length > 0 && T`The name says: ${langs(r.named)}`,
+    r.several === "subs" && T("The name says: several subtitles"), r.several === "audio" && T("The name says MULTi, which is mostly about sound")].filter(Boolean);
+  return { text: all.join(". "), look: r.points > 1 ? "good" : r.points < 0 ? "bad" : "dim" };
+}
 // What would be picked for a season, with the subtitles that are known. Only looks, downloads nothing
 async function previewSeason(id, season, name) {
   const box = h(".stack", {}, h("p.dim", { role: "status" }, T("Asking all indexers, for each episode if needed. This can take a few minutes.")));
   const d = modal(h(".stack", {}, h("h2", {}, T("Preview choice")), h("p", {}, name), h("p.dim.small", {}, T("Shows what Thuisbios would pick if you had nothing of this season yet. Nothing is downloaded or changed.")), box, h(".row", {}, h("button", { onclick: () => d.close() }, T("Close")))));
-  const langs = l => { const all = l.map(x => /^[a-z]{2,3}(-\w+)?$/.test(x) ? LANGUAGE.of(x) : x); return all.length > 6 ? T`${all.slice(0, 6).join(", ")} and ${all.length - 6} more` : all.join(", "); };
-  const first = l => [...l].sort((a, b) => (b === "nl") - (a === "nl") || (b === "en") - (a === "en"));
-  const signals = r => [r.listed.length > 0 && T`The indexer lists: ${langs(first(r.listed))}`, r.named.length > 0 && T`The name says: ${langs(first(r.named))}`,
-    r.several === "subs" && T("The name says: several subtitles"), r.several === "audio" && T("The name says MULTi, which is mostly about sound")].filter(Boolean);
   const which = r => r.all ? T("Whole season") : r.episodes.length === 1 ? T`Episode ${r.episodes[0]}` : T`Episodes ${r.episodes.join(", ")}`;
   const release = r => h("li", {}, h(".grow", {}, h("p.dim.small", {}, which(r)), h("strong.small", {}, r.title), h("p.dim.small", {}, [r.protocol === "torrent" ? T("Torrent") : T("NZB"), r.quality, size(r.size), r.source].filter(Boolean).join(", ")),
-    h("p.small", { class: r.points > 0 ? "good" : r.points < 0 ? "bad" : "dim" }, signals(r).join(". ") || T("Nothing known about subtitles")), r.why.map(w => h("p.small.bad", {}, S(w)))));
+    h("p.small", { class: expected(r).look }, expected(r).text || T("Nothing known about subtitles")), r.why.map(w => h("p.small.bad", {}, S(w)))));
   try {
     const r = await api("POST", `library/series/${id}/season/${season}/preview`);
     box.replaceChildren(...errors(r.errors), h("h3", {}, T("Would be picked")), r.picks.length ? h("ul.list", {}, r.picks.map(release)) : h("p", {}, T("There is no suitable release now.")),
@@ -704,7 +707,7 @@ async function releases(kind, id, where, name) {
       if (!more) limit = 60;
       const found = rows.filter(r => !type.value || r.protocol === type.value); if (order.value) found.sort(by[order.value]);
       list.replaceChildren(found.length ? h("ul.list", {}, found.slice(0, limit).map(r => h("li", {}, h(".grow", {}, h("strong.small", {}, r.title),
-        h("p.dim.small", {}, [r.protocol === "torrent" ? T("Torrent") : T("NZB"), r.quality, size(r.size), T`${one(r.age, "day")} old`, r.indexer, r.languages.map(S).join(T(" and ")), r.seeders != null && T`${r.seeders} seeders`].filter(Boolean).join(", ")), r.why.map(w => h("p.small.bad", {}, S(w)))),
+        h("p.dim.small", {}, [r.protocol === "torrent" ? T("Torrent") : T("NZB"), r.quality, size(r.size), T`${one(r.age, "day")} old`, r.indexer, r.languages.map(S).join(T(" and ")), r.seeders != null && T`${r.seeders} seeders`].filter(Boolean).join(", ")), r.subs.points && r.subs.points !== 1 ? h("p.small", { class: expected(r.subs).look }, T("Subtitles"), ". ", expected(r.subs).text) : "", r.why.map(w => h("p.small.bad", {}, S(w)))),
         h("button", { class: r.ok ? "main" : "", onclick: act(async () => { await api("POST", `library/${kind}/grab`, { guid: r.guid, indexer_id: r.indexer_id }); d.close(); }, T("Sent to the downloader.")) }, r.ok ? T("Download") : T("Download anyway"))))) : h("p.dim", {}, T("No releases found.")),
         found.length > limit ? h("button", { onclick: () => { limit += 100; draw(true); } }, T`Show more (${found.length - limit} left)`) : "");
     };

@@ -368,7 +368,7 @@ class BuiltinSeries(Library):
             clear = bool(c.episodes)
             rows.append({"guid": self.browser.ticket(c.row | {"meant": [e["id"] for e in wanted], "series_id": id}), "indexer_id": 0, "indexer": c.row.get("source"), "title": c.row["title"],
                          "size": c.row["size"], "age": self.age(c.row), "quality": q.label, "languages": [x for x in (c.parsed.languages if c.parsed else []) if x != "Unknown"],
-                         "protocol": c.row["protocol"], "seeders": c.row.get("seeds"), "score": 0, "ok": c.ok, "why": c.why, "clear": clear or episode_id is not None})
+                         "protocol": c.row["protocol"], "seeders": c.row.get("seeds"), "score": 0, "ok": c.ok, "why": c.why, "clear": clear or episode_id is not None, "subs": hints.read(c.row)})
         return sorted(rows, key=lambda r: (not r["ok"], not r["clear"])), errors
 
     async def would_pick(self, id: int, season: int) -> dict:

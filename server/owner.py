@@ -20,6 +20,7 @@ from .diary import about, measure, note, scrub, secrets_of
 from .hub import KINDS, Hub, outcome
 from .push import Push, private
 from .requests import Requests
+from .series import hints
 from .series.choose import CHOICES, ORDER
 from .series.engine import SHARE_DAYS, STALLED
 from .store import Store, hash_password
@@ -373,6 +374,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
             rows, errors = await hub.own_series.by_hand(id, season, episode)
         else:
             rows, errors = await hub.library(kind).releases(id, season, episode), []
+            rows = [r | {"subs": hints.read({"title": r["title"]})} for r in rows]          # Sonarr and Radarr don't pass on what the indexer lists
         return {"rows": rows, "errors": errors}
 
     @app.post("/api/library/{kind}/grab", dependencies=[me])
