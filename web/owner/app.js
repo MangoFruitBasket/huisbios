@@ -153,8 +153,8 @@ const views = {
   async find(q) {
     const r = await api("GET", "search?q=" + encodeURIComponent(q));
     return [h("h1", {}, T`Results for “${q}”`), Object.entries(KIND).map(([k, label]) => h("section", {}, h("h2", {}, label),
-      !r[k].ok ? h("p.note", {}, S(r[k].error)) : r[k].data.length ? h(".posters", {}, r[k].data.map(t => h("button.film", { onclick: () => t.id ? title(k, t.id) : add(t) }, poster(t), h("span.title", {}, t.title),
-        h("span.dim.small", {}, `${t.year ?? ""} `), t.state && stateOf(t.busy ? "downloading" : t.state)))) : h("p.dim", {}, T("Nothing found."))))];
+      !r[k].ok ? h("p.note", {}, S(r[k].error)) : r[k].data.length ? h(".posters", {}, r[k].data.map(t => h("button.film", { onclick: () => t.id ? title(k, t.id) : t.app ? there(t) : add(t) }, poster(t), h("span.title", {}, t.title),
+        h("span.dim.small", {}, `${t.year ?? ""} `), t.app ? h("span.state", {}, T`Already in ${t.app}`) : t.state && stateOf(t.busy ? "downloading" : t.state)))) : h("p.dim", {}, T("Nothing found."))))];
   },
   async missing() {
     const m = await api("GET", "missing");
@@ -260,7 +260,7 @@ const views = {
       h(".vpn", { class: state[0] }, h(".row.apart", {}, h("div", {}, h("h2", {}, state[1]), h("p", {}, state[2])),
           h(".row", {}, s.mode === "off" ? s.sonarr_known && h("button", { class: s.series ? "main" : "", disabled: !s.folder || !s.series || busy, onclick: mode("trial", T("The trial has started.")) }, T("Start trial")) : h("button", { onclick: mode("off") }, s.mode === "on" ? T("Go back to Sonarr") : T("Stop trial")),
             s.mode !== "on" && h("button", { class: s.mode === "trial" || !s.sonarr_known ? "main" : "", disabled: !s.folder || busy, onclick: over }, T("Switch to Thuisbios")))),
-        s.mode === "on" && s.sonarr && h("p.bad", {}, T("Sonarr is still running. Stop its container, otherwise both download the same episodes.")),
+        s.both.length > 0 && h("p.bad", {}, T`These series are in both Thuisbios and Sonarr, so both download the same episodes: ${s.both.join(", ")}. Remove them in Sonarr, or turn off monitoring there.`),
         s.mode === "trial" && h("dl.facts", {}, [[T("Same choice"), s.compared.same], [T("Another choice"), s.compared.other], [T("Only Sonarr took it"), s.compared.only]].map(([k, v]) => h("div", {}, h("dt", {}, k), h("dd.num", {}, v)))),
         s.mode === "trial" && !all && h("p.small", {}, T("This fills up as Sonarr finds new episodes. That can take a few days."))),
       !s.folder && h("section", {}, h("h2", {}, T("Your series folder is missing")), h("p", {}, T("Add this line under volumes in your compose file, with the folder that Sonarr uses now in front.")), h("code.link", {}, "- /mnt/user/YOUR-SERIES-FOLDER:/series")),
@@ -614,8 +614,9 @@ async function peek(r) {
   const film = { cinema: T("In cinemas"), digital: T("Digital release"), disc: T("Disc release") };
   const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.year, r.kind === "series" && SCOPE[r.scope]].filter(Boolean).join(", ")), stateOf(r.progress))), h("p", {}, t.overview),
     Object.entries(t.dates).map(([k, v]) => h("p.small", {}, `${film[k]}: ${date(v)}`)),
-    r.status === "pending" && h("p.dim.small", {}, T("Approving adds it to the library and starts the search. After that you can also search by hand here.")),
-    h(".row", {}, r.status === "pending" ? [h("button.main", { onclick: act(async () => { try { await api("POST", `requests/${r.id}/approve`, {}); } finally { show(); } d.close(); await peek(r); }, T`${r.title} approved.`) }, T("Approve")),
+    t.app && h("p.note", {}, already(t)),
+    r.status === "pending" && !t.app && h("p.dim.small", {}, T("Approving adds it to the library and starts the search. After that you can also search by hand here.")),
+    h(".row", {}, t.app ? r.status === "pending" && h("button", { onclick: () => { d.close(); decide(r); } }, T("More options")) : r.status === "pending" ? [h("button.main", { onclick: act(async () => { try { await api("POST", `requests/${r.id}/approve`, {}); } finally { show(); } d.close(); await peek(r); }, T`${r.title} approved.`) }, T("Approve")),
         h("button", { onclick: () => { d.close(); decide(r); } }, T("More options"))] : t.ref && h("button.main", { onclick: () => { d.close(); add(t); } }, T("Add and search")),
       h("button", { onclick: () => d.close() }, T("Close"))),
     h("div", {}, [...t.seasons].sort((a, b) => (b.number || -1) - (a.number || -1)).map(season))));
@@ -635,6 +636,12 @@ async function decide(r) {
       h("label", {}, T("Reason for declining (optional)"), reason),
       h(".row", {}, h("button.danger", { onclick: act(async () => { await api("POST", `requests/${r.id}/decline`, { reason: reason.value }); d.close(); show(); }, T("Request declined.")) }, T("Decline")), h("button", { onclick: () => d.close() }, T("Close")))));
   } catch (e) { lost(e); }
+}
+// In the library of another app that is still running: adding it here would download everything again
+const already = t => T`This title is already in ${t.app}, so Thuisbios doesn't download it again.`;
+function there(t) {
+  const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, t.year ?? ""), t.state && stateOf(t.state), h("p.small", {}, t.overview))),
+    h("p.note", {}, already(t)), h(".row", {}, h("button", { onclick: () => d.close() }, T("Close")))));
 }
 async function add(t) {
   try {

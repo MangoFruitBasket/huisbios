@@ -53,14 +53,14 @@ def public(t: dict) -> dict:
     if t.get("busy"):
         state = "downloading"
     return {"kind": t["kind"], "ref": t["ref"], "title": t["title"], "year": t["year"], "poster": t["poster"],
-            "overview": t["overview"], "state": state,
+            "overview": t["overview"], "state": state, "fixed": bool(t.get("app")),
             "seasons": len([s for s in t["seasons"] if s["number"] > 0])}
 
 
 def in_full(t: dict) -> dict:
     """The same for one title, with its seasons and episodes, or the dates of a film."""
     return public(t) | {"dates": t["dates"], "per_season": [{k: s[k] for k in ("number", "have", "total")} for s in t["seasons"]],
-                        "episodes": [{k: e[k] for k in ("season", "number", "title", "date", "have")} | {"wanted": t["id"] is not None and e["monitored"]} for e in t["episodes"]]}
+                        "episodes": [{k: e[k] for k in ("season", "number", "title", "date", "have")} | {"wanted": (t["id"] is not None or bool(t.get("app"))) and e["monitored"]} for e in t["episodes"]]}
 
 
 def build(store: Store, hub: Hub, requests: Requests, push: Push):

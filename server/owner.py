@@ -319,12 +319,9 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
 
     @app.post("/api/library/{kind}", dependencies=[me])
     async def add(kind: Kind, body: Add, user: dict = Depends(door.user)):
-        try:
-            id = await hub.library(kind).add(body.ref, body.scope, body.profile, body.folder)
-            push.added(user, kind, body.ref)
-            return {"id": id}
-        finally:
-            hub.forget(kind)
+        id = await hub.add(kind, body.ref, body.scope, body.profile, body.folder)
+        push.added(user, kind, body.ref)
+        return {"id": id}
 
     @app.get("/api/library/{kind}/{id}", dependencies=[me])
     async def title(kind: Kind, id: int):
@@ -735,7 +732,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         except TimeoutError:
             app_ = {"ok": False}
         count = {r["what"]: r["n"] for r in store.all("SELECT what, COUNT(*) n FROM series_log WHERE trial=1 GROUP BY what")}
-        return {"mode": s.mode, "folder": folder["ok"], "sonarr": app_["ok"], "sonarr_known": bool(hub.config("series")), "indexers": any(x["on"] for x in browser.indexers()),
+        return {"mode": s.mode, "folder": folder["ok"], "sonarr": app_["ok"], "sonarr_known": bool(hub.config("series")), "both": await hub.in_both("series"), "indexers": any(x["on"] for x in browser.indexers()),
                 "series": len(s.every()), "copying": s.copying, "profile": store.get("series_profile", 5), "stalled": store.get("series_stalled", STALLED), "share_days": store.get("series_share_days", SHARE_DAYS), "order": s.order(), "standard_order": ORDER, "profiles": (await s.options())["profiles"],
                 "compared": {"same": count.get("Same choice as Sonarr", 0), "other": count.get("Another choice than Sonarr", 0), "only": count.get("Only Sonarr took this", 0)},
                 "warnings": store.all("SELECT title, warning FROM series WHERE warning != '' ORDER BY title"),

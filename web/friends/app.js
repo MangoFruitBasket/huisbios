@@ -122,7 +122,8 @@ function details(x) {
 
 // mine: one of your own requests, so there is nothing left to ask
 function open(i, mine = false) {
-  const can = !mine && !i.asked && ["partial", "wanted", null, undefined].includes(i.state);
+  // fixed: another app on the server takes care of it, so there is nothing to ask
+  const can = !mine && !i.asked && !i.fixed && ["partial", "wanted", null, undefined].includes(i.state);
   const scope = h("select", {}, ["all", "first", "last"].map(s => h("option", { value: s }, t[s])));
   const pick = can && !i.state && i.kind === "series" && i.seasons > 1;
   const go = h("button.main", { onclick: async () => {
@@ -137,6 +138,7 @@ function open(i, mine = false) {
   const d = modal(h(".stack", {}, h(".head", {}, poster(i), h(".stack", {}, h("h2", {}, i.title),
       h("p.dim", {}, [t[i.kind], i.year, i.kind === "series" && i.seasons ? t.seasons(i.seasons) : null].filter(Boolean).join(", ")),
       (i.asked || i.state) && stateOf(i.asked ? "pending" : i.state))),
+    !mine && i.fixed && i.state !== "available" && h("p.note", {}, t.error.already_there),
     h("p", {}, i.overview), pick && h("label", {}, t.which, scope),
     h(".row", {}, can && go, h("button", { onclick: () => d.close() }, t.close)), more));
 }

@@ -32,6 +32,8 @@ class Requests:
     async def create(self, user: dict, kind: str, ref: str, scope: str) -> dict:
         have = {t.ref: t for t in await self.hub.titles(kind)}
         known = have.get(ref)
+        if ref in await self.hub.outside(kind):
+            raise RequestError("already_there", f"This title is already in {self.hub.connected(kind).label}.")
         # asking again for something that is still missing gives it a new chance
         waiting = known and known.state == "wanted" and known.id not in await self.hub.busy(kind)
         if known and known.state != "partial" and not waiting:
@@ -89,7 +91,7 @@ class Requests:
             if known:
                 await library.want_all(known.id)
             else:
-                await library.add(r["ref"], scope or r["scope"], profile, folder)
+                await self.hub.add(r["kind"], r["ref"], scope or r["scope"], profile, folder)
             done = True
         finally:
             self.hub.forget(r["kind"])
@@ -120,19 +122,21 @@ class Requests:
         where = "WHERE id IN (SELECT request_id FROM request_people WHERE user_id=?)" if user_id else ""
         rows = self.store.all(f"SELECT * FROM requests {where} ORDER BY created DESC LIMIT 200",
                               *([user_id] if user_id else []))
-        known, busy = {}, {}
+        known, busy, outside = {}, {}, {}
         for kind in {r["kind"] for r in rows if r["status"] == "approved"}:
             try:
                 known[kind] = {t.ref: t for t in await self.hub.titles(kind)}
                 busy[kind] = await self.hub.busy(kind)
+                outside[kind] = await self.hub.outside(kind)
             except ConnectorError:
                 pass
         for r in rows:
             r["progress"] = r["status"] if r["status"] != "working" else "pending"
             if r["status"] == "approved" and r["kind"] in known:
                 t = known[r["kind"]].get(r["ref"])
-                if not t:
-                    r["progress"] = "removed"
+                if not t:           # what was asked for before Thuisbios took over can still be in the other app
+                    there = outside.get(r["kind"], {}).get(r["ref"])
+                    r["progress"] = there and there.state or "removed"
                 elif t.id in busy[r["kind"]]:
                     r["progress"] = "downloading"
                 elif t.state == "partial" and t.have >= t.total and r["scope"] != "all":
