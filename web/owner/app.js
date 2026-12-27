@@ -622,25 +622,25 @@ async function alignTest(id, episode, name) {
     run({ text });
   });
 }
-// Would another release have been picked with subtitles in mind? Only looks, downloads nothing
-async function choiceTest(id, season, name) {
-  const box = h(".stack", {}, h("p.dim", { role: "status" }, T("Asking all indexers. This can take a minute.")));
-  const d = modal(h(".stack", {}, h("h2", {}, T("Test subtitle choice")), h("p", {}, name), h("p.dim.small", {}, T("Compares the release that Thuisbios would pick now with the one it would pick if Dutch and English subtitles counted. Nothing is downloaded or changed.")), box, h(".row", {}, h("button", { onclick: () => d.close() }, T("Close")))));
+// What would be picked for a season, with the subtitles that are known. Only looks, downloads nothing
+async function previewSeason(id, season, name) {
+  const box = h(".stack", {}, h("p.dim", { role: "status" }, T("Asking all indexers, for each episode if needed. This can take a few minutes.")));
+  const d = modal(h(".stack", {}, h("h2", {}, T("Preview choice")), h("p", {}, name), h("p.dim.small", {}, T("Shows what Thuisbios would pick if you had nothing of this season yet. Nothing is downloaded or changed.")), box, h(".row", {}, h("button", { onclick: () => d.close() }, T("Close")))));
   const langs = l => { const all = l.map(x => /^[a-z]{2,3}(-\w+)?$/.test(x) ? LANGUAGE.of(x) : x); return all.length > 6 ? T`${all.slice(0, 6).join(", ")} and ${all.length - 6} more` : all.join(", "); };
   const first = l => [...l].sort((a, b) => (b === "nl") - (a === "nl") || (b === "en") - (a === "en"));
   const signals = r => [r.listed.length > 0 && T`The indexer lists: ${langs(first(r.listed))}`, r.named.length > 0 && T`The name says: ${langs(first(r.named))}`,
     r.several === "subs" && T("The name says: several subtitles"), r.several === "audio" && T("The name says MULTi, which is mostly about sound")].filter(Boolean);
-  const release = r => [h("strong.small", {}, r.title), h("p.dim.small", {}, [r.protocol === "torrent" ? T("Torrent") : T("NZB"), r.quality, size(r.size), r.source, !r.whole && T("only episode 1")].filter(Boolean).join(", ")),
-    h("p.small", { class: r.points > 0 ? "good" : r.points < 0 ? "bad" : "dim" }, signals(r).join(". ") || T("Nothing known about subtitles")), r.why.map(w => h("p.small.bad", {}, S(w)))];
-  const part = (label, r) => h("li", {}, h(".grow", {}, h("p.dim.small", {}, label), r ? release(r) : h("p", {}, T("No suitable release found."))));
+  const which = r => r.all ? T("Whole season") : r.episodes.length === 1 ? T`Episode ${r.episodes[0]}` : T`Episodes ${r.episodes.join(", ")}`;
+  const release = r => h("li", {}, h(".grow", {}, h("p.dim.small", {}, which(r)), h("strong.small", {}, r.title), h("p.dim.small", {}, [r.protocol === "torrent" ? T("Torrent") : T("NZB"), r.quality, size(r.size), r.source].filter(Boolean).join(", ")),
+    h("p.small", { class: r.points > 0 ? "good" : r.points < 0 ? "bad" : "dim" }, signals(r).join(". ") || T("Nothing known about subtitles")), r.why.map(w => h("p.small.bad", {}, S(w)))));
   try {
-    const r = await api("POST", `library/series/${id}/season/${season}/subtitle-choice`);
-    box.replaceChildren(...errors(r.errors), h("p", {}, h("strong", {}, !r.now && !r.then ? T("There is no suitable release now.") : r.same ? T("The same release would be picked.") : T("Another release would be picked."))),
-      h("ul.list", {}, r.have.length > 0 && h("li", {}, h(".grow", {}, h("p.dim.small", {}, T("You have")), r.have.slice(0, 3).map(x => h("p.small", {}, h("strong", {}, x))), r.have.length > 3 && h("p.dim.small", {}, T`and ${r.have.length - 3} more`))),
-        part(T("Picked now"), r.now), !r.same && part(T("Picked with subtitles in mind"), r.then)),
+    const r = await api("POST", `library/series/${id}/season/${season}/preview`);
+    box.replaceChildren(...errors(r.errors), h("h3", {}, T("Would be picked")), r.picks.length ? h("ul.list", {}, r.picks.map(release)) : h("p", {}, T("There is no suitable release now.")),
+      r.picks.length > 0 && r.missing.length > 0 ? h("p.bad", {}, T`Nothing suitable for: ${r.missing.join(", ")}`) : "",
+      r.have.length ? h("h3", {}, T("You have")) : "", h("ul.list", {}, r.have.map(x => h("li", {}, h(".grow", {}, h("p.dim.small", {}, which(x)), h("strong.small", {}, x.title))))),
       h("p.dim.small", {}, T`${r.looked} releases found, ${r.suitable} suitable.`),
       ...r.sources.map(x => h("p.dim.small", {}, x.bridged ? T`${x.name}: runs through Prowlarr, which leaves out what the indexer knows about subtitles.` : T`${x.name}: tells the subtitles of ${x.listed} of ${x.found} releases.`)),
-      r.known.length > 0 && h("details", {}, h("summary", {}, T("All releases with something known about subtitles")), h("ul.list", {}, r.known.map(x => h("li", {}, h(".grow", {}, release(x)))))));
+      r.known.length ? h("details", {}, h("summary", {}, T("All releases with something known about subtitles")), h("ul.list", {}, r.known.map(release))) : "");
   } catch (e) { box.replaceChildren(h("p.note", {}, e.message)); }
 }
 async function title(kind, id) {
@@ -660,7 +660,7 @@ async function title(kind, id) {
     return h("details", { ontoggle: look }, h("summary", {}, s.number ? T`Season ${s.number}` : T("Specials"), h("span.dim.num", {}, `  ${s.have}/${s.total}${s.monitored ? "" : T(", not followed")}`)),
       h(".row", {}, h("button", { onclick: act(async () => { await api("PUT", `library/series/${id}/season/${s.number}`, { on: !s.monitored }); d.close(); title(kind, id); }) }, s.monitored ? T("Stop following") : T("Follow and search")),
         h("button", { onclick: () => releases(kind, id, { season: s.number }, T`${t.title} season ${s.number}`) }, T("Manual search")),
-        t.own && s.number > 0 && h("button", { onclick: () => choiceTest(id, s.number, T`${t.title} season ${s.number}`) }, T("Test subtitle choice"))),
+        t.own && s.number > 0 && h("button", { onclick: () => previewSeason(id, s.number, T`${t.title} season ${s.number}`) }, T("Preview choice"))),
       h("ul.eps", {}, eps.map(e => h("li", {}, h("span.num.dim", {}, e.number), h("span", {}, e.title, h("span.small", { class: e.have ? "good" : "dim" }, e.have ? T("  In library") : e.date ? `  ${date(e.date)}` : "")),
         h("button.plain", { onclick: () => releases(kind, id, { episode: e.id }, `${t.title} S${s.number}E${e.number}`) }, T("Manual search")), subs.get(e.id)))));
   };

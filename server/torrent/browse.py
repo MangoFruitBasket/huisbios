@@ -217,7 +217,7 @@ class Browser:
     async def read(self, x: dict, url: str) -> bytes:
         return base64.b64decode((await self.open(url, x["vpn"])).get("data", ""))
 
-    async def search_one(self, x: dict, query: str, category: int | None, details: bool = False) -> list[dict]:
+    async def search_one(self, x: dict, query: str, category: int | None) -> list[dict]:
         if x["kind"] == "rss":
             words = query.casefold().split()
             rows = [r for r in parse_feed(await self.read(x, x["url"])) if all(w in r["title"].casefold() for w in words)]
@@ -226,12 +226,12 @@ class Browser:
             # a page on the internet may not make Huisbios open something on your own network
             rows = [r | {"site": x["site"], "home": x["url"]} for r in rows if not r["url"] or at_home(x["url"]) or not at_home(r["url"]) or r["magnet"]]
         else:
-            extra = {"t": "search", "q": query} | ({"cat": category} if category else {}) | ({"apikey": x["api_key"]} if x.get("api_key") else {}) | ({"extended": 1} if details else {})
+            # extended: everything the indexer knows of an upload, such as its subtitles
+            extra = {"t": "search", "q": query} | ({"cat": category} if category else {}) | ({"apikey": x["api_key"]} if x.get("api_key") else {}) | {"extended": 1}
             rows = parse_feed(await self.read(x, add_query(x["url"], **extra)))
         return [r | {"source": x["name"], "vpn": x["vpn"]} for r in rows]
 
-    async def find(self, source: str, query: str, category: str, protocol: str = "torrent", details: bool = False) -> tuple[list[dict], list[str]]:
-        """details asks for everything the indexer knows of an upload, such as its subtitles."""
+    async def find(self, source: str, query: str, category: str, protocol: str = "torrent") -> tuple[list[dict], list[str]]:
         number_ = CATEGORIES.get(category)
         chosen = [x for x in self.indexers() if x["protocol"] == protocol and (x["on"] if source == "all" else x["id"] == source)]
         if not chosen:
@@ -239,7 +239,7 @@ class Browser:
         jobs, names = [], []
         for x in chosen:
             if x["kind"] != "prowlarr":
-                jobs.append(self.search_one(x, query, number_, details))
+                jobs.append(self.search_one(x, query, number_))
                 names.append(x["name"])
         bridge = [x["prowlarr_id"] for x in chosen if x["kind"] == "prowlarr"]
         if bridge:

@@ -1,7 +1,7 @@
 """What is known about the subtitles of a release before it is downloaded: from the indexer, and from its name.
 
 An indexer reads this from an upload once it has looked inside, and many uploads have nothing filled in. A name is only a hint.
-Used for the comparison "Test subtitle choice"; the real choice doesn't look at this yet.
+Dutch counts most, then English; the picture always counts more (choose.rank).
 """
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ SEVERAL_SUBS = re.compile(rf"(?<![a-z])multi(?:ple)?[-_. ]?{SUBS}(?![a-z])", re.
 SEVERAL = re.compile(r"(?<![a-z])multi(?![a-z])", re.I)
 NORDIC = re.compile(r"(?<![a-z])nordic(?![a-z])", re.I)
 FRENCH = re.compile(r"(?<![a-z])(?:vostfr|subfrench)(?![a-z])", re.I)
+DUTCH = 4            # as many points as this, and there are Dutch ones
 START = re.compile(r"(?<![a-z0-9])s\d{1,4}(?![a-z])|(?<![a-z0-9])s\d{1,4}e\d+|(?<!\d)\d{4}[-. ]\d\d[-. ]\d\d(?!\d)", re.I)
 
 
@@ -50,7 +51,7 @@ def read(row: dict) -> dict:
     listed = from_indexer(row.get("subs") or [])
     named, several = in_name(row["title"])
     known = {*listed, *named}
-    points = 4 * ("nl" in known) + 2 * ("en" in known)
+    points = DUTCH * ("nl" in known) + 2 * ("en" in known)
     if not points:
         # MULTi is mostly about sound, so it is worth little
         points = -1 if known else {"subs": 3, "audio": 1}.get(several, 0)

@@ -82,7 +82,7 @@ class Browser:
     def indexers(self):
         return [{"on": True, "protocol": "usenet"}, {"on": True, "protocol": "torrent"}]
 
-    async def find(self, source, query, category, protocol, details=False):
+    async def find(self, source, query, category, protocol):
         self.asked.append(query)
         words = query.lower().split()
         return [r for r in self.rows if r["protocol"] == protocol and all(w in r["title"].lower().replace(".", " ") for w in words[:-1])], []
@@ -1039,35 +1039,65 @@ def test_subtitles_in_a_name():
 
 
 @run
-async def test_compare_with_subtitles_in_mind(w):
-    id = await add(w, 1001)
-    season = "Lighthouse.North.S02"
-    danish, plain, dutch = row(f"{season}.DKsubs.1080p.WEB-DL-A", 14000, days=1), row(f"{season}.1080p.WEB-DL-B", 14000, days=300), row(f"{season}.Dutch.Subs.1080p.WEB-DL-C", 14000, days=300)
-    small, listed = row(f"{season}.720p.WEB-DL.NL.Subs-D", 9000), row(f"{season}.1080p.WEB-DL-E", 14000, "torrent", subs=["English", "Dutch"])
-    folder = w.root / "Lighthouse North (2021)/Season 2"
-    video(folder, "Lighthouse North - S02E01 - Part 1 WEBDL-1080p.mkv")
-    await w.e.look_at_files(id)
-    before = (w.store.all("SELECT * FROM episodes"), w.store.all("SELECT * FROM grabs"), w.e.log())
+async def test_subtitles_in_the_choice(w):
+    """A season in one piece against separate episodes, first as a preview and then for real."""
+    id = await add(w, 1001, "future")
+    name = "Lighthouse.North.S02"
+    danish, plain, english = row(f"{name}.DKsubs.1080p.WEB-DL-A", 14000, days=1), row(f"{name}.1080p.WEB-DL-B", 14000), row(f"{name}.1080p.WEB-DL-C", 14000, subs=["English"])
+    dutch = row(f"{name}.Dutch.Subs.1080p.WEB-DL-D", 14000, "torrent")
+    one = lambda n, tag="", **kw: row(f"{name}E{n:02}.{tag}1080p.WEB-DL-E", 1800, **kw)
 
-    async def test(*rows):
-        w.browser.rows, w.browser.asked = list(rows), []
-        r = await w.e.compare_subtitles(id, 2)
-        assert set(w.browser.asked) == {"Lighthouse North S02", "Lighthouse North S02E01"}
-        return r
-    r = await test(danish)
-    assert r["same"] and r["now"]["title"] == danish["title"] and r["now"]["points"] == -1 and r["have"]
-    r = await test(danish, plain)               # nothing known is better than only Danish
-    assert not r["same"] and (r["now"]["title"], r["then"]["title"]) == (danish["title"], plain["title"])
-    r = await test(danish, plain, small)        # but the picture doesn't get worse for it
-    assert r["then"]["title"] == plain["title"] and r["known"][0]["title"] == small["title"]
-    r = await test(danish, plain, dutch)        # "Dutch subs" in a name counts as separate subtitles
-    assert r["then"]["title"] == dutch["title"] and not r["then"]["why"]
-    r = await test(danish, plain, row(f"{season}.HC.1080p.WEB-DL-F", 14000, subs=["Dutch", "English"]))
-    assert r["then"]["title"] == plain["title"]
-    r = await test(danish, plain, dutch, listed)
-    assert r["then"]["title"] == listed["title"] and r["sources"] == [{"name": "Test", "found": 4, "listed": 1, "bridged": False}]
-    assert (await test())["now"] is None
-    assert before == (w.store.all("SELECT * FROM episodes"), w.store.all("SELECT * FROM grabs"), w.e.log()) and not w.nzb.jobs and not w.vpn.jobs
+    def answer(rows):
+        async def find(source, query, category, protocol):
+            w.browser.asked.append(query)
+            last = query.split()[-1].lower() if query else ""
+            return [r for r in rows if r["protocol"] == protocol and (not last or f".{last}." in r["title"].lower())], []
+        w.browser.find = find
+
+    async def picks(*rows):
+        answer(rows)
+        r = await w.e.would_pick(id, 2)
+        assert not w.store.all("SELECT * FROM grabs") and not w.nzb.jobs and not w.vpn.jobs
+        return {(x["title"], "all" if x["all"] else tuple(x["episodes"])) for x in r["picks"]}, r
+    every = tuple(range(1, 9))
+    assert (await picks(danish))[0] == {(danish["title"], "all")}                      # better than nothing
+    assert (await picks(danish, plain, english, dutch))[0] == {(dutch["title"], "all")}
+    assert (await picks(danish, plain, english))[0] == {(english["title"], "all")}
+    assert (await picks(plain, *(one(n, subs=["English"]) for n in every)))[0] == {(plain["title"], "all")}         # nothing known is no reason to take it apart
+    assert (await picks(danish, row(f"{name}.720p.Dutch.Subs.WEB-DL-F", 9000), one(1, "720p.").copy() | {"title": f"{name}E01.720p.Dutch.Subs.WEB-DL-F"}))[0] == {(danish["title"], "all")}     # not for a worse picture
+    assert (await picks(english, one(3, "Dutch.Subs."), one(4)))[0] == {(one(3, "Dutch.Subs.")["title"], (3,)), (english["title"], (1, 2, 4, 5, 6, 7, 8))}
+    found, r = await picks(danish, one(1, subs=["English"]), one(2), one(3, "DKsubs."))
+    assert found == {(one(1)["title"], (1,)), (one(2)["title"], (2,)), (danish["title"], (3, 4, 5, 6, 7, 8))} and not r["missing"] and r["sources"][0]["listed"] == 1
+    found, r = await picks(one(1), one(2, "HC."))
+    assert found == {(one(1)["title"], (1,))} and r["missing"] == [2, 3, 4, 5, 6, 7, 8]
+    # for real
+    answer([danish, one(1, subs=["English"]), one(2, subs=["Dutch", "English"])])
+    await w.e.watch_season(id, 2, True)
+    await settle(w.e)
+    assert sorted(grabbed(w)) == sorted([danish["title"], one(1)["title"], one(2)["title"]])
+    ids = {e["number"]: e["id"] for e in w.e.parts(id) if e["season"] == 2}
+    held = lambda: {g["release"]: set(json.loads(g["episodes"])) for g in w.store.all("SELECT * FROM grabs WHERE state='downloading'")}
+    assert held()[danish["title"]] == {ids[n] for n in range(3, 9)}
+    # both separate ones fail, and there is no other: the season that is on its way holds them, and isn't downloaded twice
+    for j in list(w.nzb):
+        if j["name"] != danish["title"]:
+            j["state"] = "failed"
+    await round_(w)
+    assert held() == {danish["title"]: set(ids.values())} and grabbed(w).count(danish["title"]) == 1
+
+
+@run
+async def test_dutch_subtitles_in_the_news(w):
+    await add(w, 1006, "future")
+    id = w.e.every()[0]["id"]
+    plain, dutch, old = row("Signal.Box.S01E02.1080p.WEB-DL-A"), row("Signal.Box.S01E02.Dutch.Subs.1080p.WEB-DL-B", days=9), row("Signal.Box.S01E02.720p.Dutch.Subs.WEB-DL-C")
+    w.store.run("UPDATE episodes SET monitored=1 WHERE series_id=? AND season=1", id)
+    w.store.run("UPDATE series SET monitored=1 WHERE id=?", id)
+    async def find(source, query, category, protocol):
+        return [r for r in ([plain, old] if not query else [plain, dutch, old]) if r["protocol"] == protocol], []
+    w.browser.find = find
+    await w.e.news()
+    assert grabbed(w) == [dutch["title"]]
 
 
 @run

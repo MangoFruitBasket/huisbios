@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-from . import names
+from . import hints, names
 from .names import QUALITIES, Parsed, clean_title
 
 MB = 1024 * 1024
@@ -255,7 +255,7 @@ def judge(row: dict, parsed: Parsed | None, series: dict | None, found: list[dic
 
 
 def rank(row: dict, p: Parsed, found: list[dict], runtime: int, now: datetime) -> tuple:
-    """Quality first, then usenet before torrent, whole seasons, few episodes, seeders or age, and a normal size."""
+    """Quality first, then the subtitles, usenet before torrent, whole seasons, few episodes, seeders or age, and a normal size."""
     torrent = row["protocol"] == "torrent"
     seeds, peers = row.get("seeds") or 0, (row.get("seeds") or 0) + (row.get("leeches") or 0)
     age = 0.0
@@ -265,5 +265,5 @@ def rank(row: dict, p: Parsed, found: list[dict], runtime: int, now: datetime) -
     except (ValueError, TypeError):
         pass
     away = -round(abs(row["size"] - runtime * 95 * MB) / (200 * MB)) if runtime and row["size"] else 0
-    return (weight(p.quality.name), p.quality.real, p.quality.version, not torrent, p.full_season, -len(found), -min((e["number"] for e in found), default=0),
+    return (weight(p.quality.name), p.quality.real, p.quality.version, hints.read(row)["points"], not torrent, p.full_season, -len(found), -min((e["number"] for e in found), default=0),
             (round(math.log10(seeds)) if seeds else 0, round(math.log10(peers)) if peers else 0) if torrent else (age, 0), away)

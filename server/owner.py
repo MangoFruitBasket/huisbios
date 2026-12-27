@@ -354,11 +354,11 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
             raise HTTPException(404, "This title is no longer in the library.")
         return await hub.own_series.subtitles(id, season)
 
-    @app.post("/api/library/series/{id}/season/{season}/subtitle-choice", dependencies=[me])
-    async def subtitle_choice(id: int, season: int):
+    @app.post("/api/library/series/{id}/season/{season}/preview", dependencies=[me])
+    async def preview_season(id: int, season: int):
         if not hub.built_in("series"):
             raise HTTPException(404, "This title is no longer in the library.")
-        return await hub.own_series.compare_subtitles(id, season)
+        return await hub.own_series.would_pick(id, season)
 
     @app.post("/api/library/series/{id}/episode/{episode}/align-test", dependencies=[me])
     async def align_test(id: int, episode: int, body: OtherSubtitle | None = None):
