@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from server.connectors import ConnectorError
-from server.series import files, hints
+from server.series import files, hints, names
 from server.series.engine import BuiltinSeries
 from server.store import Store
 
@@ -1034,6 +1034,8 @@ def test_subtitles_in_a_name():
                                   ("Signal.Box.S02.MULTi.1080p.WEB-GRP", [], "audio"), ("The.Dutch.Subs.S02.1080p.WEB-DL-GRP", [], ""), ("Signal.Box.S02.1080p.WEB-DL-SUBMERGE", [], ""), ("Signal.Box.S02.1080p.No.Subs-GRP", [], "")):
         assert hints.in_name(title) == (langs, several), title
     assert hints.from_indexer(["Dutch / English / English", "fra", "Portuguese (BR)", "Klingon", ""]) == ["nl", "en", "fr", "pt", "Klingon"]
+    spoken = lambda name: hints.without_subs(names.parse(name), name).languages
+    assert spoken("X.S01E01.Dutch.Subs.1080p.WEB-DL-GRP") == ["Unknown"] and spoken("X.S01E01.DUTCH.ENG.SUBS.1080p.WEB-DL-GRP") == ["Dutch"]
     points = lambda title, *subs: hints.read({"title": title, "subs": list(subs)})["points"]
     assert [points("X.S01.1080p", "English", "Dutch"), points("X.S01.1080p", "Dutch"), points("X.S01.MULTi.1080p", "English"), points("X.S01.MULTi.1080p"), points("X.S01.1080p"), points("X.S01.1080p", "Danish")] == [6, 4, 2, 1, 0, -1]
 

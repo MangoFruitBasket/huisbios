@@ -17,6 +17,8 @@ ANY = "|".join(NAMES.values())
 SUBS = r"(?:subs?|subbed|subtitles?|ondertiteld|ondertiteling|ondertitels?)"
 # "NL.Subs", "DKsubs" and "EN-NL Subs", or the other way around: "Subs.NL"
 BEFORE = re.compile(rf"(?<![a-z])((?:(?:{ANY})[-_. +&]{{0,3}})+){SUBS}(?![a-z])", re.I)
+# only the word right beside it: in "Dutch.Eng.Subs" people can speak Dutch
+BESIDE = re.compile(rf"(?<![a-z])(?:(?:{ANY})[-_. ]?[+&][-_. ]?)*(?:{ANY})[-_. ]?{SUBS}(?![a-z])", re.I)
 BEHIND = re.compile(rf"(?<![a-z]){SUBS}[-_. ]((?:(?:{ANY})(?![a-z])[-_. +&]?)+)", re.I)
 SEVERAL_SUBS = re.compile(rf"(?<![a-z])multi(?:ple)?[-_. ]?{SUBS}(?![a-z])", re.I)
 SEVERAL = re.compile(r"(?<![a-z])multi(?![a-z])", re.I)
@@ -61,7 +63,7 @@ def read(row: dict) -> dict:
 
 def without_subs(p: Parsed, title: str) -> Parsed:
     """"Dutch subs" in a name isn't the language that is spoken, while the name reader takes it for that."""
-    text = BEHIND.sub(" ", BEFORE.sub(" ", title))
+    text = BEHIND.sub(" ", BESIDE.sub(" ", title))
     gone = {n for n, words in (("Dutch", r"dutch"), ("Flemish", r"flemish"), ("Danish", r"danish"), ("Swedish", r"swedish"), ("Norwegian", r"norwegian"), ("Finnish", r"finnish"))
             if not re.search(words, text, re.I)}
     return replace(p, languages=[x for x in p.languages if x not in gone] or ["Unknown"])
