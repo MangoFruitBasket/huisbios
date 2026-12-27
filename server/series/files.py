@@ -6,6 +6,7 @@ Nothing is ever deleted outright. A file that is replaced or removed goes to the
 from __future__ import annotations
 
 import contextlib
+import filecmp
 import os
 import re
 import shutil
@@ -196,9 +197,11 @@ def bring_in(source: Path, target: Path, root: Path, move: bool, going=lambda n=
         raise
 
 
-def place(source: Path, series: dict, episodes: list[dict], q: names.Quality, root: Path, move: bool, going=lambda n=0: None, keep: frozenset[str] = frozenset()) -> Path:
+def place(source: Path, series: dict, episodes: list[dict], q: names.Quality, root: Path, move: bool, going=lambda n=0: None, keep: frozenset[str] = frozenset(),
+          more: list[tuple[Path, str]] = []) -> Path:
     """Gives a video, and its subtitles, their final place. Whatever is there goes to the bin first,
-    except the files in keep: those hold another episode as well."""
+    except the files in keep: those hold another episode as well. More are subtitles from a folder of their own,
+    each with what goes behind the name."""
     folder = root / series["path"]
     target = season_dir(folder, episodes[0]["season"]) / (file_name(series, episodes, q) + source.suffix.lower())
     subs = beside(source)
@@ -215,4 +218,26 @@ def place(source: Path, series: dict, episodes: list[dict], q: names.Quality, ro
         name = target.with_name(target.stem + p.name[len(source.stem):].lower())
         if not name.exists():
             bring_in(p, name, root, move)
+    try:
+        place_more(more, target, root, move)
+    except (ImportProblem, OSError) as e:       # the video is there, and that is what counts
+        note("subtitles from their own folder not filed", video=target.name, error=repr(e))
     return target
+
+
+def place_more(subs: list[tuple[Path, str]], target: Path, root: Path, move: bool) -> None:
+    """Puts subtitles beside the video: name.nl.srt, and name.2.nl.srt for a second one in the same language."""
+    units: dict[tuple, list[Path]] = {}
+    for p, tag in subs:             # an idx and a sub are one subtitle, and need the same name
+        pair = p.suffix.lower() in (".idx", ".sub")
+        units.setdefault((p.with_suffix(""), "pair" if pair else p.suffix.lower(), tag), []).append(p)
+    for (_, kind, tag), parts in units.items():
+        there = beside(target)
+        if all(any(filecmp.cmp(p, x, shallow=False) for x in there if x.suffix == p.suffix.lower()) for p in parts):
+            continue                # the same one was beside the video as well
+        n, stem = 1, target.stem + (tag and f".{tag}")
+        while any((target.parent / (stem + x)).exists() for x in ((".idx", ".sub") if kind == "pair" else (kind,))):
+            n += 1
+            stem = f"{target.stem}.{n}" + (tag and f".{tag}")
+        for p in parts:
+            bring_in(p, target.parent / (stem + p.suffix.lower()), root, move)

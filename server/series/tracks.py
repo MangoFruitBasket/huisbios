@@ -22,7 +22,10 @@ CODES = {long: short for short, longs in {
     "kn": "kan", "fa": "fas per", "bn": "ben", "mk": "mkd mac", "sq": "sqi alb"}.items() for long in longs.split()}
 WORDS = {"dutch": "nl", "nederlands": "nl", "flemish": "nl", "vlaams": "nl", "english": "en", "engels": "en", "german": "de", "deutsch": "de", "french": "fr", "français": "fr", "francais": "fr", "spanish": "es", "español": "es",
          "italian": "it", "italiano": "it", "portuguese": "pt", "português": "pt", "japanese": "ja", "korean": "ko", "chinese": "zh", "danish": "da", "dansk": "da", "swedish": "sv", "svenska": "sv", "norwegian": "no", "norsk": "no",
-         "finnish": "fi", "suomi": "fi", "polish": "pl", "polski": "pl", "turkish": "tr", "russian": "ru", "arabic": "ar"}
+         "finnish": "fi", "suomi": "fi", "polish": "pl", "polski": "pl", "turkish": "tr", "russian": "ru", "arabic": "ar",
+         "greek": "el", "czech": "cs", "slovak": "sk", "hungarian": "hu", "romanian": "ro", "hebrew": "he", "hindi": "hi", "indonesian": "id", "malay": "ms", "thai": "th", "vietnamese": "vi", "ukrainian": "uk", "bulgarian": "bg",
+         "croatian": "hr", "serbian": "sr", "slovenian": "sl", "estonian": "et", "latvian": "lv", "lithuanian": "lt", "icelandic": "is", "catalan": "ca", "basque": "eu", "galician": "gl", "tamil": "ta", "telugu": "te",
+         "malayalam": "ml", "kannada": "kn", "persian": "fa", "farsi": "fa", "bengali": "bn", "macedonian": "mk", "albanian": "sq"}
 FORCED = re.compile(r"\bforced\b", re.I)
 HEARING = re.compile(r"\b(sdh|cc|hearing[ -]impaired|hard of hearing|slechthorenden)\b", re.I)
 

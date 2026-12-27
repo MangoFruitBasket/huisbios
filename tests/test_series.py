@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from server.connectors import ConnectorError
-from server.series import files, hints
+from server.series import files, hints, subs, tracks
 from server.series.engine import BuiltinSeries
 from server.store import Store
 
@@ -223,6 +223,76 @@ async def test_whole_series_goes_by_seasons(w):
     before = have(w, id)
     await w.e.look_at_files(id)
     assert have(w, id) == before
+
+
+def texts(folder: Path, *names: str):
+    for n in names:
+        (folder / n).parent.mkdir(parents=True, exist_ok=True)
+        (folder / n).write_text(n)
+
+
+@run
+async def test_subtitles_from_their_own_folder(w):
+    name = "Lighthouse.North.S01E02.1080p.WEB-DL.H264-GRP"
+    w.browser.rows = [row(name)]
+    id = await add(w, 1001)
+    folder = w.down / "NzbDownloads/TV Downloads" / name
+    video(folder, name + ".mkv")
+    texts(folder, name + ".nl.srt", "other.en.srt", "Info/3_Dutch.srt", "Subs/readme.txt", "Subs/2_English.srt", "Subs/10_English.srt", "Subs/3_English [SDH].srt", "Subs/4_Dutch.srt", "Subs/dut.forced.srt",
+          "Subs/5_Greek.srt", "Subs/eng.idx", "Subs/eng.sub", "Subs/Lighthouse.North.S01E03.en.srt", "Subs/6_Danish.txt", "Subs/.hidden.srt")
+    (folder / "Subs/7_Dutch.srt").write_text(name + ".nl.srt")          # the same as the one beside the video
+    (folder / "Subs/8_French.srt").symlink_to("/etc/hostname")
+    w.nzb.jobs["job0"].update(state="done", done=100)
+    await round_(w)
+    season, stem = w.root / "Lighthouse North (2021)/Season 1", "Lighthouse North - S01E02 - Part 2 of 1 WEBDL-1080p."
+    assert {p.name.removeprefix(stem): p.read_text() for p in season.iterdir() if p.suffix != ".mkv"} == {
+        "nl.srt": name + ".nl.srt", "2.nl.srt": "Subs/4_Dutch.srt", "nl.forced.srt": "Subs/dut.forced.srt", "en.srt": "Subs/2_English.srt", "2.en.srt": "Subs/10_English.srt",
+        "en.sdh.srt": "Subs/3_English [SDH].srt", "el.srt": "Subs/5_Greek.srt", "en.idx": "Subs/eng.idx", "en.sub": "Subs/eng.sub"}
+    assert w.nzb.cleaned == [name]
+    seen = tracks.separate(w.root / have(w, id)[1, 2]["path"])
+    assert sorted((t["language"], t["forced"], t["hi"], t["image"]) for t in seen) == [("el", False, False, False), ("en", False, False, False), ("en", False, False, False), ("en", False, False, True),
+                                                                                     ("en", False, True, False), ("nl", False, False, False), ("nl", False, False, False), ("nl", True, False, False)]
+
+
+@run
+async def test_subtitle_folders_of_a_shared_season(w):
+    name = "Lighthouse.North.S01.1080p.WEB-DL.H264-GRP"
+    w.browser.rows = [row(name, 16000, "torrent")]
+    await add(w, 1001)
+    folder = w.down / "Torrent downloads/TV Downloads" / name
+    one, two, three = (f"Lighthouse.North.S01E0{n}.1080p.WEB-DL.H264-GRP" for n in (1, 2, 3))
+    for x in (one, two, f"{three}/{three}"):
+        video((folder / x).parent, Path(x).name + ".mkv")
+    texts(folder, f"Subs/{one}/2_English.srt", f"Subs/{one}/3_Dutch.srt", "Subs/Dutch/lighthouse.north.s01e02.srt", "Subs/1x02.eng.srt", "Subs/2_English.srt", "Subs/S01E07.en.srt", f"{three}/Subtitles/English.srt")
+    before = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+    job = next(iter(w.vpn))
+    job.update(state="seeding", done=100, result=f"Torrent downloads/TV Downloads/{name}")
+    await round_(w)
+    season = w.root / "Lighthouse North (2021)/Season 1"
+    assert {p.name[19:25] + p.name.split("1080p")[1]: p.read_text() for p in season.iterdir() if p.suffix != ".mkv"} == {
+        "S01E01.en.srt": f"Subs/{one}/2_English.srt", "S01E01.nl.srt": f"Subs/{one}/3_Dutch.srt", "S01E02.nl.srt": "Subs/Dutch/lighthouse.north.s01e02.srt", "S01E02.en.srt": "Subs/1x02.eng.srt",
+        "S01E03.en.srt": f"{three}/Subtitles/English.srt"}
+    assert not any(p.is_dir() for p in season.iterdir()) and before == {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("name, tag", [("2_English", "en"), ("eng", "en"), ("2_eng", "en"), ("English (2)", "en"), ("Dutch-SDH", "nl.sdh"), ("nl.hi", "nl.sdh"), ("2_hi", "hi"), ("Portuguese (BR)", "pt"), ("pt-br", "pt-br"), ("Nederlands.Forced", "nl.forced"),
+                                       ("English_Dutch", ""), ("7", ""), ("abc.x264.nl", "nl"), ("abc.nl", "nl"), ("Signal.Box.S01E02.DUTCH.1080p.WEB-GRP", ""), ("Signal.Box.S01E02.DUTCH.1080p.WEB-GRP.en.forced", "en.forced"),
+                                       ("Signal.Box.S01E02.Do.It", ""), ("E02.nl", "nl"), ("E03.nl", None), ("Signal.Box.S01E03.nl", None), ("Signal.Box.S01E02E03.nl", None)])
+def test_what_a_subtitle_is_called(tmp_path, name, tag):
+    v = video(tmp_path, "abc.mkv", 10)
+    texts(tmp_path, f"subs/{name}.srt")
+    found = subs.from_folders(tmp_path, [v], {v: ["Signal Box", "Do It"]}, "Signal.Box.S01E02.1080p.WEB-GRP")
+    assert [t for _, t in found.get(v, [])] == ([] if tag is None else [tag])
+
+
+def test_subtitles_that_could_be_of_another_video(tmp_path):
+    a, release = video(tmp_path, "Signal.Box.S01E01.mkv", 10), "Signal.Box.S01.1080p.WEB-GRP"
+    texts(tmp_path, "Subs/English.srt", "Subs/E01.en.srt")
+    get = lambda source, found: [p.name for x in subs.from_folders(source, found, {a: []}, release).values() for p, _ in x]
+    assert get(tmp_path, [a]) == ["E01.en.srt"]                 # only one of the season is there: whose is the other?
+    assert get(a, [a]) == []                                    # a single file, with someone else's folder beside it
+    b = video(tmp_path, "Signal.Box.S01E01.720p.mkv", 10)
+    assert get(tmp_path, [a, b]) == []
 
 
 @run
