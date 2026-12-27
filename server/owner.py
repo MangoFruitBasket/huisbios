@@ -344,6 +344,12 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         await hub.library("series").watch_season(id, season, body.on)
         hub.forget("series")
 
+    @app.get("/api/library/series/{id}/season/{season}/subtitles", dependencies=[me])
+    async def season_subtitles(id: int, season: int):
+        if not hub.built_in("series"):          # only then the files are here
+            raise HTTPException(404, "This title is no longer in the library.")
+        return await hub.own_series.subtitles(id, season)
+
     @app.get("/api/library/{kind}/{id}/releases", dependencies=[me])
     async def releases(kind: Kind, id: int, season: int | None = None, episode: int | None = None):
         if hub.built_in(kind):

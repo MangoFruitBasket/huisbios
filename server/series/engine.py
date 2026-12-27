@@ -15,7 +15,7 @@ from pathlib import Path
 from ..connectors.base import ConnectorError, Library, QueueItem, Title
 from ..diary import note, speed
 from ..store import Store
-from . import choose, files, names
+from . import choose, files, names, tracks
 from .guide import Guide, number_scene
 
 SCHEMA = """
@@ -278,6 +278,15 @@ class BuiltinSeries(Library):
     async def episodes(self, id) -> list[dict]:
         return [{"id": e["id"], "season": e["season"], "number": e["number"], "title": e["title"], "date": e["stamp"] or e["date"], "have": bool(e["file"]), "monitored": e["monitored"]}
                 for e in self.parts(id)]
+
+    async def subtitles(self, id: int, season: int) -> dict[int, dict]:
+        """What each episode of a season has. Read from the files at that moment, so it is never out of date."""
+        paths = {e["id"]: self.root / e["file"]["path"] for e in self.parts(id) if e["season"] == season and e["file"]}
+
+        def look():
+            found = {p: tracks.look(p) for p in set(paths.values())}
+            return {e: found[p] for e, p in paths.items()}
+        return await asyncio.to_thread(look)
 
     async def releases(self, id, season=None, episode_id=None) -> list[dict]:
         return (await self.by_hand(id, season, episode_id))[0]

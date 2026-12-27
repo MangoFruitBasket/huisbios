@@ -533,6 +533,10 @@ def test_series_without_sonarr(owner, world):
     assert len(mine) == count and mine["Polder"]["have"] == 1 and mine["Polder"]["state"] == "partial"
     t = owner.get(f"/api/library/series/{mine['Polder']['id']}").json()
     assert t["own"]["profile"] == 5 and [e["have"] for e in t["episodes"] if e["season"] == 1][:3] == [False, True, False]
+    (folder / "Polder - S01E02 - Chapter 2 WEBDL-1080p.nl.srt").write_text("hoi")
+    subs = owner.get(f"/api/library/series/{t['id']}/season/1/subtitles").json()
+    assert list(subs) == [str(t["episodes"][1]["id"])] and [(*x.values(),)[0] for x in subs[list(subs)[0]]["separate"]] == ["nl"] and subs[list(subs)[0]]["built_in"] is None
+    assert client(OWNER).get(f"/api/library/series/{t['id']}/season/1/subtitles").status_code == 401
     assert owner.put(f"/api/series/{t['id']}", json={"profile": 3}).status_code == 200
     assert (t["own"]["language"], t["own"]["wanted_language"]) == ("English", "")
     assert owner.put(f"/api/series/{t['id']}", json={"language": "Dutch"}).status_code == 200 and owner.put(f"/api/series/{t['id']}", json={"language": "Klingon"}).status_code == 422

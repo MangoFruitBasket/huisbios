@@ -86,7 +86,7 @@ def said(node) -> str | None:
 
 def server_texts():
     for file in sorted((ROOT / "server").rglob("*.py")):
-        if file.name == "diary.py":
+        if file.name in ("diary.py", "tracks.py"):         # a log, and codes of languages
             continue
         tree = ast.parse(file.read_text())
         parts = set()

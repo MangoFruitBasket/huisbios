@@ -115,6 +115,9 @@ A release that failed is not chosen again, until someone asks for the title once
 A replaced or removed file goes to `.huisbios-recycle` in the series folder and stays there for 30 days.
 Bazarr depends on Sonarr, so new episodes don't get subtitles from it any more.
 
+Open a season to see which subtitles each episode has, built in and as separate files. This works for mkv, webm, mp4,
+m4v and mov, and only for series that Huisbios does itself. Text that is part of the picture can't be seen this way.
+
 Release names are read with the rules of Sonarr (`tools/import_sonarr.py` renews them). Episodes come from
 [TVmaze](https://www.tvmaze.com) (CC BY-SA 4.0), scene numbering from [TheXEM](https://thexem.info).
 
