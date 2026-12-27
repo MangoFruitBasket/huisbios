@@ -74,6 +74,7 @@ async def main():
     hub.own_series = series = BuiltinSeries(store, browser, vpn, usenet, lambda: hub.connected("series") if hub.config("series") else None, ready=players.ready, filed=subtitles.filed)
     hub.own_films = films = BuiltinFilms(store, browser, vpn, usenet, lambda: hub.connected("film") if hub.config("film") else None, ready=players.ready, filed=subtitles.filed)
     subtitles.series, subtitles.films = series, films
+    series.borrowed = films.borrowed = subtitles.borrow.has
     home = HomeAddress(store)
     # the friends app is not given the torrent part at all
     servers = [Server(uvicorn.Config(app, host="0.0.0.0", port=port, access_log=False, server_header=False, log_level="info"))

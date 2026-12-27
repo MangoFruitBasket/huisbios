@@ -921,18 +921,30 @@ class BuiltinSeries(Library):
         q, state = c.parsed.quality, "downloading"
         if self.mode != "on":
             job, state = "", "trial"
-        elif c.row["protocol"] == "usenet":
-            data = await self.browser.nzb_of(c.row)
-            job = (await self.usenet.ask("POST", "/jobs", json={"file": data, "name": c.row["title"], "place": "series"}))["id"]
         else:
-            got = await self.browser.torrent_of(c.row)
-            job = (await self.vpn.ask("POST", "/torrents", json={"place": "series", "magnet": got.get("magnet"), "file": got.get("data")}))["hash"]
+            job = await self.download(c.row)
         now = time.time()
         self.store.run("INSERT INTO grabs (series_id,episodes,release,protocol,job,source,size,quality,state,created,moved,manual) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", s["id"], json.dumps([e["id"] for e in c.episodes]),
                        c.row["title"], c.row["protocol"], job, c.row.get("source") or "", c.row["size"], json.dumps({"quality": q.name, "version": q.version, "real": q.real, "group": c.parsed.group or ""}), state, now, now, int(by_hand))
         self.note(s["title"], f"{'Would download' if state == 'trial' else 'Downloading'} {where}", f"{c.row['title']} from {c.row.get('source')}" + (". You chose this one." if by_hand else ""))
 
     # ---- downloads
+    async def download(self, row: dict) -> str:
+        """Only starts it. Gives the number that the downloader knows it by."""
+        if row["protocol"] == "usenet":
+            data = await self.browser.nzb_of(row)
+            return (await self.usenet.ask("POST", "/jobs", json={"file": data, "name": row["title"], "place": self.kind}))["id"]
+        got = await self.browser.torrent_of(row)
+        return (await self.vpn.ask("POST", "/torrents", json={"place": self.kind, "magnet": got.get("magnet"), "file": got.get("data")}))["hash"]
+
+    def landed(self, protocol: str, j: dict) -> Path | None:
+        """Where a download is, once it is complete."""
+        if protocol == "usenet":
+            return (self.root if j["result"].startswith(INCOMING + "/") else self.downloads / "NzbDownloads") / j["result"] if j["state"] == "done" else None
+        return (self.root / SHARED if j.get("shared") else self.downloads / "Torrent downloads" / j["folder"]) / j["name"] if j["state"] in ("seeding", "done") and j["size"] else None
+
+    borrowed = staticmethod(lambda protocol, job: False)        # whether a download is only there for its subtitles
+
     async def jobs(self) -> dict[str, dict]:
         out = {}
         waiting = {g["protocol"] for g in self.store.all("SELECT DISTINCT protocol FROM grabs WHERE state IN ('downloading','attention')")}
@@ -999,10 +1011,8 @@ class BuiltinSeries(Library):
                 continue
             if j["state"] == "failed" or j["state"] == "error":
                 await self.failed(g, j.get("message") or j.get("error") or "The download failed.")
-            elif g["protocol"] == "usenet" and j["state"] == "done":
-                self.file_later(g, (self.root if j["result"].startswith(INCOMING + "/") else self.downloads / "NzbDownloads") / j["result"], move=True)
-            elif g["protocol"] == "torrent" and j["state"] in ("seeding", "done") and j["size"]:
-                self.file_later(g, (self.root / SHARED if j.get("shared") else self.downloads / "Torrent downloads" / j["folder"]) / j["name"], move=False)      # keeps sharing
+            elif source := self.landed(g["protocol"], j):
+                self.file_later(g, source, move=g["protocol"] == "usenet")          # a torrent keeps sharing
 
     def file_later(self, g: dict, source: Path, move: bool) -> None:
         """Copying a season takes minutes, and a failed download shouldn't have to wait for that."""
@@ -1034,7 +1044,7 @@ class BuiltinSeries(Library):
                 continue
             for j in rows:
                 key = protocol, j.get("id") or j["hash"]
-                if (j.get("place") or j.get("folder")) != "TV Downloads" or self.store.one("SELECT 1 FROM grabs WHERE protocol=? AND job=?", *key) or self.store.one("SELECT 1 FROM leftovers WHERE protocol=? AND job=?", *key):
+                if (j.get("place") or j.get("folder")) != "TV Downloads" or self.store.one("SELECT 1 FROM grabs WHERE protocol=? AND job=?", *key) or self.store.one("SELECT 1 FROM leftovers WHERE protocol=? AND job=?", *key) or self.borrowed(*key):
                     continue
                 seen[key] = self.strays.get(key, now)
                 if now - seen[key] < STRAY:

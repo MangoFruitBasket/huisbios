@@ -750,14 +750,15 @@ def test_films_without_radarr(owner, world):
 def test_subtitles(owner, world):
     state = lambda: owner.get("/api/subtitles").json()
     site = lambda id, **kw: owner.put(f"/api/subtitles/sites/{id}", json=kw)
-    assert [x["on"] for x in state()["sites"]] == [False, False] and state()["automatic"] == {"series": False, "film": False}
+    assert [x["on"] for x in state()["sites"]] == [False, False, True] and state()["automatic"] == {"series": False, "film": False}
     assert "API key" in site("opensubtitles", api_key="no", username="sam", password="secret").json()["detail"] and "username" in site("opensubtitles", api_key="open-key", username="sam", password="wrong").json()["detail"]
     assert site("opensubtitles", api_key="open-key", username="sam", password="secret").status_code == site("subdl", api_key="subdl-key").status_code == 200
     text = owner.get("/api/subtitles").text
     assert "open-key" not in text and "secret" not in text and state()["sites"][0]["allowed"] == 20
     assert owner.put("/api/subtitles/order", json={"order": ["subdl", "subdl"]}).status_code == 422
-    assert owner.put("/api/subtitles/order", json={"order": ["subdl", "opensubtitles"]}).status_code == 200 and state()["sites"][0]["id"] == "subdl"
+    assert owner.put("/api/subtitles/order", json={"order": ["subdl", "opensubtitles", "release"]}).status_code == 200 and state()["sites"][0]["id"] == "subdl"
     assert owner.put("/api/subtitles/automatic/film", json={"on": True}).status_code == 200 and state()["automatic"]["film"]
+    assert owner.put("/api/subtitles/release", json={"most": 4}).status_code == 200 and state()["most"] == 4 and owner.put("/api/subtitles/release", json={"most": 0}).status_code == 422
     # a film of our own, by hand
     assert owner.put("/api/films", json={"mode": "trial", "tmdb_key": TMDB_KEY}).status_code == 200
     root = Path(world["FILMS_DIR"])
@@ -775,7 +776,7 @@ def test_subtitles(owner, world):
             break
         time.sleep(.1)
     assert job["rows"][0]["result"] == "English subtitles added. Dutch subtitles added." and len(owner.get(at + "?files=true").json()["files"]["separate"]) == 2
-    assert {x["id"]: (x["today"], x["total"]) for x in state()["sites"]} == {"subdl": (1, 1), "opensubtitles": (1, 1)}
+    assert {x["id"]: (x["today"], x["total"]) for x in state()["sites"]} == {"subdl": (1, 1), "opensubtitles": (1, 1), "release": (0, 0)}
     bad = dict(reason="timing", file=video.with_suffix(".nl.srt").name)
     assert client(OWNER).post(at + "/bad", json=bad).status_code == 401 and owner.post(at + "/bad", json=bad | {"reason": "x"}).status_code == 422
     assert owner.post(at + "/bad", json=bad).json() == {"searching": True}

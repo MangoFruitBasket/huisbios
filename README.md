@@ -149,6 +149,10 @@ the next result is tried, up to five. Subtitles for the hearing impaired are onl
 Nothing found means another try after 6 hours and after 1, 3, 7, 14 and 30 days. When a site's downloads for the day are used up, the
 rest waits.
 
+The third source is another release of the same film or episode that is known to have Dutch subtitles, of at most 10 GB (change it or switch it off
+on the same page). Huisbios downloads it, takes only the subtitles and times them to your video. The rest is deleted: an NZB download right away,
+a torrent after sharing. This needs an English subtitle, or another one built into your video, to compare with.
+
 `Bad subtitle` puts one in the bin, never takes it again for that video and looks for the next. One that is built in stays in the video, but no longer
 counts. The page `Subtitles` under Settings keeps the list, with the reason and what came in its place, and can put it back.
 

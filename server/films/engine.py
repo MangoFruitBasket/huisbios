@@ -585,12 +585,8 @@ class BuiltinFilms(Library):
             if by_hand:
                 raise ConnectorError("Radarr takes care of this film.")
             state = "trial"
-        elif c.row["protocol"] == "usenet":
-            data = await self.browser.nzb_of(c.row)
-            job = (await self.usenet.ask("POST", "/jobs", json={"file": data, "name": c.row["title"], "place": "film"}))["id"]
         else:
-            got = await self.browser.torrent_of(c.row)
-            job = (await self.vpn.ask("POST", "/torrents", json={"place": "film", "magnet": got.get("magnet"), "file": got.get("data")}))["hash"]
+            job = await self.download(c.row)
         self.begin(f["id"], c.row["title"], c.row["protocol"], job, c.row.get("source") or "", c.row["size"], state, by_hand)
         self.note(f["title"], "Would download it" if state == "trial" else "Downloading the film", f"{c.row['title']} from {c.row.get('source')}" + (". You chose this one." if by_hand else ""), state == "trial")
 
@@ -599,6 +595,9 @@ class BuiltinFilms(Library):
         self.store.run("INSERT INTO film_grabs (id,film_id,release,protocol,job,source,size,state,created,moved,manual) VALUES (?,?,?,?,?,?,?,?,?,?,?)", id, film, release, protocol, job, source, size, state, now, now, int(manual))
 
     # ---- downloads
+    download, landed = BuiltinSeries.download, BuiltinSeries.landed
+    borrowed = staticmethod(lambda protocol, job: False)
+
     async def jobs(self) -> dict[str, dict]:
         out = {}
         waiting = {g["protocol"] for g in self.store.all("SELECT DISTINCT protocol FROM film_grabs WHERE state IN ('downloading','attention')")}
@@ -650,10 +649,8 @@ class BuiltinFilms(Library):
                 continue
             if j["state"] in ("failed", "error"):
                 await self.failed(g, j.get("message") or j.get("error") or "The download failed.")
-            elif g["protocol"] == "usenet" and j["state"] == "done":
-                self.file_later(g, (self.root if j["result"].startswith(INCOMING + "/") else self.downloads / "NzbDownloads") / j["result"], move=True)
-            elif g["protocol"] == "torrent" and j["state"] in ("seeding", "done") and j["size"]:
-                self.file_later(g, (self.root / SHARED if j.get("shared") else self.downloads / "Torrent downloads" / j["folder"]) / j["name"], move=False)      # keeps sharing
+            elif source := self.landed(g["protocol"], j):
+                self.file_later(g, source, move=g["protocol"] == "usenet")          # a torrent keeps sharing
 
     def file_later(self, g: dict, source: Path, move: bool) -> None:
         self.store.run("UPDATE film_grabs SET state='importing' WHERE id=?", g["id"])
@@ -681,7 +678,7 @@ class BuiltinFilms(Library):
                 continue
             for j in rows:
                 key = protocol, j.get("id") or j["hash"]
-                if (j.get("place") or j.get("folder")) != "Movie Downloads" or any(self.store.one(f"SELECT 1 FROM {t} WHERE protocol=? AND job=?", *key) for t in ("film_grabs", "leftovers")):
+                if (j.get("place") or j.get("folder")) != "Movie Downloads" or any(self.store.one(f"SELECT 1 FROM {t} WHERE protocol=? AND job=?", *key) for t in ("film_grabs", "leftovers")) or self.borrowed(*key):
                     continue
                 seen[key] = self.strays.get(key, now)
                 if now - seen[key] < STRAY:

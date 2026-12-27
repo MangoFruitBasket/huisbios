@@ -107,7 +107,7 @@ def w(films):           # noqa: F811
     w.s = Subtitles(w.store, httpx.MockTransport(w.net), w.told.append)
     w.s.films = w.e
     w.s.series = BuiltinSeries(w.store, w.browser, w.vpn, w.nzb, root=str(w.root))
-    w.e.filed = w.s.filed
+    w.e.filed, w.e.borrowed = w.s.filed, w.s.borrow.has
     w.store.put("subtitle_sites", {"opensubtitles": {"api_key": "open-key", "username": "sam", "password": " pass "}, "subdl": {"api_key": "subdl-key"}})
     return w
 
@@ -115,7 +115,7 @@ def w(films):           # noqa: F811
 async def film(w, name="Paper Harbour (2019) Bluray-1080p.mkv", release=RELEASE, **said):
     id = await add_film(w, 10)
     path = mkv(w.root / "Paper Harbour (2019)" / name, **said)
-    w.store.run("UPDATE films SET file=? WHERE id=?", json.dumps({"path": str(path.relative_to(w.root)), "release": release, "subs": [], "quality": "Bluray-1080p"}), id)
+    w.store.run("UPDATE films SET file=? WHERE id=?", json.dumps({"path": str(path.relative_to(w.root)), "release": release, "subs": [], "quality": "Bluray1080p"}), id)
     return id, path
 
 
@@ -300,6 +300,79 @@ async def test_a_bad_english_one_only_replaces_the_english(w):
     await w.s.bad("film", id, None, "timing", file=path.with_suffix(".en.srt").name)
     await asyncio.gather(*w.s.tasks)
     assert w.s.now("film", id)["jobs"][0]["rows"][0]["result"] == "English subtitles added." and path.with_suffix(".nl.srt").read_text() == dutch and len([*path.parent.glob("*.srt")]) == 2
+
+
+async def look_again(w):
+    await w.s.borrow.follow(w.s.ended)
+    await asyncio.gather(*w.s.tasks)
+    await w.e.clear_up()
+    return w.s.now()["jobs"][0]["rows"][0]
+
+
+@run
+async def test_out_of_another_release(w):
+    id, path = await film(w, eng=text(ENGLISH, "en"))
+    name = "Paper.Harbour.2019.{}.WEB.H264-{}"
+    w.browser.rows = [film_row(name.format("NL.Subs.2160p", "BIG"), gb=11), film_row(name.format("NL.Subs.HC.720p", "BURNT"), gb=1), film_row(name.format("720p", "NONE"), gb=1), film_row(RELEASE, gb=1, subs=["Dutch"]),
+                      film_row(name.format("NL.Subs.720p", "SMALL"), gb=1), film_row(name.format("1080p", "LISTED"), gb=3, subs=["English", "Dutch"]), film_row(name.format("NL.Subs.480p", "DEAD"), gb=.5, protocol="torrent", seeds=0)]
+    row = await hand(w, id)
+    assert row["state"] == "dim" and "Goes on by itself" in row["result"] and [j["name"] for j in w.nzb] == [name.format("1080p", "LISTED")] and "Other releases with Dutch subtitles, not too large: 2." in row["steps"]
+    assert [x["label"] for x in w.s.public()["loans"]] == ["Paper Harbour (2019)"]
+    assert "Goes on by itself" in (await hand(w, id))["result"] and len(w.nzb.jobs) == 1         # not a second one
+    # it is nobody's lost download, and nothing of it is filed
+    w.e.strays = {("usenet", "job0"): -1e9}
+    await w.e.find_strays()
+    assert not w.store.all("SELECT * FROM film_grabs")
+    # this one has none after all: cleaned up, and by hand the next one is tried
+    mkv(w.down / "NzbDownloads/Movie Downloads" / name.format("1080p", "LISTED") / "a.mkv", eng=text(ENGLISH, "en"))
+    w.nzb.jobs["job0"].update(state="done")
+    row = await look_again(w)
+    assert "It has no Dutch subtitles with text." in row["steps"] and row["state"] == "bad" and not w.nzb.jobs and not w.s.public()["loans"]
+    await hand(w, id)
+    small = w.down / "NzbDownloads/Movie Downloads" / name.format("NL.Subs.720p", "SMALL")
+    mkv(small / "a.mkv", eng=text(ENGLISH, "en", 4))
+    (small / "Subs").mkdir()
+    (small / "Subs/2_Dutch.srt").write_bytes(srt(DUTCH, "nl", 4))
+    key = next(iter(w.nzb.jobs))
+    w.nzb.jobs[key].update(state="done")
+    before = path.stat()
+    row = await look_again(w)
+    assert row["result"] == "Dutch subtitles added." and off(path.with_suffix(".nl.srt"), DUTCH) < .15 and not w.nzb.jobs and w.nzb.cleaned[-1] == small.name
+    assert path.stat() == before and w.e.one(id)["file"]["path"] == str(path.relative_to(w.root)) and next(x for x in w.s.public()["sites"] if x["id"] == "release")["total"] == 2
+
+
+@run
+async def test_another_release_by_itself(w):
+    """A torrent, after one that failed, and shared before it goes."""
+    id, path = await film(w, eng=text(ENGLISH, "en"))
+    names = [f"Paper.Harbour.2019.NL.Subs.{q}.WEB.H264-GRP" for q in ("480p", "720p")]
+    w.browser.rows = [film_row(names[0], gb=1), film_row(names[1], gb=2, protocol="torrent")]
+    w.s.switch("film", True)
+    w.s.filed("film", [id])
+    await asyncio.gather(*w.s.tasks)
+    h = lambda: w.store.one("SELECT * FROM subtitle_hunts")
+    assert h()["tries"] == 0 and len(w.nzb.jobs) == 1
+    w.nzb.jobs["job0"].update(state="failed", message="Incomplete.")
+    row = await look_again(w)
+    assert "The other release didn't come in: Incomplete." in row["steps"] and not w.nzb.jobs and len(w.vpn.jobs) == 1
+    mkv(w.down / "Torrent downloads/Movie Downloads" / names[1] / "a.mkv", dut=text(DUTCH, "nl", 2))
+    w.vpn.jobs["job0"].update(state="seeding", name=names[1])
+    assert (await look_again(w))["state"] == "good" and not h() and path.with_suffix(".nl.srt").exists()
+    await look_again(w)
+    assert w.vpn.jobs and not w.s.public()["loans"]
+    w.vpn.jobs["job0"]["state"] = "done"
+    await look_again(w)
+    assert not w.vpn.jobs and not w.store.all("SELECT * FROM subtitle_loans")
+    # switched off, or while a site gives nothing more today: no whole release
+    path.with_suffix(".nl.srt").unlink()
+    w.browser.rows = [film_row(names[0].replace("GRP", "NEW"), gb=1)]
+    w.store.put("subtitle_release", {"on": False})
+    await hand(w, id)
+    w.store.put("subtitle_release", {"on": True})
+    w.s.sites.rest["subdl"] = time.time() + 999
+    w.s.filed("film", [id])
+    await asyncio.gather(*w.s.tasks)
+    assert not w.nzb.jobs
 
 
 @run

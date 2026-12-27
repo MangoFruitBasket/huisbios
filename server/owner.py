@@ -27,7 +27,7 @@ from .series.choose import CHOICES, ORDER
 from .series.engine import SHARE_DAYS, STALLED
 from .store import Store, hash_password
 from .subtitles import REASONS as BAD_SUBTITLE
-from .subtitles import SITES as SUBTITLE_SITES
+from .subtitles import LABELS as SUBTITLE_ORDER
 from .subtitles import Subtitles
 from .torrent.browse import CATEGORIES, Browser
 from .torrent.vpn import Pia, Vpn, parse_config
@@ -264,12 +264,17 @@ class SubtitleSite(BaseModel):
 
 
 class SubtitleOrder(BaseModel):
-    order: list[Literal[*SUBTITLE_SITES]] = Field(min_length=len(SUBTITLE_SITES), max_length=len(SUBTITLE_SITES))
+    order: list[Literal[*SUBTITLE_ORDER]] = Field(min_length=len(SUBTITLE_ORDER), max_length=len(SUBTITLE_ORDER))
 
 
 class SubtitleSearch(BaseModel):
     season: int | None = Field(None, ge=0)
     episode: int | None = Field(None, ge=1)
+
+
+class SubtitleRelease(BaseModel):
+    on: bool | None = None
+    most: float | None = Field(None, ge=.1, le=200)         # GB
 
 
 class BadSubtitle(BaseModel):
@@ -934,9 +939,13 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
 
     @app.put("/api/subtitles/order", dependencies=[me])
     async def subtitle_order(body: SubtitleOrder):
-        if len({*body.order}) < len(SUBTITLE_SITES):
+        if len({*body.order}) < len(SUBTITLE_ORDER):
             raise HTTPException(422, "The order must hold every site once.")
         store.put("subtitle_order", body.order)
+
+    @app.put("/api/subtitles/release", dependencies=[me])
+    async def subtitle_release(body: SubtitleRelease):
+        store.put("subtitle_release", subtitles.borrow.setup() | body.model_dump(exclude_none=True))
 
     @app.put("/api/subtitles/automatic/{kind}", dependencies=[me])
     async def automatic_subtitles(kind: Kind, body: Switch):

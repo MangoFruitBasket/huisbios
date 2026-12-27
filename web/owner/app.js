@@ -388,7 +388,7 @@ const parts = {
     return [heading("players"), h("section", {}, h("p.dim", {}, T("When Thuisbios has filed something, it asks your player to look at its folders. This works for what Thuisbios does itself.")), list.map(playerForm))];
   },
   async subtitles() {
-    const s = await api("GET", "subtitles"), any = s.sites.some(x => x.on);
+    const s = await api("GET", "subtitles"), any = s.sites.some(x => x.on && x.id !== "release");
     const box = (kind, text) => h("label.tick", {}, h("input", { type: "checkbox", checked: s.automatic[kind], disabled: !any && !s.automatic[kind], onchange: async e => {
       try { await api("PUT", "subtitles/automatic/" + kind, { on: e.target.checked }); toast(e.target.checked ? T("New downloads get subtitles from now on.") : T("Thuisbios no longer looks by itself.")); } catch (x) { lost(x); e.target.checked = !e.target.checked; } } }), text);
     return [heading("subtitles"),
@@ -396,7 +396,7 @@ const parts = {
         box("film", T("For new films")), box("series", T("For new episodes")), !any && h("p.dim.small", {}, T("Connect a site below first.")),
         s.waiting > 0 && h("p.small", {}, T`Still looking for ${s.waiting}. Thuisbios tries again after 6 hours, and after 1, 3, 7, 14 and 30 days.`),
         s.without.length > 0 && h("details", {}, h("summary", {}, T`${s.without.length} without Dutch subtitles after the last try`), h("ul.list", {}, s.without.map(x => h("li", {}, x))))),
-      h("section", {}, h("h2", {}, T("Subtitle sites")), h("p.dim", {}, T("Thuisbios asks them in this order, and only goes on when the first has nothing that fits. When one has reached its limit for the day, it uses the next one and lets the rest wait in line.")), s.sites.map((x, i) => subtitleSite(x, i > 0 && s.sites))),
+      h("section", {}, h("h2", {}, T("Subtitle sites")), h("p.dim", {}, T("Thuisbios asks them in this order, and only goes on when the first has nothing that fits. When one has reached its limit for the day, it uses the next one and lets the rest wait in line.")), s.sites.map((x, i) => (x.id === "release" ? otherRelease : subtitleSite)(x, i > 0 && s.sites, s))),
       s.bad.length > 0 && h("section", {}, h("h2", {}, T("Bad subtitles")), h("ul.list", {}, s.bad.map(x => h("li", {}, h(".grow", {}, h("strong", {}, `${x.label}, ${x.language ? LANGUAGE.of(x.language) : T("unknown language")}`), h("p.small", {}, REASON[x.reason]),
         h("p.dim.small.file", {}, x.built_in ? T("Built into the video") : [x.site || T("Not found by Thuisbios"), x.name || x.file.split("/").pop()].join(": ")), h("p.dim.small.file", {}, T`Video: ${x.release}`), h("p.small.file", {}, x.instead ? T`Replaced by ${x.instead}` : x.result ? S(x.result) : T("Nothing in its place yet.")),
         h("p.dim.small.num", {}, date(x.created * 1000, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))), h("button", { onclick: act(async () => { await api("DELETE", "subtitles/bad/" + x.id); show(); }, T("Counts again.")) }, x.built_in ? T("Not bad after all") : T("Put back")))))),
@@ -981,14 +981,24 @@ function playerForm(p) {
     } }, h("label", {}, T("Address"), url), h("label", {}, p.id === "plex" ? T("Plex token") : T("API key"), key),
       h(".row", {}, go, p.on && h("button.plain", { type: "button", onclick: () => sure(T`Disconnect ${p.label}?`, T`${p.label} itself keeps running and nothing in it changes.`, T("Disconnect"), async () => { await api("DELETE", "players/" + p.id); show(); }) }, T("Disconnect")))));
 }
+const askFirst = (p, all) => all && h(".row", {}, h("button", { onclick: act(async () => { await api("PUT", "subtitles/order", { order: [p.id, ...all.map(x => x.id).filter(x => x !== p.id)] }); show(); }, T("Order saved.")) }, p.id === "release" ? T("Ask this first") : T`Ask ${p.label} first`));
+// The third source: only the subtitles out of another release of the same film or episode
+function otherRelease(p, all, s) {
+  const most = h("input", { type: "number", required: true, min: .1, max: 200, step: "any", value: s.most });
+  return h(".conn", {}, h(".row.apart", {}, h("h3", {}, T("Another release")), h("span", { class: p.on ? "good" : "dim" }, p.on ? T("On") : T("Off"))), askFirst(p, all),
+    h("p.dim.small", {}, T("Downloads another release that is known to have Dutch subtitles, takes only those and gives them the timing of your video. Your own video stays. An NZB download is deleted right after, a torrent when it has been shared.")),
+    p.total > 0 && h("p.small.num", {}, T`Downloaded today: ${p.today}. In total: ${p.total}.`),
+    s.loans.length > 0 && h("ul.list", {}, s.loans.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.label), h("p.small.file", {}, x.release)), h("span.small.num", {}, `${x.size ? Math.min(100, Math.floor(100 * x.done / x.size)) : 0}%`)))),
+    h("label.tick", {}, h("input", { type: "checkbox", checked: p.on, onchange: async e => { try { await api("PUT", "subtitles/release", { on: e.target.checked }); show(); } catch (x) { lost(x); } } }), T("Use other releases")),
+    h("form", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "subtitles/release", { most: +most.value }); toast(T("Limits saved.")); } catch (x) { lost(x); } } }, h("label", {}, T("At most this many GB"), most), h(".row", {}, h("button", {}, T("Save limits")))));
+}
 function subtitleSite(p, all) {
-  const first = async () => { await api("PUT", "subtitles/order", { order: [p.id, ...all.map(x => x.id).filter(x => x !== p.id)] }); show(); };
   const open = p.id === "opensubtitles", go = h("button", { class: p.on ? "" : "main" }, p.on ? T("Save and test") : T("Connect"));
   const secret = () => h("input", { type: "password", autocomplete: "off", required: !p.on, placeholder: p.on ? T("Saved") : "" });
   const key = secret(), password = secret(), name = h("input", { required: true, autocomplete: "off", value: p.username });
   const link = (url, text) => h("a", { href: url, target: "_blank", rel: "noreferrer" }, text);
   return h(".conn", {}, h(".row.apart", {}, h("h3", {}, p.label), h("span", { class: p.on && !p.resting ? "good" : "dim" }, p.resting ? T("Limit reached, continues later") : p.on ? T("Connected") : T("Not connected"))),
-    all && h(".row", {}, h("button", { onclick: act(first, T("Order saved.")) }, T`Ask ${p.label} first`)),
+    askFirst(p, all),
     open ? h("p.dim.small", {}, T("Needs a free account and an API key. You make the key on their site under API consumers: "), link("https://www.opensubtitles.com/en/consumers", "opensubtitles.com"))
       : h("p.dim.small", {}, T("Only needs an API key, which is free with an account: "), link("https://subdl.com/panel/api", "subdl.com")),
     (p.on || p.total > 0) && h("p.small.num", {}, p.allowed ? T`Downloaded today: ${p.today} of ${p.allowed}. In total: ${p.total}.` : T`Downloaded today: ${p.today}. In total: ${p.total}.`, p.bad > 0 && " ", p.bad > 0 && T`Reported as bad: ${p.bad}.`),

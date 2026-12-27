@@ -22,6 +22,8 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+from .borrow import SITE as RELEASE
+from .borrow import Borrow
 from .connectors import ConnectorError
 from .diary import note
 from .series import align, files, lines, names, tracks
@@ -31,6 +33,7 @@ OPEN = os.environ.get("OPENSUBTITLES_URL", "https://api.opensubtitles.com")
 SUBDL = os.environ.get("SUBDL_URL", "https://api.subdl.com")
 SUBDL_FILES = os.environ.get("SUBDL_FILES", "https://dl.subdl.com")
 SITES = {"opensubtitles": "OpenSubtitles", "subdl": "SubDL"}
+LABELS = SITES | {RELEASE: "Another release"}         # in the order in which they are asked at first
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS subtitle_hunts (kind TEXT NOT NULL, item INTEGER NOT NULL, video TEXT NOT NULL, since REAL NOT NULL, next REAL NOT NULL, tries INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (kind, item));
 CREATE TABLE IF NOT EXISTS subtitle_seen (video TEXT NOT NULL, found TEXT NOT NULL, file TEXT NOT NULL DEFAULT '', created REAL NOT NULL, PRIMARY KEY (video, found));
@@ -69,6 +72,7 @@ class Wanted:
     number: int | None = None
     engine: object = None
     only: str = ""              # only this language, to replace a bad one
+    loan: dict | None = None    # the other release that was downloaded for this
     placed: list[str] = field(default_factory=list)
 
 
@@ -100,6 +104,7 @@ class Job:
     running: bool = True
     ended: float = 0
     only: str = ""
+    loan: dict | None = None
     bad: int = 0                # the report of a bad subtitle that this is for
 
 
@@ -195,8 +200,8 @@ class Sites:
 
     def order(self) -> list[str]:
         """All sites, the one that is asked first in front."""
-        kept = [k for k in self.store.get("subtitle_order", []) if k in SITES]
-        return kept + [k for k in SITES if k not in kept]
+        kept = [k for k in self.store.get("subtitle_order", []) if k in LABELS]
+        return kept + [k for k in LABELS if k not in kept]
 
     def awake(self) -> list[str]:
         saved = self.saved()
@@ -408,6 +413,7 @@ class Subtitles:
             store.db.executescript(SCHEMA)
             if "name" not in {c[1] for c in store.db.execute("PRAGMA table_info(subtitle_seen)")}:
                 store.db.execute("ALTER TABLE subtitle_seen ADD COLUMN name TEXT NOT NULL DEFAULT ''")
+        self.borrow = Borrow(store, lambda kind: self.series if kind == "series" else self.films)
         self.jobs: list[Job] = []
         self.lock = asyncio.Lock()              # one at a time: reading a video keeps the disk busy
         self.tasks: set[asyncio.Task] = set()
@@ -425,8 +431,9 @@ class Subtitles:
             self.store.run("DELETE FROM subtitle_hunts WHERE kind=?", kind)
 
     def public(self) -> dict:
-        saved = self.sites.saved()
-        return {"sites": [{"id": k, "label": v, "on": k in saved, "username": saved.get(k, {}).get("username", ""), "allowed": saved.get(k, {}).get("allowed", 0), **self.count(k), "bad": self.store.one("SELECT COUNT(*) n FROM subtitle_bad WHERE found LIKE ?", k + ":%")["n"], "resting": k in saved and self.sites.rest.get(k, 0) > time.time()} for k in self.sites.order() for v in [SITES[k]]],
+        saved, release = self.sites.saved(), self.borrow.setup()
+        saved |= {RELEASE: {}} if release["on"] else {}
+        return {"most": release["most"], "loans": self.borrow.list(), "sites": [{"id": k, "label": v, "on": k in saved, "username": saved.get(k, {}).get("username", ""), "allowed": saved.get(k, {}).get("allowed", 0), **self.count(k), "bad": self.store.one("SELECT COUNT(*) n FROM subtitle_bad WHERE found LIKE ?", k + ":%")["n"], "resting": k in saved and self.sites.rest.get(k, 0) > time.time()} for k in self.sites.order() for v in [LABELS[k]]],
                 "automatic": self.automatic(), "waiting": self.store.one("SELECT COUNT(*) n FROM subtitle_hunts WHERE next<?", NEVER)["n"], "without": self.without(), "bad": self.reported(), **self.now()}
 
     def without(self) -> list[str]:
@@ -469,7 +476,7 @@ class Subtitles:
         good, final, want = False, False, None
         try:
             want = await self.about(job.kind, item)
-            want.only = job.only
+            want.only, want.loan = job.only, job.loan
             row["label"] = want.label
             good, text = await self.hunt(want, step, more, job.automatic)
         except ConnectorError as e:
@@ -478,10 +485,12 @@ class Subtitles:
         except Exception as e:
             note.failed("subtitles, unexpected", e)
             text = "Something went wrong. The log has the details."
-        row |= {"state": "good" if good else "bad", "result": text}
+        row |= {"state": "good" if good else "dim" if text.endswith(BORROWING) else "bad", "result": text}
         note("subtitles: result", video=row["label"], automatic=job.automatic, good=good, result=text, steps=" / ".join(row["steps"]))
         if text != ALREADY:
             engine.note(row["label"], text, " ".join(row["steps"][-3:]))
+        if job.loan and not job.loan["why"]:
+            self.borrow.give_back(job.loan, share=True)
         if job.bad:
             self.store.run("UPDATE subtitle_bad SET result=?, instead=? WHERE id=?", text, " / ".join(want.placed) if want else "", job.bad)
             note("subtitles: after a bad one", report=job.bad, video=row["label"], instead=want.placed if want else [], result=text)
@@ -500,6 +509,9 @@ class Subtitles:
         """When it is tried again. Says whether this was the last try. While a site has reached its limit, it waits in line for that."""
         h = self.store.one("SELECT * FROM subtitle_hunts WHERE kind=? AND item=?", kind, item)
         if not h:
+            return False
+        if self.borrow.under_way(kind, item):           # goes on when that is there
+            self.store.run("UPDATE subtitle_hunts SET next=? WHERE kind=? AND item=?", time.time() + AGAIN[0], kind, item)
             return False
         if asleep := [t for k, t in self.sites.rest.items() if t > time.time() and k in self.sites.saved()]:          # no try, only a wait
             self.store.run("UPDATE subtitle_hunts SET next=? WHERE kind=? AND item=?", min(asleep) + 60, kind, item)
@@ -545,10 +557,20 @@ class Subtitles:
     async def keep(self) -> None:
         while True:
             try:
+                await self.borrow.follow(self.ended)
                 self.look()
             except Exception as e:              # this loop must never end
                 note.failed("subtitles, unexpected", e)
             await asyncio.sleep(60)
+
+    def ended(self, loan: dict, why: str) -> None:
+        """Another release is there, or it won't come. Either way the search goes on."""
+        if any(j.running and j.kind == loan["kind"] and loan["item"] in j.items for j in self.jobs):
+            return                          # the next round then
+        if why:
+            self.borrow.give_back(loan)
+        bad = self.store.one("SELECT id FROM subtitle_bad WHERE kind=? AND item=? AND language='nl' AND instead='' ORDER BY id DESC", loan["kind"], loan["item"])
+        self.begin(loan["kind"], loan["title"], loan["label"], [loan["item"]], automatic=bool(loan["automatic"]), more=bool(loan["more"]), loan=loan | {"why": why}, bad=bad["id"] if bad else 0)
 
     async def by_hand(self, kind: str, id: int, season: int | None = None, episode: int | None = None) -> None:
         if not self.sites.saved():
@@ -581,7 +603,7 @@ class Subtitles:
 
     def reported(self) -> list[dict]:
         rows = self.store.all("SELECT * FROM subtitle_bad ORDER BY id DESC LIMIT 200")
-        return [{k: r[k] for k in ("id", "created", "label", "release", "language", "file", "name", "reason", "instead", "result")} | {"site": SITES.get(r["found"].split(":")[0], ""), "built_in": r["track"] is not None} for r in rows]
+        return [{k: r[k] for k in ("id", "created", "label", "release", "language", "file", "name", "reason", "instead", "result")} | {"site": LABELS.get(r["found"].split(":")[0], ""), "built_in": r["track"] is not None} for r in rows]
 
     async def bad(self, kind: str, id: int, episode: int | None, reason: str, file: str | None = None, track: int | None = None) -> bool:
         """Puts it in the bin, never takes it again for this video and looks for another. Says whether that search has started."""
@@ -695,6 +717,9 @@ class Subtitles:
         if full("nl") and not more:
             return True, ALREADY
         again = bool(full("nl"))
+        if want.loan and (new := await self.out_of(want, step)):
+            await self.place(want, *new, step)
+            return True, "Another Dutch subtitle added." if again else "Dutch subtitles added."
         english = bool(full("en")) and want.only != "en"
         ask = ["nl"] if english else ["en"] if want.only == "en" else ["en", "nl"]
         mark = await asyncio.to_thread(fingerprint, want.video)
@@ -702,6 +727,8 @@ class Subtitles:
         rows: dict[str, list[Found]] = {}           # what each site has, asked only when its turn comes
         problems: list[str] = []
         good: lines.Said | None = None
+        borrowing = False
+        resting = lambda: [k for k in self.sites.saved() if k not in self.sites.awake()]
 
         async def offers(site: str) -> list[Found]:
             if site not in rows:
@@ -717,20 +744,28 @@ class Subtitles:
             return rows[site]
 
         async def one(language: str) -> tuple[Found, lines.Said] | None:
-            nonlocal good
+            nonlocal good, borrowing
             tries = [TRIES]
             for hi in (False, True):            # those for the hard of hearing only when there is nothing else
-                for site in self.sites.awake():
+                for site in self.sites.order():
+                    if site == RELEASE:
+                        # a whole release only when the sites could be asked, and one at a time: what comes in has to be looked at first
+                        if language == "nl" and not hi and not (automatic and resting()) and not (want.loan and not want.loan["why"]):
+                            good = await self.lines_of(want, step) if good is None else good
+                            if borrowing := await self.another(want, good, step, automatic, more):
+                                return None
+                        continue
+                    if site not in self.sites.awake():
+                        continue
                     options = [f for f in await offers(site) if f.language == language and f.hi == hi]
                     if options and good is None:
                         good = await self.lines_of(want, step)
                     if options and (new := await self.choose(want, options, good, step, automatic, tries)):
                         return new
             return None
-        for site in self.sites.order():
-            if site in self.sites.saved() and site not in self.sites.awake():
-                problems.append(f"{SITES[site]} gives no more downloads for now.")
-                step(problems[-1])
+        for site in resting():
+            problems.append(f"{SITES[site]} gives no more downloads for now.")
+            step(problems[-1])
         added = ""
         if not english and (new := await one("en")):
             await self.place(want, *new, step)
@@ -740,13 +775,14 @@ class Subtitles:
         if new := await one("nl"):
             await self.place(want, *new, step)
             return True, added + ("Another Dutch subtitle added." if again else "Dutch subtitles added.")
+        if borrowing:
+            return False, added + BORROWING
         if problems and not any(rows.values()) and len(problems) >= len(self.sites.saved()):
             raise ConnectorError(problems[0])
         if again:
             return False, added + "No other Dutch subtitles that fit."
         dutch = any(f.language == "nl" for x in rows.values() for f in x)
-        waits = any(k not in self.sites.awake() for k in self.sites.saved())
-        return False, added + ("In line until a site gives downloads again." if waits and automatic else "Found Dutch subtitles, but none that surely fit this video." if dutch else "No Dutch subtitles found yet.")
+        return False, added + ("In line until a site gives downloads again." if resting() and automatic else "Found Dutch subtitles, but none that surely fit this video." if dutch else "No Dutch subtitles found yet.")
 
     async def lines_of(self, want: Wanted, step) -> lines.Said:
         step("Reading the subtitles in the video.")
@@ -759,6 +795,79 @@ class Subtitles:
         if good:
             step(f"Took the text out of the video: {len(good)} lines ({language.upper()}).")
         return good
+
+    async def another(self, want: Wanted, good: lines.Said, step, automatic: bool, more: bool) -> bool:
+        """Downloads another release that has Dutch subtitles, to take only those. That takes a while, so it goes on later."""
+        if not self.borrow.setup()["on"]:
+            return False
+        if self.borrow.under_way(want.kind, want.item):
+            step("Another release is still being downloaded for its Dutch subtitles.")
+            return True
+        if not good:
+            step("There is nothing to time the subtitles of another release with.")
+            return False
+        try:
+            rows = await self.borrow.offers(want)
+        except ConnectorError as e:
+            step(str(e))
+            return False
+        known = {x["found"] for x in self.store.all("SELECT found FROM subtitle_seen WHERE video=? UNION SELECT found FROM subtitle_bad WHERE kind=? AND item=?", self.where(want), want.kind, want.item)}
+        # one of the same release has the same subtitles
+        rows = [r for r in rows if f"{RELEASE}:{r['title']}" not in known and fits(want.release, [r["title"]]) < 3]
+        step(f"Other releases with Dutch subtitles, not too large: {len(rows)}.")
+        title = want.item if want.kind == "film" else self.store.one("SELECT series_id FROM episodes WHERE id=?", want.item)["series_id"]
+        for r in rows[:3]:
+            try:
+                await self.borrow.start(want, title, r, automatic, more)
+            except ConnectorError as e:
+                step(str(e))
+                continue
+            self.store.run("INSERT INTO subtitle_counts VALUES (?,?,1) ON CONFLICT(site,day) DO UPDATE SET n=n+1", RELEASE, time.strftime("%Y-%m-%d"))
+            step(f"Downloading for its subtitles: {r['title']} ({r['size'] / 1024 ** 3:.1f} GB)")
+            return True
+        return False
+
+    async def out_of(self, want: Wanted, step) -> tuple[Found, lines.Said] | None:
+        """The Dutch subtitle in the other release, with its timing repaired."""
+        loan = want.loan
+        f = Found(RELEASE, loan["release"], "nl", [loan["release"]])
+        self.remember(self.where(want), f, "")
+        if loan["why"]:
+            step(f"The other release didn't come in: {loan['why']}")
+            return None
+        step(f"The other release is there: {loan['release']}")
+        found = await asyncio.to_thread(self.borrow.read, Path(loan["source"]), loan["release"])
+        if not found:
+            step("It has no Dutch subtitles with text.")
+            return None
+        good = await self.lines_of(want, step)
+        bad = {x["words"] for x in self.store.all("SELECT words FROM subtitle_bad WHERE kind=? AND item=?", want.kind, want.item)}
+        for f.hi, said in found[:TRIES]:
+            why = await self.wrong(f, said, bad) or ("" if good else "There is nothing to time the subtitles of another release with.")
+            if not why:
+                if new := await self.timed(want, f, said, good, step):
+                    return f, new
+                why = "Its timing doesn't fit this video."
+            step(why)
+        return None
+
+    async def wrong(self, f: Found, said: lines.Said, bad: set[str]) -> str:
+        if len(said) < LEAST:
+            return "It isn't a full subtitle."
+        if words(said) in bad - {""}:
+            return "You called this one bad before."
+        return "" if await asyncio.to_thread(in_language, said, f.language) else f"It isn't really {LANGUAGE[f.language]}."
+
+    async def timed(self, want: Wanted, f: Found, said: lines.Said, good: lines.Said, step) -> lines.Said | None:
+        fit = await asyncio.to_thread(align.align, [x[:2] for x in said], [x[:2] for x in good])
+        if not fit or not fit.sure:
+            note("subtitles: timing not sure", video=want.video.name, found=f.key, score=round(fit.score, 2) if fit else None)
+            return None
+        times = fit.apply([x[:2] for x in said])
+        moved = max(abs(a - x[0]) for (a, _), x in zip(times, said))
+        step(f"Timing repaired: moved up to {moved:.1f} seconds." if moved >= .1 else "The timing was right already.")
+        note("subtitles: timing", video=want.video.name, found=f.key, score=round(fit.score, 2), weakest=round(fit.weakest, 2), speed=round(fit.speed, 4), parts=len(fit.parts), moved=round(moved, 2))
+        return [(a, b, x[2]) for (a, b), x in zip(times, said)]
 
     async def choose(self, want: Wanted, options: list[Found], good: lines.Said, step, automatic: bool, tries: list[int]) -> tuple[Found, lines.Said] | None:
         """The first one that fits, with its timing repaired."""
@@ -783,16 +892,10 @@ class Subtitles:
             except ConnectorError as e:
                 step(str(e))
                 continue
-            why = "It isn't a full subtitle." if len(said) < LEAST else "You called this one bad before." if words(said) in {x["words"] for x in bad if x["words"]} else f"It isn't really {name}." if not await asyncio.to_thread(in_language, said, f.language) else ""
+            why = await self.wrong(f, said, {x["words"] for x in bad})
             if not why and good:
-                fit = await asyncio.to_thread(align.align, [x[:2] for x in said], [x[:2] for x in good])
-                if fit and fit.sure:
-                    times = fit.apply([x[:2] for x in said])
-                    moved = max(abs(a - x[0]) for (a, _), x in zip(times, said))
-                    step(f"Timing repaired: moved up to {moved:.1f} seconds." if moved >= .1 else "The timing was right already.")
-                    note("subtitles: timing", video=want.video.name, found=f.key, score=round(fit.score, 2), weakest=round(fit.weakest, 2), speed=round(fit.speed, 4), parts=len(fit.parts), moved=round(moved, 2))
-                    return f, [(a, b, x[2]) for (a, b), x in zip(times, said)]
-                note("subtitles: timing not sure", video=want.video.name, found=f.key, score=round(fit.score, 2) if fit else None)
+                if new := await self.timed(want, f, said, good, step):
+                    return f, new
                 why = "Its timing doesn't fit this video."
             if not why:
                 step("Made for this release, so the timing should be right.")
@@ -824,7 +927,7 @@ class Subtitles:
             except (files.ImportProblem, OSError) as e:
                 raise ConnectorError(f"The subtitle can't be placed: {e}") from None
         self.remember(self.where(want), f, file)
-        want.placed.append(f"{SITES[f.site]}: {f.names[0] if f.names else f.id}")
+        want.placed.append(f"{LABELS[f.site]}: {f.names[0] if f.names else f.id}")
         await self.tell_all(want)
         step(f"Placed beside the video: {Path(file).name}" if file else "The same subtitle was there already.")
         note("subtitles: placed", file=file, found=f.key, points=f.points, hash=f.hash, release=want.release, names=f.names[:3])
@@ -843,5 +946,6 @@ class Subtitles:
                 self.store.run(f"UPDATE {'films' if want.kind == 'film' else 'episodes'} SET file=? WHERE id=?", json.dumps(f), r["id"])
 
 
+BORROWING = "Downloading another release for its Dutch subtitles. Goes on by itself when it is there."
 ALREADY = "There are Dutch subtitles already."
 LAST = "No Dutch subtitles found, also not after the last try."
