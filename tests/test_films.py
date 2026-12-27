@@ -422,7 +422,7 @@ async def test_the_switch_and_back(w):
     w.theirs.off = False
     await w.e.switch("off")
     # what Radarr has goes back to it; a film that is only here waits for the next switch
-    assert not w.e.works and all(f["tmdb"] not in {int(t.ref.split(':')[1]) for t in await w.theirs.titles()} for f in w.e.every(mine=True))
+    assert not w.e.works and all(f["tmdb"] not in {m["tmdbId"] for m in w.theirs.movies} for f in w.e.every(mine=True))
 
 
 @run
