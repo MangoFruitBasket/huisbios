@@ -15,7 +15,7 @@ from pathlib import Path
 from ..connectors.base import ConnectorError, Library, QueueItem, Title
 from ..diary import note, speed
 from ..store import Store
-from . import align, choose, files, hints, lines, names, tracks
+from . import align, choose, files, hints, lines, names, subs, tracks
 from .guide import Guide, number_scene
 
 SCHEMA = """
@@ -1039,11 +1039,14 @@ class BuiltinSeries(Library):
                 c[4], c[2], c[3] = (c[0] - c[3]) / (now - c[2]), now, c[0]
                 note.seldom("copy speed", 10, "copying", done=f"{c[0] // 1048576}MB", of=f"{c[1] // 1048576}MB", speed=speed(c[4], 1))
         self.copied[g["id"]] = [0, sum(x[0].stat().st_size for x in plan), time.monotonic(), 0, 0.0]
+        more = subs.from_folders(source, found, {x[0]: [s["title"], *(e["title"] for e in x[1])] for x in plan}, g["release"])
+        if more:
+            note("subtitles from a folder of their own", release=g["release"], count=sum(len(x) for x in more.values()))
         for path, hit, q, group, languages in plan:
             going()
             ids = {e["id"] for e in hit}
             keep = frozenset(e["file"]["path"] for e in self.parts(s["id"]) if e["file"] and e["id"] not in ids)
-            target = files.place(path, s, hit, q, self.root, move, going, keep)
+            target = files.place(path, s, hit, q, self.root, move, going, keep, more.get(path, []))
             f = files.describe(target, self.root, q, group, languages, g["release"]) | ({"manual": True} if g["manual"] else {})
             for e in hit:
                 self.store.run("UPDATE episodes SET file=? WHERE id=?", json.dumps(f), e["id"])
