@@ -166,7 +166,29 @@ def _boxes(f, start: int, end: int):
     raise Unreadable
 
 
+def inside(f, start: int, end: int, *path: bytes) -> tuple[int, int] | None:
+    """Where the content of a box starts and ends, going down by these names."""
+    for want in path:
+        hit = next(((a, b) for name, a, b in _boxes(f, start, end) if name == want), None)
+        if not hit:
+            return None
+        start, end = hit
+    return start, end
+
+
+def read(f, place: tuple[int, int] | None, most: int = 200) -> bytes:
+    if not place:
+        return b""
+    f.seek(place[0])
+    return f.read(min(most, place[1] - place[0]))
+
+
 def mp4(f, length: int) -> list[dict]:
+    return [t for _, t, _ in mp4_tracks(f, length)[1]]
+
+
+def mp4_tracks(f, length: int) -> tuple[tuple[int, int], list[tuple[int, dict, tuple[int, int]]]]:
+    """Where the description of the video is, and of each subtitle its number, what it is and where its own description is."""
     top = {}
     for name, start, end in _boxes(f, 0, length):
         top.setdefault(name, (start, end))
@@ -175,39 +197,24 @@ def mp4(f, length: int) -> list[dict]:
     if b"moov" not in top:
         raise Unreadable
     found, chapters = [], set()
-
-    def inside(start, end, *path) -> tuple[int, int] | None:
-        for want in path:
-            hit = next(((a, b) for name, a, b in _boxes(f, start, end) if name == want), None)
-            if not hit:
-                return None
-            start, end = hit
-        return start, end
-
-    def read(place, most=200) -> bytes:
-        if not place:
-            return b""
-        f.seek(place[0])
-        return f.read(min(most, place[1] - place[0]))
-
     for name, *trak in _boxes(f, *top[b"moov"]):
         if name != b"trak":
             continue
-        chap = read(inside(*trak, b"tref", b"chap"))
+        chap = read(f, inside(f, *trak, b"tref", b"chap"))
         chapters |= {chap[i:i + 4] for i in range(0, len(chap), 4)}
-        kind = read(inside(*trak, b"mdia", b"hdlr"))[8:12]
+        kind = read(f, inside(f, *trak, b"mdia", b"hdlr"))[8:12]
         if kind not in (b"sbtl", b"subt", b"text", b"subp", b"clcp"):
             continue
-        head, info, entry = read(inside(*trak, b"tkhd")), read(inside(*trak, b"mdia", b"mdhd")), read(inside(*trak, b"mdia", b"minf", b"stbl", b"stsd"))
+        head, info, entry = read(f, inside(f, *trak, b"tkhd")), read(f, inside(f, *trak, b"mdia", b"mdhd")), read(f, inside(f, *trak, b"mdia", b"minf", b"stbl", b"stsd"))
         at = 32 if info[:1] == b"\1" else 20
         packed = int.from_bytes(info[at:at + 2])
-        language = read(inside(*trak, b"mdia", b"elng"))[4:].rstrip(b"\0").decode("ascii", "replace") or "".join(chr((packed >> n & 31) + 96) for n in (10, 5, 0))
-        title = read(inside(*trak, b"udta", b"name")).rstrip(b"\0").decode("utf-8", "replace")
+        language = read(f, inside(f, *trak, b"mdia", b"elng"))[4:].rstrip(b"\0").decode("ascii", "replace") or "".join(chr((packed >> n & 31) + 96) for n in (10, 5, 0))
+        title = read(f, inside(f, *trak, b"udta", b"name")).rstrip(b"\0").decode("utf-8", "replace")
         codec = entry[12:16]
         forced = codec == b"tx3g" and bool(int.from_bytes(entry[24:28]) & 0x80000000)
-        found.append((head[20:24] if head[:1] == b"\1" else head[12:16], track(language, title, forced, image=kind == b"subp" or codec == b"mp4s")))
+        found.append((head[20:24] if head[:1] == b"\1" else head[12:16], track(language, title, forced, image=kind == b"subp" or codec == b"mp4s"), tuple(trak)))
     # the names of chapters are a track of text too
-    return [t for id, t in found if id not in chapters]
+    return top[b"moov"], [(int.from_bytes(id), t, trak) for id, t, trak in found if id not in chapters]
 
 
 # ---- together

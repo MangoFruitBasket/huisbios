@@ -124,7 +124,7 @@ def test_lines_of_a_video(tmp_path):
     assert lines.pair(video) == [("built in", [(.1, .9, "Hallo")])] * 2
     (tmp_path / "b.mp4").write_bytes((HERE / "chapters.mp4").read_bytes())
     srt(tmp_path / "b.nl.srt", [(1, 2)])
-    assert lines.pair(tmp_path / "b.mp4") == [("b.nl.srt", [(1, 2, "hello")]), ("", [])]
+    assert lines.pair(tmp_path / "b.mp4") == [("built in", [(.1, .9, "Hallo")])] * 2
 
 
 def test_packed_lines(tmp_path):

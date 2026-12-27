@@ -4,6 +4,7 @@ Run `python -m tests.fakes` to try the app without touching your real setup.
 Every call is recorded, so tests can compare it with the official API descriptions.
 """
 import asyncio
+import os
 import copy
 from datetime import datetime, timedelta, timezone
 
@@ -478,6 +479,42 @@ async def plex(request: Request):
     if request.headers.get("x-plex-token") != "plex-token":
         return JSONResponse({}, 401)
     return {"MediaContainer": {"Directory": [{"key": "1", "type": "movie"}, {"key": "2", "type": "show"}, {"key": "3", "type": "artist"}]}}
+
+
+# OpenSubtitles and SubDL
+SUBS = {"en": "you and the {} of it", "nl": "ik en de {} van het"}
+
+
+def subtitle(language: str, late: float) -> str:
+    from server.series.align import invented
+    from server.series.lines import to_srt
+    return to_srt([(a + late, b + late, SUBS[language].format(f"w{i}")) for i, (a, b) in enumerate(invented(5)[language == "nl"])])
+
+
+@guide.api_route("/open/{path:path}", methods=["GET", "POST"])
+async def opensubtitles(path: str, request: Request):
+    if request.headers.get("api-key") != "open-key":
+        return JSONResponse({}, 403)
+    body = await request.json() if request.method == "POST" else {}
+    if path == "api/v1/login":
+        return {"token": "t", "base_url": "api.opensubtitles.com", "user": {"allowed_downloads": 20}} if body["password"] == "secret" else JSONResponse({}, 401)
+    if path == "api/v1/download":
+        return {"link": f"http://127.0.0.1:{PORTS['guide']}/subdl/files/en.srt", "remaining": 19}
+    await asyncio.sleep(float(os.environ.get("SLOW", 0)))
+    return {"data": [{"attributes": {"language": "en", "release": "Copper.Sky.2011.1080p.BluRay.x264-GRP", "moviehash_match": True, "files": [{"file_id": 1, "file_name": "x.srt"}], "feature_details": {}}}]}
+
+
+@guide.get("/subdl/api/v1/subtitles")
+async def subdl(api_key: str, languages: str, season_number: int = 0, episode_number: int = 0):
+    if api_key != "subdl-key":
+        return JSONResponse({"status": False, "error": "invalid api key"}, 403)
+    await asyncio.sleep(float(os.environ.get("SLOW", 0)))
+    return {"status": True, "subtitles": [{"language": "NL", "release_name": "Copper.Sky.2011.1080p.WEB.H264-OTHER", "name": "1", "url": "/subdl/files/nl.srt", "season": season_number, "episode": episode_number}]}
+
+
+@guide.get("/subdl/files/{name}")
+async def subtitle_file(name: str):
+    return Response(subtitle(name[:2], 4.2 if name.startswith("nl") else 0))
 
 
 async def main():

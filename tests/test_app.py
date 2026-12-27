@@ -46,7 +46,7 @@ def world(tmp_path_factory):
     guide = f"http://127.0.0.1:{PORTS['guide']}"
     env = os.environ | {"CONFIG_DIR": str(tmp_path_factory.mktemp("config")), "OWNER_PORT": "28700", "FRIENDS_PORT": "28701", "APP_FILE": str(tmp_path_factory.mktemp("app") / "app.bin"), "DOWNLOADS": str(downloads),
                         "SSL_CERT_FILE": str(certificate(news)), "NEWS": str(news),
-                        "SERIES_DIR": str(series), "FILMS_DIR": str(films), "TMDB_URL": guide + "/tmdb", "TMDB_IMAGES": guide + "/images", "TVMAZE_URL": guide, "XEM_URL": guide + "/map", "IP_CHECK": f"http://127.0.0.1:{PORTS['prowlarr']}/_ip", "DUCKDNS_URL": f"http://127.0.0.1:{PORTS['prowlarr']}/_duck",
+                        "SERIES_DIR": str(series), "FILMS_DIR": str(films), "TMDB_URL": guide + "/tmdb", "TMDB_IMAGES": guide + "/images", "TVMAZE_URL": guide, "OPENSUBTITLES_URL": guide + "/open", "SUBDL_URL": guide + "/subdl", "SUBDL_FILES": guide, "XEM_URL": guide + "/map", "IP_CHECK": f"http://127.0.0.1:{PORTS['prowlarr']}/_ip", "DUCKDNS_URL": f"http://127.0.0.1:{PORTS['prowlarr']}/_duck",
                         "SITE_LISTS": f"http://127.0.0.1:1/x http://127.0.0.1:{PORTS['prowlarr']}/_sites.zip"}
     root = Path(__file__).parent.parent
     procs = [subprocess.Popen([sys.executable, "-m", m], cwd=root, env=env) for m in ("tests.fakes", "server")]
@@ -745,6 +745,42 @@ def test_films_without_radarr(owner, world):
     assert {p["ref"]: p["app"] for p in owner.get("/api/films/collections/9").json()["parts"]} == {f"tmdb:{n}": "Radarr" if f"tmdb:{n}" in {t["ref"] for t in before} else None for n in (601, 602)}
     assert put(mode="off").status_code == 200
     assert client(OWNER).get("/api/films").status_code == client(OWNER).get("/api/players").status_code == 401
+
+
+def test_subtitles(owner, world):
+    state = lambda: owner.get("/api/subtitles").json()
+    site = lambda id, **kw: owner.put(f"/api/subtitles/sites/{id}", json=kw)
+    assert [x["on"] for x in state()["sites"]] == [False, False] and state()["automatic"] == {"series": False, "film": False}
+    assert "API key" in site("opensubtitles", api_key="no", username="sam", password="secret").json()["detail"] and "username" in site("opensubtitles", api_key="open-key", username="sam", password="wrong").json()["detail"]
+    assert site("opensubtitles", api_key="open-key", username="sam", password="secret").status_code == site("subdl", api_key="subdl-key").status_code == 200
+    text = owner.get("/api/subtitles").text
+    assert "open-key" not in text and "secret" not in text and state()["sites"][0]["allowed"] == 20
+    assert owner.put("/api/subtitles/order", json={"order": ["subdl", "subdl"]}).status_code == 422
+    assert owner.put("/api/subtitles/order", json={"order": ["subdl", "opensubtitles"]}).status_code == 200 and state()["sites"][0]["id"] == "subdl"
+    assert owner.put("/api/subtitles/automatic/film", json={"on": True}).status_code == 200 and state()["automatic"]["film"]
+    # a film of our own, by hand
+    assert owner.put("/api/films", json={"mode": "trial", "tmdb_key": TMDB_KEY}).status_code == 200
+    root = Path(world["FILMS_DIR"])
+    video = root / "Copper Sky (2011)/Copper Sky (2011) Bluray-1080p.mkv"
+    video.parent.mkdir(exist_ok=True)
+    video.write_bytes(b"x" * 200_000)
+    with closing(sqlite3.connect(Path(world["CONFIG_DIR"]) / "huisbios.db")) as db, db:
+        db.execute("INSERT INTO films (id,tmdb,title,year,path,profile,added,file) VALUES (1999999999,99999,'Copper Sky',2011,'x',4,1,?)", (json.dumps({"path": str(video.relative_to(root)), "release": "", "quality": "Bluray-1080p"}),))
+    at = "/api/library/film/1999999999/subtitles"
+    assert owner.get(at + "?files=true").json()["files"] == {"built_in": None, "separate": []}
+    assert owner.post(at, json={}).status_code == 200
+    for _ in range(100):
+        job = owner.get(at).json()["jobs"][0]
+        if not job["running"]:
+            break
+        time.sleep(.1)
+    assert job["rows"][0]["result"] == "English subtitles added. Dutch subtitles added." and len(owner.get(at + "?files=true").json()["files"]["separate"]) == 2
+    assert {x["id"]: (x["today"], x["total"]) for x in state()["sites"]} == {"subdl": (1, 1), "opensubtitles": (1, 1)}
+    assert video.with_suffix(".nl.srt").exists() and owner.get("/api/log").text.count("open-key") == 0
+    with closing(sqlite3.connect(Path(world["CONFIG_DIR"]) / "huisbios.db")) as db, db:
+        db.execute("DELETE FROM films WHERE id=1999999999")
+    assert owner.put("/api/films", json={"mode": "off"}).status_code == 200
+    assert owner.delete("/api/subtitles/sites/subdl").status_code == 200 and client(OWNER).get("/api/subtitles").status_code == client(OWNER).post(at, json={}).status_code == 401
 
 
 def test_calls_exist_in_official_api(owner):

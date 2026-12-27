@@ -117,7 +117,7 @@ A release that failed is not chosen again, until someone asks for the title once
 
 A replaced or removed file goes to `.huisbios-recycle` in the series folder and stays there for 30 days.
 Under Settings, `Bin` shows what is in there. You can delete a file from it or empty it at once.
-Bazarr depends on Sonarr, so new episodes don't get subtitles from it any more.
+Bazarr depends on Sonarr, so new episodes don't get subtitles from it any more. See [Finding subtitles](#finding-subtitles).
 
 Open a season to see which subtitles each episode has, built in and as separate files. This works for mkv, webm, mp4,
 m4v and mov, and only for series that Huisbios does itself. Text that is part of the picture can't be seen this way.
@@ -135,6 +135,19 @@ stop a download, and nothing you have is replaced for them. A release that is kn
 is never picked by itself. A manual search shows what is known about
 the subtitles; for films that go through Radarr, only from the name. `Preview choice` in a season shows what would be picked, and downloads nothing. Prowlarr leaves out what a
 Newznab indexer tells about subtitles, so connect such an indexer without Prowlarr.
+
+## Finding subtitles
+
+Under Settings, `Subtitles` takes an account for [OpenSubtitles.com](https://www.opensubtitles.com/en/consumers) (API key, username
+and password) and for [SubDL](https://subdl.com/panel/api) (API key), and the order in which they are asked. With the boxes for films and
+series ticked, every newly downloaded film or episode is checked. `Subtitle search` does the same by hand for a film, a season or an
+episode you already have.
+
+Huisbios first looks at what is there, beside the video and inside it. Subtitles that are pictures (PGS, VobSub) and forced ones don't count.
+Without an English one it looks for English first, and then for Dutch. The Dutch one gets the timing of the English one; if it doesn't fit,
+the next result is tried, up to five. Subtitles for the hearing impaired are only used when there is nothing else. The video itself doesn't change.
+Nothing found means another try after 6 hours and after 1, 3, 7, 14 and 30 days. When a site's downloads for the day are used up, the
+rest waits.
 
 Release names are read with the rules of Sonarr (`tools/import_sonarr.py` renews them). Episodes come from
 [TVmaze](https://www.tvmaze.com) (CC BY-SA 4.0), scene numbering from [TheXEM](https://thexem.info).

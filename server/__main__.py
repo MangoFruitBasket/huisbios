@@ -20,6 +20,7 @@ from .films.engine import BuiltinFilms
 from .players import Players
 from .series.engine import BuiltinSeries
 from .store import Store
+from .subtitles import Subtitles
 from .torrent.browse import Browser
 from .torrent.vpn import Vpn
 from .usenet.client import Usenet
@@ -68,13 +69,15 @@ async def main():
     usenet = Usenet(store)
     browser = Browser(hub, vpn, usenet)
     players = Players(store)
+    subtitles = Subtitles(store, ready=players.ready)
     hub.live["torrents"], hub.live["usenet"] = BuiltinTorrents(vpn), BuiltinUsenet(usenet)
-    hub.own_series = series = BuiltinSeries(store, browser, vpn, usenet, lambda: hub.connected("series") if hub.config("series") else None, ready=players.ready)
-    hub.own_films = films = BuiltinFilms(store, browser, vpn, usenet, lambda: hub.connected("film") if hub.config("film") else None, ready=players.ready)
+    hub.own_series = series = BuiltinSeries(store, browser, vpn, usenet, lambda: hub.connected("series") if hub.config("series") else None, ready=players.ready, filed=subtitles.filed)
+    hub.own_films = films = BuiltinFilms(store, browser, vpn, usenet, lambda: hub.connected("film") if hub.config("film") else None, ready=players.ready, filed=subtitles.filed)
+    subtitles.series, subtitles.films = series, films
     home = HomeAddress(store)
     # the friends app is not given the torrent part at all
     servers = [Server(uvicorn.Config(app, host="0.0.0.0", port=port, access_log=False, server_header=False, log_level="info"))
-               for app, port in ((owner.build(store, hub, requests, vpn, browser, usenet, home, push, players), int(os.environ.get("OWNER_PORT", 8700))),
+               for app, port in ((owner.build(store, hub, requests, vpn, browser, usenet, home, push, players, subtitles), int(os.environ.get("OWNER_PORT", 8700))),
                                  (friends.build(store, hub, requests, push), int(os.environ.get("FRIENDS_PORT", 8701))))]
 
     def stop():
@@ -83,7 +86,7 @@ async def main():
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop)
-    keepers = [asyncio.create_task(x.keep()) for x in (vpn, usenet, series, films, home, push)] + [asyncio.create_task(watch([series, films]))]
+    keepers = [asyncio.create_task(x.keep()) for x in (vpn, usenet, series, films, home, push, subtitles)] + [asyncio.create_task(watch([series, films]))]
     await asyncio.gather(*(s._serve() for s in servers))
     for k in keepers:
         k.cancel()

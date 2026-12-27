@@ -1,0 +1,327 @@
+"""Finding subtitles, against stand-ins for OpenSubtitles and SubDL. The videos are small, with invented lines."""
+import asyncio
+import io
+import json
+import random
+import time
+import zipfile
+from pathlib import Path
+
+import httpx
+import pytest
+
+from server.connectors import ConnectorError
+from server.series import align, lines
+from server.series.engine import BuiltinSeries
+from server.subtitles import AGAIN, ALREADY, LAST, NEVER, Subtitles, Wanted, fingerprint, fits
+from tests.test_films import add as add_film
+from tests.test_films import round_ as film_round
+from tests.test_films import row as film_row
+from tests.test_films import video as big
+from tests.test_films import w as films          # noqa: F401
+from tests.test_series import Web, run, settle
+from tests.test_subtitles import el
+
+ENGLISH, DUTCH = align.invented(5)
+SAY = {"en": "you and the {} of it", "nl": "ik en de {} van het", "de": "ich und der {} nicht"}
+RELEASE = "Paper.Harbour.2019.1080p.BluRay.x264-GRP"
+
+
+def text(times, language, by=0.0):
+    dice = random.Random(1)
+    return [(a + by, b + by, SAY[language].format(f"w{dice.randrange(900)}")) for a, b in times]
+
+
+def srt(*a):
+    return lines.to_srt(text(*a)).encode()
+
+
+def mkv(path: Path, **said):
+    """A video of 6 GB that takes no space, with these subtitles in it."""
+    n16 = lambda n: n.to_bytes(4)
+    entries = b"".join(el("ae", el("d7", bytes([i])), el("83", b"\x11"), el("86", b"S_HDMV/PGS" if v is None else b"S_TEXT/UTF8"), el("22b59c", k.encode())) for i, (k, v) in enumerate(said.items(), 1))
+    blocks = [el("1f43b675", el("e7", n16(round(a * 1000))), el("a0", el("a1", bytes([0x80 | i]) + b"\0\0\0" + x.encode()), el("9b", n16(round((b - a) * 1000))))) for i, v in enumerate(said.values(), 1) for a, b, x in v or []]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    head = el("1a45dfa3", b"") + bytes.fromhex("18538067") + b"\x01" + b"\xff" * 7 + el("1654ae6b", entries) + b"".join(blocks)
+    size = 6 * 1024 ** 3 - len(head) - 9
+    with path.open("wb") as f:
+        f.write(head + b"\xec\x01" + size.to_bytes(7))
+        f.truncate(6 * 1024 ** 3)
+    return path
+
+
+class Net:
+    """Both sites. Each subtitle: language, release, content, and what else is said about it."""
+    def __init__(self):
+        self.open, self.subdl, self.calls, self.left, self.down = [], [], [], 20, False
+
+    def __call__(self, r):
+        p, q = r.url.path, r.url.params
+        self.calls.append((r.method, r.url.host, p))
+        if self.down:
+            raise httpx.ConnectError("down")
+        if r.url.host == "api.opensubtitles.com":
+            assert r.headers["user-agent"].startswith("Thuisbios v")
+            if r.headers["api-key"] != "open-key":
+                return httpx.Response(403, json={"message": "You cannot consume this service"})
+            if p.endswith("/login"):
+                good = json.loads(r.content) == {"username": "sam", "password": " pass "}
+                return httpx.Response(200, json={"token": "t", "base_url": "api.opensubtitles.com", "user": {"allowed_downloads": 20}}) if good else httpx.Response(401, json={"message": "Error, invalid username/password"})
+            assert r.headers["authorization"] == "Bearer t"
+            if p.endswith("/subtitles"):
+                assert [*q] == sorted(q)
+                about = {"season_number": int(q["season_number"]), "episode_number": int(q["episode_number"])} if "season_number" in q else {}
+                return httpx.Response(200, json={"data": [{"attributes": {"language": l, "release": n, "files": [{"file_id": i, "file_name": n}], "feature_details": about, "download_count": 5} | more}
+                                                          for i, (l, n, _, more) in enumerate(self.open) if l in q["languages"].split(",")]})
+            if self.left < 1:
+                return httpx.Response(406, json={"remaining": -1, "reset_time_utc": "2099-01-01T00:00:00.000Z"})
+            self.left -= 1
+            return httpx.Response(200, json={"link": f"https://www.opensubtitles.com/get/{json.loads(r.content)['file_id']}", "remaining": self.left, "reset_time_utc": "2099-01-01T00:00:00.000Z"})
+        if r.url.host == "www.opensubtitles.com":
+            assert "api-key" not in r.headers and "authorization" not in r.headers
+            return httpx.Response(200, content=self.open[int(p.split("/")[-1])][2])
+        if r.url.host == "api.subdl.com":
+            if q["api_key"] != "subdl-key":
+                return httpx.Response(403, json={"status": False, "error": "invalid api key"})
+            rows = [{"language": l.upper(), "release_name": n, "name": f"s{i}", "url": f"/subtitle/{i}.zip", "season": int(q.get("season_number", 0)), "episode": int(q.get("episode_number", 0))} | more for i, (l, n, _, more) in enumerate(self.subdl) if l.upper() in q["languages"].split(",")]
+            return httpx.Response(200, json={"status": True, "subtitles": rows} if rows else {"status": False, "error": "can't find movie or tv"})
+        if r.url.host == "dl.subdl.com":
+            assert r.headers["x-api-key"] == "subdl-key"
+            return httpx.Response(302, headers={"location": "https://files.example/" + p.split("/")[-1]})
+        assert "x-api-key" not in r.headers
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, "w") as z:
+            found = self.subdl[int(p.strip("/").split(".")[0])][2]
+            for name, data in (found if isinstance(found, dict) else {"x.srt": found}).items():
+                z.writestr(name, data)
+        return httpx.Response(200, content=b.getvalue())
+
+    def fetched(self):
+        return sum(p.endswith("/download") or h == "dl.subdl.com" for _, h, p in self.calls)
+
+
+@pytest.fixture
+def w(films):           # noqa: F811
+    w = films
+    w.net = Net()
+    w.s = Subtitles(w.store, httpx.MockTransport(w.net), w.told.append)
+    w.s.films = w.e
+    w.s.series = BuiltinSeries(w.store, w.browser, w.vpn, w.nzb, root=str(w.root))
+    w.e.filed = w.s.filed
+    w.store.put("subtitle_sites", {"opensubtitles": {"api_key": "open-key", "username": "sam", "password": " pass "}, "subdl": {"api_key": "subdl-key"}})
+    return w
+
+
+async def film(w, name="Paper Harbour (2019) Bluray-1080p.mkv", release=RELEASE, **said):
+    id = await add_film(w, 10)
+    path = mkv(w.root / "Paper Harbour (2019)" / name, **said)
+    w.store.run("UPDATE films SET file=? WHERE id=?", json.dumps({"path": str(path.relative_to(w.root)), "release": release, "subs": [], "quality": "Bluray-1080p"}), id)
+    return id, path
+
+
+async def hand(w, id):
+    await w.s.by_hand("film", id)
+    await asyncio.gather(*w.s.tasks)
+    return w.s.now("film", id)["jobs"][0]["rows"][0]
+
+
+def off(path, times):
+    """How far a filed subtitle is from where it should be."""
+    now = lines.of_file(path)
+    assert len(now) == len(times)
+    return sorted(abs(a[0] - b[0]) for a, b in zip(now, times))[int(len(times) * .95)]
+
+
+@run
+async def test_dutch_is_timed_to_the_english_in_the_video(w):
+    id, path = await film(w, eng=text(ENGLISH, "en"))
+    w.net.open = [("nl", "Paper.Harbour.2019.WEB-OTHER", srt(DUTCH, "nl", 7.5), {}), ("nl", "Forced", srt(DUTCH, "nl"), {"foreign_parts_only": True}), ("nl", RELEASE, srt(DUTCH, "nl"), {"ai_translated": True})]
+    row = await hand(w, id)
+    assert row["state"] == "good" and row["result"] == "Dutch subtitles added." and "Already there: EN." in row["steps"] and "Timing repaired: moved up to 7.5 seconds." in row["steps"]
+    made = path.with_suffix(".nl.srt")
+    assert off(made, DUTCH) < .15 and w.net.fetched() == 1
+    assert w.e.one(id)["file"]["subs"] == ["nl"] and w.told[-1] == "film" and w.e.log()[0]["what"] == "Dutch subtitles added."
+    # asking again takes another one, and never the same
+    assert (await hand(w, id))["result"] == "No other Dutch subtitles that fit."
+    w.net.subdl = [("nl", "Paper.Harbour.2019.BluRay-X", srt(DUTCH[:-3], "nl"), {})]
+    assert (await hand(w, id))["result"] == "Another Dutch subtitle added."
+    assert {p.name for p in path.parent.iterdir()} == {path.name, made.name, path.stem + ".2.nl.srt"}
+
+
+@run
+async def test_english_comes_first_when_it_is_missing(w):
+    id, path = await film(w)
+    # the English one of another release can't be trusted; the one of this release can, and the Dutch one follows it
+    w.net.open = [("en", "Paper.Harbour.2019.1080p.WEB.H264-OTHER", srt(ENGLISH, "en", 30), {"download_count": 900}), ("nl", "Paper.Harbour.2019.HDTV-Z", srt(DUTCH, "nl", -12), {})]
+    w.net.subdl = [("en", "Paper.Harbour.2019.720p.BluRay.x264-GRP", srt(ENGLISH, "en"), {})]
+    row = await hand(w, id)
+    assert row["result"] == "English subtitles added. Dutch subtitles added." and row["steps"][:2] == ["There are no subtitles with text yet.", "Looking for English subtitles first, and then for Dutch ones."]
+    assert off(path.with_suffix(".en.srt"), ENGLISH) < .01 and off(path.with_suffix(".nl.srt"), DUTCH) < .15 and w.net.fetched() == 2
+
+
+@run
+async def test_nothing_is_better_than_wrong(w):
+    id, path = await film(w)
+    w.net.open = [("nl", "Paper.Harbour.2019.1080p.WEB.H264-OTHER", srt(DUTCH, "nl"), {})]
+    assert (await hand(w, id))["result"] == "Found Dutch subtitles, but none that surely fit this video." and not w.net.fetched()
+    mkv(path, eng=text(ENGLISH, "en"))
+    other = align.invented(77)[1]
+    w.net.open = [("nl", RELEASE, srt(other, "nl"), {}), ("nl", RELEASE, srt(DUTCH, "de"), {}), ("nl", RELEASE, srt(DUTCH[:5], "nl"), {})]
+    row = await hand(w, id)
+    assert row["state"] == "bad" and {"Its timing doesn't fit this video.", "It isn't really Dutch.", "It isn't a full subtitle."} <= {*row["steps"]} and [*path.parent.iterdir()] == [path]
+
+
+@run
+async def test_what_counts_as_dutch(w):
+    id, path = await film(w, dut=None, eng=text(ENGLISH, "en"))          # as pictures
+    w.net.open = [("nl", RELEASE, srt(DUTCH, "nl"), {"hearing_impaired": True, "moviehash_match": True}), ("nl", "Other.WEB-A", srt(DUTCH, "nl"), {})]
+    row = await hand(w, id)
+    assert "Subtitles that are pictures don't count." in row["steps"] and row["result"] == "Dutch subtitles added." and path.with_suffix(".nl.srt").exists()         # not the one for the hard of hearing
+    path.with_suffix(".nl.srt").rename(path.with_suffix(".nl.forced.srt"))
+    path.with_suffix(".nl.forced.srt").write_text("1\n00:00:01,000 --> 00:00:02,000\nEen bord\n")
+    w.net.open = w.net.open[:1]
+    assert (await hand(w, id))["result"] == "Dutch subtitles added." and path.with_suffix(".nl.sdh.srt").exists()
+
+
+@run
+async def test_by_itself_after_a_download(w):
+    w.s.switch("film", True)
+    w.browser.rows = [film_row(RELEASE)]
+    id = await add_film(w, 10)
+    mkv(w.down / "NzbDownloads/Movie Downloads" / RELEASE / "abc.mkv", eng=text(ENGLISH, "en"))
+    w.nzb.jobs["job0"].update(state="done", done=100)
+    await film_round(w)
+    await asyncio.gather(*w.s.tasks)
+    hunt = lambda: w.store.one("SELECT * FROM subtitle_hunts")
+    job = w.s.now()["jobs"][0]
+    assert job["automatic"] and job["rows"][0]["result"] == "No Dutch subtitles found yet." and hunt()["tries"] == 1 and AGAIN[0] - 60 < hunt()["next"] - time.time() <= AGAIN[0]
+
+    async def later():
+        w.store.run("UPDATE subtitle_hunts SET next=1 WHERE next<?", NEVER)
+        w.s.look()
+        await asyncio.gather(*w.s.tasks)
+    # one that doesn't fit isn't downloaded each time again
+    w.net.open = [("nl", RELEASE, srt(align.invented(77)[1], "nl"), {})]
+    await later()
+    await later()
+    assert w.net.fetched() == 1 and hunt()["tries"] == 3
+    for _ in range(4):
+        await later()
+    assert hunt()["next"] == NEVER and w.s.without() == ["Paper Harbour"] and w.e.log()[0]["what"] == LAST and w.s.public()["waiting"] == 0
+    # by hand it still works, and then it is off the list
+    w.net.open.append(("nl", RELEASE, srt(DUTCH, "nl"), {}))
+    assert (await hand(w, id))["state"] == "good" and not hunt()
+    # only what comes in while it is on
+    w.s.switch("film", False)
+    w.s.filed("film", [id])
+    assert not hunt()
+    w.s.switch("film", True)
+    w.s.filed("film", [id])
+    await asyncio.gather(*w.s.tasks)
+    assert w.s.now()["jobs"][0]["rows"][0]["result"] == ALREADY and not hunt()
+
+
+@run
+async def test_limits_and_failures(w):
+    w.store.put("subtitle_sites", {"opensubtitles": w.store.get("subtitle_sites")["opensubtitles"]})
+    id, path = await film(w, eng=text(ENGLISH, "en"))
+    w.s.switch("film", True)
+    w.net.open, w.net.left = [("nl", RELEASE, srt(DUTCH, "nl"), {})], 0
+    w.s.filed("film", [id])
+    await asyncio.gather(*w.s.tasks)
+    h = w.store.one("SELECT * FROM subtitle_hunts")
+    assert h["tries"] == 0 and h["next"] > time.time() + 1000 and w.s.public()["sites"][0]["resting"]           # waits for the next day, which is no try
+    assert (await hand(w, id))["result"] == "OpenSubtitles gives no more downloads for now."
+    w.s.sites.rest.clear()
+    w.net.down = True
+    assert (await hand(w, id))["result"] == "OpenSubtitles can't be reached."
+
+
+@run
+async def test_the_order_and_the_line(w):
+    id, path = await film(w, eng=text(ENGLISH, "en"))
+    w.net.open, w.net.subdl = [("nl", "A.WEB-A", srt(DUTCH, "nl"), {})], [("nl", "B.WEB-B", srt(DUTCH, "nl"), {})]
+    w.store.put("subtitle_order", ["subdl", "opensubtitles"])
+    await hand(w, id)
+    assert {h for _, h, _ in w.net.calls} == {"api.subdl.com", "dl.subdl.com", "files.example"}            # the other one isn't even asked
+    path.with_suffix(".nl.srt").unlink()
+    w.store.put("subtitle_order", ["opensubtitles", "subdl"])
+    w.net.left = 0
+    row = await hand(w, id)
+    assert row["state"] == "good" and "OpenSubtitles gives no more downloads for now." in row["steps"]          # so the second one does it
+    path.with_suffix(".nl.srt").unlink()
+    w.net.subdl = []
+    w.s.switch("film", True)
+    w.s.filed("film", [id])
+    await asyncio.gather(*w.s.tasks)
+    h = w.store.one("SELECT * FROM subtitle_hunts")
+    assert w.s.now()["jobs"][0]["rows"][0]["result"] == "In line until a site gives downloads again." and h["tries"] == 0 and h["next"] > time.time() + 1000
+
+
+@run
+async def test_accounts(w):
+    w.store.put("subtitle_sites", {})
+    save = w.s.sites.save
+    with pytest.raises(ConnectorError, match="Connect"):
+        await w.s.by_hand("film", 1)
+    for config, why in (({"api_key": "x", "username": "sam", "password": " pass "}, "API key"), ({"api_key": "open-key", "username": "sam", "password": "no"}, "username"), ({"api_key": "open-key"}, "needs")):
+        with pytest.raises(ConnectorError, match=why):
+            await save("opensubtitles", config)
+    with pytest.raises(ConnectorError, match="SubDL doesn't"):
+        await save("subdl", {"api_key": "x"})
+    assert not w.s.sites.saved()
+    await save("opensubtitles", {"api_key": " open-key ", "username": "sam", "password": " pass "})
+    await save("opensubtitles", {"api_key": "", "username": "sam", "password": ""})          # keeps what was saved
+    await save("subdl", {"api_key": "subdl-key"})
+    shown = json.dumps(w.s.public())
+    assert "open-key" not in shown and "pass" not in shown and "subdl-key" not in shown and w.s.public()["sites"][0]["allowed"] == 20
+
+
+@run
+async def test_one_episode_out_of_a_season(w):
+    want = Wanted("series", 1, "", "Bad Kiwi", Path("x.mkv"), Path("."), "Bad.Kiwi.S01.1080p.WEB.H264-GRP", imdb="tt0000001", season=1, number=2)
+    w.net.subdl = [("nl", "Bad.Kiwi.S01.1080p.WEB.H264-GRP", {f"Bad.Kiwi.S01E0{n}.srt": srt(DUTCH[:20 + n], "nl") for n in (1, 2, 3)}, {"full_season": True, "episode": None, "episode_end": 0}),
+                   ("nl", "Bad.Kiwi.S01E03.WEB-GRP", b"", {"episode": 3})]
+    found = await w.s.sites.search("subdl", want, ["nl"], "")
+    assert [f.id for f in found] == ["s0"] and len(await w.s.sites.fetch(found[0], want)) == 22
+
+
+@run
+async def test_series_after_a_download(films):          # noqa: F811
+    """The whole way for a season, with the number at IMDb from TVmaze."""
+    store, net = films.store, Net()
+    store.put("series_mode", "on")
+    store.put("subtitle_sites", {"subdl": {"api_key": "subdl-key"}})
+    s = Subtitles(store, httpx.MockTransport(net))
+    s.films, s.series = films.e, BuiltinSeries(store, films.browser, films.vpn, films.nzb, root=str(films.root), filed=s.filed)
+    s.series.guide.web = httpx.AsyncClient(transport=httpx.MockTransport(Web()))
+    id = await s.series.add("tvdb:1003", "future")
+    await settle(s.series)
+    s.switch("series", True)
+    release = "Harbor.2022.S01.1080p.WEB.H264-GRP"
+    for n in range(1, 7):
+        mkv(films.down / release / f"Harbor.2022.S01E0{n}.1080p.WEB.H264-GRP.mkv", eng=text(ENGLISH, "en"))
+    eps = [e["id"] for e in s.series.parts(id)]
+    net.subdl = [("nl", "Harbor.2022.S01E01.WEB-X", srt(DUTCH, "nl", 3), {})]
+    store.run("INSERT INTO grabs (series_id,episodes,release,protocol,job,quality,created,moved) VALUES (?,?,?,'torrent','j',?,1,1)", id, json.dumps(eps), release, "{}")
+    await s.series.bring_in(store.one("SELECT * FROM grabs"), films.down / release, True)
+    await asyncio.gather(*s.tasks)
+    job = s.now("series", id)["jobs"][0]
+    assert job["of"] == 6 and job["rows"][0]["label"].endswith("S01E01") and {r["result"] for r in job["rows"]} == {"Dutch subtitles added."}
+    assert sum(p.name.endswith(".nl.srt") for p in films.root.rglob("*")) == 6 and all(e["file"]["subs"] == ["en", "nl"] for e in s.series.parts(id)) and not store.all("SELECT * FROM subtitle_hunts")
+    await s.by_hand("series", id, season=1)         # a season only does what is missing
+    await asyncio.gather(*s.tasks)
+    assert {r["result"] for r in s.now()["jobs"][0]["rows"]} == {ALREADY}
+    with pytest.raises(ConnectorError, match="no file"):
+        await s.by_hand("series", id, season=4)
+
+
+def test_fits():
+    assert [fits(RELEASE, [x]) for x in ("Paper Harbour 2019 1080p BluRay x264-GRP.srt", "Paper.Harbour.2019.720p.BluRay.x264-GRP", "Paper.Harbour.2019.720p.BluRay.x264-TWO", "Paper.Harbour.2019.WEB-DL-GRP", "")] == [3, 2, 1, 0, 0]
+    assert fits("Bad.Kiwi.S01.1080p.WEB-DL", ["Bad.Kiwi.S01E01.WEB-DL"]) == 1
+
+
+def test_fingerprint(tmp_path):
+    p = tmp_path / "x"
+    p.write_bytes((1).to_bytes(8, "little") * 20000)
+    assert fingerprint(p) == f"{160000 + 16384:016x}"

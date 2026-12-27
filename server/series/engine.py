@@ -56,13 +56,13 @@ def aired(e: dict, grace: float = 0) -> bool:
 class BuiltinSeries(Library):
     label, kind, needs = "Thuisbios", "series", ()
 
-    def __init__(self, store: Store, browser, vpn, usenet, sonarr=lambda: None, root: str | None = None, ready=lambda kind: None):
+    def __init__(self, store: Store, browser, vpn, usenet, sonarr=lambda: None, root: str | None = None, ready=lambda kind: None, filed=lambda kind, items: None):
         super().__init__({})
         self.store, self.browser, self.vpn, self.usenet = store, browser, vpn, usenet
         self.root = Path(root or os.environ.get("SERIES_DIR", "/series"))
         self.downloads = Path(os.environ.get("DOWNLOADS", "/downloads"))
         self.guide, self.sonarr = Guide(store), sonarr         # sonarr() is the connector, while that is connected
-        self.ready = ready              # called when something was filed
+        self.ready, self.filed = ready, filed           # called when something was filed; the second one with which episodes
         self.posters = Posters(Path(os.environ.get("CONFIG_DIR", "/config")) / "posters")
         self.copying: dict | None = None
         with store.lock:
@@ -1079,6 +1079,7 @@ class BuiltinSeries(Library):
                 self.later(self.search(s["id"], only=missed))
         if count:
             self.ready("series")
+            self.filed("series", [e["id"] for e in self.parts(s["id"]) if e["id"] in meant and e["file"] and e["file"]["release"] == g["release"]])
         self.note(s["title"], f"Filed {count} episode{'s' if count != 1 else ''}" if count else "Not filed: what you have is as good",
                   g["release"] + (f". Not an episode that was asked for: {', '.join(extra[:5])}" if extra else ""))
 

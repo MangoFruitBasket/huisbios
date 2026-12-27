@@ -26,6 +26,8 @@ from .series import hints
 from .series.choose import CHOICES, ORDER
 from .series.engine import SHARE_DAYS, STALLED
 from .store import Store, hash_password
+from .subtitles import SITES as SUBTITLE_SITES
+from .subtitles import Subtitles
 from .torrent.browse import CATEGORIES, Browser
 from .torrent.vpn import Pia, Vpn, parse_config
 from .usenet.client import Usenet
@@ -254,6 +256,21 @@ class Player(BaseModel):
     api_key: str = Field("", max_length=300)
 
 
+class SubtitleSite(BaseModel):
+    api_key: str = Field("", max_length=300)
+    username: str = Field("", max_length=100)
+    password: str = Field("", max_length=200)
+
+
+class SubtitleOrder(BaseModel):
+    order: list[Literal[*SUBTITLE_SITES]] = Field(min_length=len(SUBTITLE_SITES), max_length=len(SUBTITLE_SITES))
+
+
+class SubtitleSearch(BaseModel):
+    season: int | None = Field(None, ge=0)
+    episode: int | None = Field(None, ge=1)
+
+
 class SeriesSetup(BaseModel):
     mode: Literal["off", "trial", "on"] | None = None
     profile: int | None = Field(None, ge=1, le=6)
@@ -276,7 +293,7 @@ def clean_url(url: str) -> str:
     return url
 
 
-def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser, usenet: Usenet, home: HomeAddress, push: Push, players: Players):
+def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser, usenet: Usenet, home: HomeAddress, push: Push, players: Players, subtitles: Subtitles):
     testing = asyncio.Lock()
     app = base_app("owner")
     door = Door(store, "owner", days=30)
@@ -892,6 +909,39 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     @app.delete("/api/players/{player}", dependencies=[me])
     async def forget_player(player: Literal["plex", "jellyfin"]):
         players.forget(player)
+
+    # subtitles
+    @app.get("/api/subtitles", dependencies=[me])
+    async def subtitle_setup():
+        return subtitles.public()
+
+    @app.put("/api/subtitles/sites/{site}", dependencies=[me])
+    async def save_subtitle_site(site: Literal["opensubtitles", "subdl"], body: SubtitleSite):
+        await subtitles.sites.save(site, body.model_dump())
+
+    @app.delete("/api/subtitles/sites/{site}", dependencies=[me])
+    async def forget_subtitle_site(site: Literal["opensubtitles", "subdl"]):
+        subtitles.sites.forget(site)
+
+    @app.put("/api/subtitles/order", dependencies=[me])
+    async def subtitle_order(body: SubtitleOrder):
+        if len({*body.order}) < len(SUBTITLE_SITES):
+            raise HTTPException(422, "The order must hold every site once.")
+        store.put("subtitle_order", body.order)
+
+    @app.put("/api/subtitles/automatic/{kind}", dependencies=[me])
+    async def automatic_subtitles(kind: Kind, body: Switch):
+        subtitles.switch(kind, body.on)
+
+    @app.post("/api/library/{kind}/{id}/subtitles", dependencies=[me])
+    async def find_subtitles(kind: Kind, id: int, body: SubtitleSearch):
+        if kind == "series" and not hub.built_in("series"):         # only then the files are here
+            raise HTTPException(404, "This title is no longer in the library.")
+        await subtitles.by_hand(kind, id, body.season, body.episode)
+
+    @app.get("/api/library/{kind}/{id}/subtitles", dependencies=[me])
+    async def subtitle_state(kind: Kind, id: int, files: bool = False):
+        return subtitles.now(kind, id) | ({"files": await subtitles.look_at(id)} if files and kind == "film" else {})
 
     # the name on the internet for your home
     @app.get("/api/home", dependencies=[me])

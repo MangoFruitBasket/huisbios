@@ -48,12 +48,12 @@ FACTS = ("imdb", "title", "original", "year", "years", "names", "language", "run
 class BuiltinFilms(Library):
     label, kind, needs = "Thuisbios", "film", ()
 
-    def __init__(self, store: Store, browser, vpn, usenet, radarr=lambda: None, root: str | None = None, ready=lambda kind: None):
+    def __init__(self, store: Store, browser, vpn, usenet, radarr=lambda: None, root: str | None = None, ready=lambda kind: None, filed=lambda kind, items: None):
         super().__init__({})
         self.store, self.browser, self.vpn, self.usenet = store, browser, vpn, usenet
         self.root = Path(root or os.environ.get("FILMS_DIR", "/films"))
         self.downloads = Path(os.environ.get("DOWNLOADS", "/downloads"))
-        self.info, self.radarr, self.ready = Films(store), radarr, ready            # radarr() is the connector, while that is connected
+        self.info, self.radarr, self.ready, self.filed = Films(store), radarr, ready, filed            # radarr() is the connector, while that is connected
         self.posters = Posters(Path(os.environ.get("CONFIG_DIR", "/config")) / "posters")
         self.copying: dict | None = None
         with store.lock:
@@ -725,6 +725,7 @@ class BuiltinFilms(Library):
         self.note(f["title"], "Filed the film" if filed else "Not filed: what you have is as good", g["release"])
         if filed:
             self.ready("film")
+            self.filed("film", [f["id"]])
 
     def import_film(self, g: dict, f: dict, source: Path, move: bool) -> bool:
         if not source.exists():
