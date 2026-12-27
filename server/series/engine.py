@@ -315,8 +315,9 @@ class BuiltinSeries(Library):
             return {e: found[p] for e, p in paths.items()}
         return await asyncio.to_thread(look)
 
-    async def try_align(self, id: int, episode: int) -> dict:
-        """Breaks the timing of the Dutch subtitle in memory, repairs it with the English one, and says how well that went. Changes nothing on disk."""
+    async def try_align(self, id: int, episode: int, other: str | None = None) -> dict:
+        """Breaks the timing of the Dutch subtitle in memory, repairs it with the English one, and says how well that went. Changes nothing on disk.
+        Other is the text of a Dutch subtitle from elsewhere: that one is repaired, and compared with the one that is here."""
         e = next((e for e in self.parts(id) if e["id"] == episode and e["file"]), None)
         if not e:
             raise ConnectorError("There is no file of this episode.")
@@ -324,18 +325,24 @@ class BuiltinSeries(Library):
             raise ConnectorError("Another test is still running. Try again in a minute.")
 
         def work():
+            if other is not None and len(theirs := lines.of_text(other)) < 20:
+                raise ConnectorError("This file isn't a full subtitle in srt, vtt or ass.")
             start = time.monotonic()
             (dutch, mine), (english, good) = lines.pair(self.root / e["file"]["path"])
             read = time.monotonic() - start
             if min(len(mine), len(good)) < 20:
                 raise ConnectorError("This test needs a full Dutch and a full English subtitle with text, built into an mkv or as a separate file.")
-            return {"dutch": dutch, "english": english, "lines": [len(mine), len(good)], "seconds": round(read), "rows": align.trial(mine, good)}
+            times = lambda x: [(a, b) for a, b, _ in x]
+            found = {"dutch": dutch, "english": english, "lines": [len(mine), len(good)], "seconds": round(read)}
+            if other is None:
+                return found | {"rows": align.trial(times(mine), times(good))}
+            return found | {"theirs": len(theirs), "other": align.outside(theirs, times(good), mine)}
         async with self.aligning:
             try:
                 found = await asyncio.to_thread(work)
             except tracks.Unreadable:
                 raise ConnectorError("The subtitles in this file can't be read.") from None
-        note("subtitles: alignment test", file=e["file"]["path"], lines=found["lines"], seconds=found["seconds"], rows=found["rows"])
+        note("subtitles: alignment test", file=e["file"]["path"], lines=found["lines"], seconds=found["seconds"], result=found.get("rows") or found["other"])
         return found
 
     async def releases(self, id, season=None, episode_id=None) -> list[dict]:

@@ -1,6 +1,7 @@
 """Which subtitles are in and beside a video. The two small videos were made with ffmpeg."""
 import random
 import shutil
+import zlib
 from pathlib import Path
 
 import pytest
@@ -83,9 +84,9 @@ def test_two_files_that_are_one(tmp_path):
 
 
 # ---- the timing
-def srt(path, found):
+def srt(path, found, said=lambda i: "hello"):
     clock = lambda t: f"{int(t // 3600):02}:{int(t // 60 % 60):02}:{int(t % 60):02},{int(t % 1 * 1000):03}"
-    path.write_text("".join(f"{i}\n{clock(a)} --> {clock(b)}\nhello\n\n" for i, (a, b) in enumerate(found, 1)))
+    path.write_text("".join(f"{i}\n{clock(a)} --> {clock(b)}\n{said(i)}\n\n" for i, (a, b) in enumerate(found, 1)))
 
 
 @pytest.mark.parametrize("seed", range(3))
@@ -109,16 +110,46 @@ def test_lines_of_files(tmp_path):
     srt(tmp_path / "a.srt", [(1.5, 2.25), (3661, 3662)])
     (tmp_path / "a.vtt").write_text("WEBVTT\n\n00:01.500 --> 00:02.250 line:0\nhi\n")
     (tmp_path / "a.ass").write_text("[Events]\nDialogue: 0,0:00:01.50,0:00:02.25,Default,,0,0,0,,Hi, you\n")
-    assert lines.of_file(tmp_path / "a.srt") == [(1.5, 2.25), (3661, 3662)]
-    assert lines.of_file(tmp_path / "a.vtt") == lines.of_file(tmp_path / "a.ass") == [(1.5, 2.25)]
+    assert lines.of_file(tmp_path / "a.srt") == [(1.5, 2.25, "hello"), (3661, 3662, "hello")]
+    assert lines.of_file(tmp_path / "a.vtt") == [(1.5, 2.25, "hi")] and lines.of_file(tmp_path / "a.ass") == [(1.5, 2.25, "Hi, you")]
+    (tmp_path / "b.srt").write_bytes("1\r\n00:00:01,500 --> 00:00:02,250\r\nEén\r\ntwee\r\n\r\n2\r\n00:00:03,000 --> 00:00:04,000\r\ndrie".encode("cp1252"))
+    assert lines.of_file(tmp_path / "b.srt") == [(1.5, 2.25, "Eén\ntwee"), (3, 4, "drie")]
 
 
 def test_lines_of_a_video(tmp_path):
-    assert lines.of_video(HERE / "normal.mkv", {2, 4}) == {2: [(.1, .9)], 4: [(.1, .9)]}
+    assert lines.of_video(HERE / "normal.mkv", {2, 4}) == {2: [(.1, .9, "Hallo")], 4: [(.1, .9, "Hallo")]}
     video = tmp_path / "a.mkv"
     shutil.copy(HERE / "normal.mkv", video)
     # the full subtitles, and not the forced one or the one for the hard of hearing
-    assert lines.pair(video) == [("built in", [(.1, .9)])] * 2
+    assert lines.pair(video) == [("built in", [(.1, .9, "Hallo")])] * 2
     (tmp_path / "b.mp4").write_bytes((HERE / "chapters.mp4").read_bytes())
     srt(tmp_path / "b.nl.srt", [(1, 2)])
-    assert lines.pair(tmp_path / "b.mp4") == [("b.nl.srt", [(1, 2)]), ("", [])]
+    assert lines.pair(tmp_path / "b.mp4") == [("b.nl.srt", [(1, 2, "hello")]), ("", [])]
+
+
+def test_packed_lines(tmp_path):
+    packed = lambda *how: el("6d80", el("6240", el("5034", *how)))
+    group = lambda n, data: el("a0", el("a1", bytes([0x80 | n]) + (500).to_bytes(2) + b"\0" + data), el("9b", (1000).to_bytes(2)))
+    track = lambda n, *more: el("ae", el("d7", bytes([n])), el("83", b"\x11"), el("86", b"S_TEXT/UTF8"), *more)
+    p = mkv(tmp_path, el("1654ae6b", track(1, packed()), track(2, packed(el("4254", b"\3"), el("4255", b"Ha"))), track(3)),
+            el("1f43b675", el("e7", (2000).to_bytes(2)), group(1, zlib.compress(b"Hallo")), group(2, b"llo"), group(3, b"x" * 40)))
+    assert lines.of_video(p, {1, 2, 3}) == {1: [(2.5, 3.5, "Hallo")], 2: [(2.5, 3.5, "Hallo")], 3: [(2.5, 3.5, "x" * 40)]}
+
+
+def words(i):
+    return " ".join(f"w{random.Random(i * 7 + k).randrange(900)}" for k in range(6))
+
+
+def test_a_subtitle_from_elsewhere():
+    """Someone else's Dutch lines for the same episode: other speed, a piece missing, own timing, and only partly the same words."""
+    english, dutch = align.invented(3)
+    dice = random.Random(9)
+    known = [(a, b, words(i)) for i, (a, b) in enumerate(dutch)]
+    moved = align.DAMAGE["cut"]([(a * align.PAL / align.FILM + 6, b * align.PAL / align.FILM + 6) for a, b in dutch])
+    theirs = [(x[0] + (n := dice.gauss(0, .1)), x[1] + n, words(i if dice.random() < .4 else i + 5000)) for i, x in enumerate(moved) if x]
+    r = align.outside(theirs, english, known)
+    assert r["sure"] and r["compared"] > 100 and r["before"] > 10 and r["after"] < .2 and r["good"] >= 95, r
+    # nothing to compare with, and another episode
+    assert "good" not in align.outside([(a, b, words(i + 5000)) for i, (a, b, _) in enumerate(theirs)], english, known)
+    other = align.outside([(a, b, words(i + 9000)) for i, (a, b) in enumerate(align.invented(77)[1])], english, known)
+    assert not other["sure"] and other["compared"] < align.ENOUGH

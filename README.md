@@ -120,6 +120,8 @@ m4v and mov, and only for series that Huisbios does itself. Text that is part of
 
 An episode with Dutch and English subtitles has a link `Test subtitle timing`. It breaks the timing of the Dutch one in several
 ways, repairs it with the English one and shows what is left of the difference. This happens in memory: no file changes.
+You can also choose a Dutch subtitle from elsewhere there. That one is repaired, and compared with the Dutch one of the episode
+on the lines that have the same words.
 
 Release names are read with the rules of Sonarr (`tools/import_sonarr.py` renews them). Episodes come from
 [TVmaze](https://www.tvmaze.com) (CC BY-SA 4.0), scene numbering from [TheXEM](https://thexem.info).
