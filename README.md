@@ -124,7 +124,8 @@ You can also choose a Dutch subtitle from elsewhere there. That one is repaired,
 on the lines that have the same words.
 
 `Test subtitle choice` in a season compares the release that would be picked now with the one that would be picked if Dutch and
-English subtitles counted. It looks at what indexers tell and at the name of the release, and downloads nothing. Prowlarr leaves
+English subtitles counted. It looks at what indexers tell and at the name of the release, and downloads nothing. A release that is known to have
+its subtitles in the picture (HC, hardsub) is never picked by itself. Prowlarr leaves
 out what a Newznab indexer tells about subtitles, so connect such an indexer without Prowlarr to see it.
 
 Release names are read with the rules of Sonarr (`tools/import_sonarr.py` renews them). Episodes come from

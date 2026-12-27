@@ -395,7 +395,10 @@ class BuiltinSeries(Library):
                 p = hints.without_subs(p, r["title"])
             hit = choose.match_series(p, every, self.extra_names) if p else None
             mine = hit if hit and hit[0]["id"] == id else None
-            return choose.judge(r, p, s if mine else None, choose.match_episodes(p, s, eps, mine[1]) if mine else [], profile=s["profile"], blocked=self.blocked, under_way={}, wanted_only=False)
+            c = choose.judge(r, p, s if mine else None, choose.match_episodes(p, s, eps, mine[1]) if mine else [], profile=s["profile"], blocked=self.blocked, under_way={}, wanted_only=False)
+            if subs and hints.doubtful(hints.read(r)):
+                c.why.append("The name says Dutch subtitles and the indexer doesn't confirm that, so they may be part of the picture.")
+            return c
         whole, first = {e["id"] for e in wanted}, {wanted[0]["id"]}
         size = lambda c: 2 if whole <= {e["id"] for e in c.episodes} else 1 if {e["id"] for e in c.episodes} == first else 0
         now = [c for r in rows.values() if size(c := judged(r, False))]
@@ -409,7 +412,7 @@ class BuiltinSeries(Library):
             best = (real, hints.read(real.row))
         show = lambda c, x: {"title": c.row["title"], "source": c.row.get("source"), "protocol": c.row["protocol"], "size": c.row["size"], "quality": c.parsed.quality.label,
                              "whole": size(c) == 2, "why": c.why} | x
-        known = sorted((f for f in then if f[1]["points"]), key=lambda f: (f[1]["points"], f[0].ok, size(f[0]), f[0].score or (-1,)), reverse=True)
+        known = sorted((f for f in then if f[1]["listed"] or f[1]["named"] or f[1]["several"]), key=lambda f: (f[1]["points"], f[0].ok, size(f[0]), f[0].score or (-1,)), reverse=True)
         bridged = {x.get("name") for x in self.browser.indexers() if x.get("kind") == "prowlarr"}
         sources = {}
         for c, x in then:

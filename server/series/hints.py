@@ -54,11 +54,17 @@ def read(row: dict) -> dict:
     listed = from_indexer(row.get("subs") or [])
     named, several = in_name(row["title"])
     known = {*listed, *named}
-    points = 4 * ("nl" in known) + 2 * ("en" in known)
+    # an indexer lists separate tracks; two languages in a name are most likely separate too, and one can be part of the picture
+    points = 4 * ("nl" in listed) + 2 * ("en" in listed) or (3 if {"nl", "en"} <= set(named) else int(bool({"nl", "en"} & set(named))))
     if not points:
         # MULTi is mostly about sound, so it is worth little
         points = -1 if known else {"subs": 3, "audio": 1}.get(several, 0)
     return {"points": points, "listed": listed, "named": named, "several": several}
+
+
+def doubtful(x: dict) -> bool:
+    """Only the name says Dutch subtitles, and nothing shows that they are separate, or that there are English ones."""
+    return "nl" in x["named"] and "nl" not in x["listed"] and "en" not in x["named"] and x["several"] != "subs"
 
 
 def without_subs(p: Parsed, title: str) -> Parsed:

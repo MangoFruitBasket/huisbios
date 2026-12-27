@@ -149,6 +149,9 @@ CHOICES = ["English", "Dutch", "German", "French", "Spanish", "Italian", "Portug
 DUBBED = re.compile(r"(?<![a-z])(dubbed|dub)(?![a-z])", re.I)
 SEVERAL = re.compile(r"(?<![a-z])(multi|dual[-_. ]?audio|dual)(?![a-z])", re.I)
 
+# Subtitles that are part of the picture, as far as a name tells. "Subbed" and "DKsubs" say nothing about that. HC only in capitals, and not as the group.
+BURNED_IN = re.compile(r"(?<![a-z])(?:hard[-_. ]?(?:coded)?[-_. ]?(?:[a-z]{2,10}[-_. ]){0,2}sub(?:s|bed|titles?)?|kor[-_. ]?subs?|burn(?:ed|t)[-_. ]?in[-_. ]?subs?)(?![a-z])|(?-i:(?<![A-Za-z0-9-])HC(?![A-Za-z0-9]))", re.I)
+
 
 def wrong_language(p: Parsed, series: dict, episodes: list[dict]) -> str:
     """Why a release is in the wrong language, or nothing. Wanted is the original version, unless another choice was made for the series.
@@ -223,6 +226,8 @@ def judge(row: dict, parsed: Parsed | None, series: dict | None, found: list[dic
         no("Nobody is sharing it.")
     if row.get("locked"):
         no("The archive has a password.")
+    if BURNED_IN.search(parsed.release_title):
+        no("The subtitles are part of the picture, so they can't be turned off.")
     if blocked(row):
         no("It failed before.")
     if wanted_only and not (series["monitored"] and any(e["monitored"] for e in found)):

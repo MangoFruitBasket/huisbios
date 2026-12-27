@@ -1037,7 +1037,7 @@ def test_subtitles_in_a_name():
     spoken = lambda name: hints.without_subs(names.parse(name), name).languages
     assert spoken("X.S01E01.Dutch.Subs.1080p.WEB-DL-GRP") == ["Unknown"] and spoken("X.S01E01.DUTCH.ENG.SUBS.1080p.WEB-DL-GRP") == ["Dutch"]
     points = lambda title, *subs: hints.read({"title": title, "subs": list(subs)})["points"]
-    assert [points("X.S01.1080p", "English", "Dutch"), points("X.S01.1080p", "Dutch"), points("X.S01.MULTi.1080p", "English"), points("X.S01.MULTi.1080p"), points("X.S01.1080p"), points("X.S01.1080p", "Danish")] == [6, 4, 2, 1, 0, -1]
+    assert [points("X.S01.1080p", "English", "Dutch"), points("X.S01.1080p", "Dutch"), points("X.S01.MULTi.1080p", "English"), points("X.S01.MULTi.1080p"), points("X.S01.1080p"), points("X.S01.1080p", "Danish"), points("X.S01.EN+NL.Subs.1080p"), points("X.S01.NL.Subs.1080p")] == [6, 4, 2, 1, 0, -1, 3, 1]
 
 
 @run
@@ -1062,9 +1062,22 @@ async def test_compare_with_subtitles_in_mind(w):
     assert not r["same"] and (r["now"]["title"], r["then"]["title"]) == (danish["title"], plain["title"])
     r = await test(danish, plain, small)        # but the picture doesn't get worse for it
     assert r["then"]["title"] == plain["title"] and r["known"][0]["title"] == small["title"]
-    r = await test(danish, plain, dutch)        # the real choice takes "Dutch subs" for Dutch sound
-    assert r["then"]["title"] == dutch["title"] and not r["then"]["why"] and "Dutch" in judged(w, dutch["title"]).why[0]
+    r = await test(danish, plain, dutch)        # Dutch subtitles that only the name tells can be part of the picture
+    assert r["then"]["title"] == plain["title"] and "part of the picture" in next(x for x in r["known"] if x["title"] == dutch["title"])["why"][0]
+    r = await test(danish, plain, dutch | {"subs": ["Dutch", "English"]})       # the indexer saw them as separate ones
+    assert r["then"]["title"] == dutch["title"] and not r["then"]["why"]
+    r = await test(danish, plain, row(f"{season}.HC.1080p.WEB-DL-F", 14000, subs=["Dutch", "English"]))
+    assert r["then"]["title"] == plain["title"]
     r = await test(danish, plain, dutch, listed)
     assert r["then"]["title"] == listed["title"] and r["sources"] == [{"name": "Test", "found": 4, "listed": 1, "bridged": False}]
     assert (await test())["now"] is None
     assert before == (w.store.all("SELECT * FROM episodes"), w.store.all("SELECT * FROM grabs"), w.e.log()) and not w.nzb.jobs and not w.vpn.jobs
+
+
+@run
+async def test_subtitles_in_the_picture_are_skipped(w):
+    await add(w, 1006)
+    for name in ("HC.1080p.WEB-DL-GRP", "1080p.HARDSUB.WEB-DL-GRP", "1080p.WEB-DL.Hardcoded.Eng.Subs-GRP", "Hard.Subs.1080p.WEB-DL-GRP", "KORSUB.1080p.WEB-DL-GRP", "1080p.WEB-DL.HardSubbed-GRP"):
+        assert "part of the picture" in " ".join(judged(w, f"Signal.Box.S01E01.{name}").why), name
+    for name in ("DKsubs.1080p.WEB-DL-GRP", "1080p.WEB-DL.NL.Subs-GRP", "1080p.WEB-DL.SUBBED-GRP", "1080p.WEB-DL-HC", "Hard.Landing.1080p.WEB-DL-GRP", "Softsubs.1080p.WEB-DL-GRP"):
+        assert judged(w, f"Signal.Box.S01E01.{name}").why == [], name
