@@ -97,7 +97,33 @@ class BuiltinSeries(Library):
         self.store.run("DELETE FROM series_log WHERE id < (SELECT MAX(id) FROM series_log) - 3000")
 
     def log(self, limit: int = 200) -> list[dict]:
-        return self.store.all("SELECT * FROM series_log ORDER BY id DESC LIMIT ?", limit)
+        """What happened, newest first. Several failed tries for the same episode are one line, so they don't push everything else out."""
+        began, runs, out = {}, {}, []
+        for x in self.store.all("SELECT * FROM series_log ORDER BY id"):
+            key = None
+            if x["what"].startswith("Downloading "):
+                began[x["series"], x["detail"].rsplit(" from ", 1)[0]] = x
+            elif x["what"].startswith("Download failed") and (release := next((k for k in began if k[0] == x["series"] and x["detail"].startswith(k[1] + ": ")), None)):
+                start = began.pop(release)
+                key = x["series"], start["what"].removeprefix("Downloading ")
+            if not key:
+                out.append(x)
+                continue
+            run = runs.get(key)
+            if not run or x["created"] - run[-1][1]["created"] > 86400:
+                run = runs[key] = []
+                out.append(run)
+            run.append((start, x, key[1]))
+        rows, gone = [], set()
+        for x in out:
+            if isinstance(x, dict):
+                rows.append(x)
+            elif len(x) == 1:
+                rows.append(x[0][1])
+            else:                       # in the place of the last one; the lines about the beginning of each try go
+                gone |= {start["id"] for start, _, _ in x}
+                rows.append(x[-1][1] | {"what": f"{len(x)} downloads failed for {x[0][2]}", "tries": [f["detail"] for _, f, _ in reversed(x)]})
+        return sorted((x for x in rows if x["id"] not in gone), key=lambda x: -x["id"])[:limit]
 
     def later(self, work) -> None:
         async def run():
@@ -391,8 +417,8 @@ class BuiltinSeries(Library):
     def removed(self, protocol: str, job: str) -> bool:
         """Taken out by hand in the list of downloads: filing it stops as well. Says whether it belonged to a series."""
         g = self.store.one("SELECT * FROM grabs WHERE protocol=? AND job=? AND state IN ('downloading','importing','attention','done')", protocol, job)
-        if not g:
-            return False
+        if not g:                           # just filed, and about to be cleared: then what it left has to go as well
+            return self.store.one("SELECT 1 FROM leftovers WHERE protocol=? AND job=?", protocol, job) is not None
         if g["state"] == "done":            # filed already, and only sharing: the library has its own copy
             self.discard(g)
             self.store.run("UPDATE grabs SET state='cleared' WHERE id=?", g["id"])
