@@ -593,18 +593,34 @@ function subtitles({ built_in, separate }) {
 const canAlign = v => ["nl", "en"].every(l => [...v.built_in ?? [], ...v.separate].some(x => x.language.split("-")[0] === l && !x.forced && !x.image));
 const DAMAGE = { none: T("Left as it is"), late: T("3.7 seconds late"), far: T("48 seconds early"), speed: T("Other speed (25 instead of 24 frames)"), both: T("Other speed and 12 seconds late"), cut: T("25 seconds cut out halfway"), breaks: T("Three breaks added"), other: T("Subtitle that doesn't belong here") };
 async function alignTest(id, episode, name) {
-  const box = h("div", {}, h("p.dim", { role: "status" }, T("Reading the whole file. This can take a few minutes for a large one.")));
-  const d = modal(h(".stack", {}, h("h2", {}, T("Test subtitle timing")), h("p", {}, name), h("p.dim.small", {}, T("Thuisbios breaks the timing of the Dutch subtitle on purpose, repairs it with the English one and measures the difference with the original. Only in memory: your files stay as they are.")), box, h(".row", {}, h("button", { onclick: () => d.close() }, T("Close")))));
-  try {
-    const r = await api("POST", `library/series/${id}/episode/${episode}/align-test`), sec = x => x.toLocaleString(locale, { maximumFractionDigits: 2 });
-    const from = x => x === "built in" ? T("built in") : x;
-    box.replaceChildren(h("ul.list", {}, r.rows.map(x => {
-      const other = x.damage === "other", ok = other ? !x.sure : x.sure && x.good >= 95;
-      return h("li", {}, h(".grow", {}, h("strong", {}, DAMAGE[x.damage]), h("p.dim.small.num", {}, other ? (x.sure ? T("Was changed, and that is wrong") : T("Recognised and left alone"))
-          : [T`${sec(x.before)} s off, after the repair ${sec(x.after)} s`, T`${x.good}% of the lines within half a second`, !x.sure && T("too unsure to use")].filter(Boolean).join(", "))),
-        h("span", { class: ok ? "good" : "bad" }, ok ? T("Passed") : T("Failed")));
-    })), h("p.dim.small", {}, T`Dutch: ${from(r.dutch)}, ${r.lines[0]} lines. English: ${from(r.english)}, ${r.lines[1]} lines.`));
-  } catch (e) { box.replaceChildren(h("p.note", {}, e.message)); }
+  const box = h("div"), file = h("input", { type: "file", accept: ".srt,.vtt,.ass,.ssa,text/plain,application/x-subrip" }), own = h("button.main", {}, T("Break and repair the built-in one"));
+  const d = modal(h(".stack", {}, h("h2", {}, T("Test subtitle timing")), h("p", {}, name),
+    h("p.dim.small", {}, T("Thuisbios breaks the timing of the Dutch subtitle on purpose, repairs it with the English one and measures the difference with the original. Only in memory: your files stay as they are.")), h(".row", {}, own),
+    h("p.dim.small", {}, T("Or choose a Dutch subtitle for this episode from a subtitle site. Thuisbios repairs it with the English one and compares it with the Dutch one you already have. The file isn't saved.")), h("label", {}, T("Dutch subtitle from a subtitle site"), file),
+    box, h(".row", {}, h("button", { onclick: () => d.close() }, T("Close")))));
+  const sec = x => x.toLocaleString(locale, { maximumFractionDigits: 2 }), from = x => x === "built in" ? T("built in") : x;
+  const row = (what, says, ok) => h("li", {}, h(".grow", {}, h("strong", {}, what), h("p.dim.small.num", {}, says)), h("span", { class: ok ? "good" : "bad" }, ok ? T("Passed") : T("Failed")));
+  const run = async body => {
+    own.disabled = file.disabled = true;
+    box.replaceChildren(h("p.dim", { role: "status" }, T("Reading the whole file. This can take a few minutes for a large one.")));
+    try {
+      const r = await api("POST", `library/series/${id}/episode/${episode}/align-test`, body), o = r.other;
+      const list = o ? [row(T("Does it belong to this episode?"), o.sure ? T("Yes, sure enough to use") : T("Too unsure, so Thuisbios would not use it"), o.sure),
+          o.good != null ? row(T("Is the timing right?"), T`${sec(o.before)} s off, after the repair ${sec(o.after)} s. ${o.good}% within half a second, compared on ${o.compared} lines with the same words.`, o.good >= 90)
+            : h("li", {}, h(".grow", {}, h("strong", {}, T("Is the timing right?")), h("p.dim.small", {}, T`Can't be measured: only ${o.compared} lines have the same words as the Dutch one you have.`)))]
+        : r.rows.map(x => { const other = x.damage === "other";
+          return row(DAMAGE[x.damage], other ? (x.sure ? T("Was changed, and that is wrong") : T("Recognised and left alone")) : [T`${sec(x.before)} s off, after the repair ${sec(x.after)} s`, T`${x.good}% of the lines within half a second`, !x.sure && T("too unsure to use")].filter(Boolean).join(", "), other ? !x.sure : x.sure && x.good >= 95); });
+      box.replaceChildren(h("ul.list", {}, list), h("p.dim.small", {}, o && T`From the subtitle site: ${r.theirs} lines. `, T`Dutch: ${from(r.dutch)}, ${r.lines[0]} lines. English: ${from(r.english)}, ${r.lines[1]} lines.`));
+    } catch (e) { box.replaceChildren(h("p.note", {}, e.message)); }
+    own.disabled = file.disabled = false; file.value = "";
+  };
+  own.addEventListener("click", () => run());
+  file.addEventListener("change", async () => {
+    if (!file.files[0]) return;
+    const data = await file.files[0].arrayBuffer(), [a, b] = new Uint8Array(data), kind = a === 0xFF && b === 0xFE ? "utf-16le" : a === 0xFE && b === 0xFF ? "utf-16be" : "utf-8";
+    let text; try { text = new TextDecoder(kind, { fatal: true }).decode(data); } catch { text = new TextDecoder("windows-1252").decode(data); }
+    run({ text });
+  });
 }
 // Would another release have been picked with subtitles in mind? Only looks, downloads nothing
 async function choiceTest(id, season, name) {

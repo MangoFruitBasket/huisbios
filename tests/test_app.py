@@ -547,6 +547,8 @@ def test_series_without_sonarr(owner, world):
     assert client(OWNER).post(choice).status_code == 401 and owner.post(choice).status_code == 200
     kept = {p: p.read_bytes() for p in folder.iterdir()}
     r = owner.post(test).json()
+    other = owner.post(test, json={"text": (folder / "Polder - S01E02 - Chapter 2 WEBDL-1080p.nl.srt").read_text()}).json()
+    assert other["other"]["sure"] and other["theirs"] == other["lines"][0] and "isn't a full" in owner.post(test, json={"text": "hoi"}).json()["detail"]
     assert [x["sure"] for x in r["rows"]] == [True] * 7 + [False] and r["dutch"].endswith(".nl.srt") and kept == {p: p.read_bytes() for p in folder.iterdir()}
     assert owner.put(f"/api/series/{t['id']}", json={"profile": 3}).status_code == 200
     assert (t["own"]["language"], t["own"]["wanted_language"]) == ("English", "")

@@ -120,6 +120,8 @@ m4v and mov, and only for series that Huisbios does itself. Text that is part of
 
 An episode with Dutch and English subtitles has a link `Test subtitle timing`. It breaks the timing of the Dutch one in several
 ways, repairs it with the English one and shows what is left of the difference. This happens in memory: no file changes.
+You can also choose a Dutch subtitle from elsewhere there. That one is repaired, and compared with the Dutch one of the episode
+on the lines that have the same words.
 
 `Test subtitle choice` in a season compares the release that would be picked now with the one that would be picked if Dutch and
 English subtitles counted. It looks at what indexers tell and at the name of the release, and downloads nothing. Prowlarr leaves

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import bisect
 import random
+import re
 from collections import Counter
 from dataclasses import dataclass
 from statistics import median
@@ -23,6 +24,7 @@ FAR = 120                   # seconds that a subtitle can be off
 NEAR = .4                   # what still counts as the same moment
 PART, STEP = 50, 25         # lines that are looked at together
 SWITCH = 6                  # another shift halfway has to explain this many lines better
+ENOUGH = 20                 # lines with the same words, to say something about the result
 SURE = .3                   # below this the two don't belong together
 
 
@@ -170,6 +172,43 @@ def trial(lines: Lines, good: Lines) -> list[dict]:
     fit = align(sorted((end - b, end - a) for a, b in lines), good)
     out.append({"damage": "other", "sure": bool(fit and fit.sure), "score": round(fit.score, 2) if fit else 0})
     return out
+
+
+def _words(text: str) -> frozenset[str]:
+    text = re.sub(r"<[^>]*>|\{[^}]*\}|\\[Nnh]|\[[^]]*\]", " ", text)
+    return frozenset(re.findall(r"\w+", text.lower()))
+
+
+def same_lines(mine, known) -> list[tuple[int, int]]:
+    """Lines of two subtitles in one language that say the same, found by their words only and never by their time."""
+    a, b = [_words(x[2]) for x in mine], [_words(x[2]) for x in known]
+    where: dict[str, list[int]] = {}
+    for j, words in enumerate(b):
+        for w in words:
+            where.setdefault(w, []).append(j)
+
+    def best(words: frozenset, others: list[frozenset], place: dict[str, list[int]]) -> int | None:
+        near = Counter(j for w in words for j in place.get(w, []))
+        like = sorted(((n / len(words | others[j]), j) for j, n in near.items()), reverse=True)[:2]
+        # said twice in one episode proves nothing
+        return like[0][1] if like and like[0][0] >= .6 and (len(like) < 2 or like[1][0] < like[0][0] - .15) else None
+    back: dict[str, list[int]] = {}
+    for i, words in enumerate(a):
+        for w in words:
+            back.setdefault(w, []).append(i)
+    return [(i, j) for i, words in enumerate(a) if len(words) >= 3 and (j := best(words, b, where)) is not None and best(b[j], a, back) == i]
+
+
+def outside(mine, good: Lines, known) -> dict:
+    """A subtitle from elsewhere, repaired, and compared with one in the same language that is known to be right."""
+    times = [x[:2] for x in mine]
+    fit = align(times, good)
+    fixed = fit.apply(times) if fit else times
+    pairs = same_lines(mine, known)
+    off = lambda now: sorted(abs(now[i][0] - known[j][0]) for i, j in pairs)
+    before, after = off(times), off(fixed)
+    return {"sure": bool(fit and fit.sure), "score": round(fit.score, 2) if fit else 0, "speed": round(fit.speed, 4) if fit else 1, "parts": [[round(times[i][0]), round(s, 2)] for i, s in fit.parts] if fit else [],
+            "compared": len(pairs), **({"before": round(median(before), 2), "after": round(median(after), 2), "good": round(100 * sum(x <= .5 for x in after) / len(after))} if len(pairs) >= ENOUGH else {})}
 
 
 def invented(seed: int, minutes: float = 45, loose: float = 1) -> tuple[Lines, Lines]:

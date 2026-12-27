@@ -97,6 +97,10 @@ class Subtitle(BaseModel):
     hi: bool = False
 
 
+class OtherSubtitle(BaseModel):
+    text: str = Field(max_length=2_000_000)
+
+
 class Approve(BaseModel):
     scope: Scope | None = None
     profile: int | None = None
@@ -357,10 +361,10 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         return await hub.own_series.compare_subtitles(id, season)
 
     @app.post("/api/library/series/{id}/episode/{episode}/align-test", dependencies=[me])
-    async def align_test(id: int, episode: int):
+    async def align_test(id: int, episode: int, body: OtherSubtitle | None = None):
         if not hub.built_in("series"):
             raise HTTPException(404, "This title is no longer in the library.")
-        return await hub.own_series.try_align(id, episode)
+        return await hub.own_series.try_align(id, episode, body.text if body else None)
 
     @app.get("/api/library/{kind}/{id}/releases", dependencies=[me])
     async def releases(kind: Kind, id: int, season: int | None = None, episode: int | None = None):
