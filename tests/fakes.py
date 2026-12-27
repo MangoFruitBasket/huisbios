@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 KEY = "test-key"
 NOW = datetime.now(timezone.utc)
@@ -71,7 +71,7 @@ NEW_SERIES = [show(0, 2001, "Tidewater Kitchen", 2023, [season(1, False, 0, 8), 
 def movie(id, tmdb, title, year, has, available=True):
     return {"id": id, "tmdbId": tmdb, "title": title, "year": year, "hasFile": has, "isAvailable": available, "monitored": True,
             "images": [], "overview": f"An invented film called {title}, used for testing.", "added": iso(days=-id, hours=-5),
-            "sizeOnDisk": 9_400_000_000 if has else 0, "status": "released" if available else "announced"}
+            "sizeOnDisk": 9_400_000_000 if has else 0, "status": "released" if available else "announced", "minimumAvailability": "released", "qualityProfileId": 4} | ({"path": f"/data/movie/{title} ({year})"} if id else {})
 
 
 MOVIES = {m["id"]: m for m in [movie(1, 501, "The Long Low Tide", 2018, True), movie(2, 502, "Paper Harbour", 2025, False),
@@ -243,6 +243,21 @@ async def r_calendar():
 @radarr.get("/api/v3/wanted/missing")
 async def r_missing():
     return {"totalRecords": 1, "records": [MOVIES[2]]}
+
+
+@radarr.get("/api/v3/config/naming")
+async def r_naming():
+    return {"renameMovies": True, "standardMovieFormat": "{Movie Title} ({Release Year}) {Quality Full}", "movieFolderFormat": "{Movie Title} ({Release Year})"}
+
+
+@radarr.get("/api/v3/collection")
+async def r_collections():
+    return []
+
+
+@radarr.get("/api/v3/history/since")
+async def r_history():
+    return []
 
 
 prowlarr = make("prowlarr")
@@ -426,6 +441,43 @@ async def maze_episodes(id: int):
 @guide.get("/map/{what}")
 async def xem(what: str):
     return {"result": "success", "data": {} if what == "allNames" else []}
+
+
+# TMDB: the same films as in Radarr, and a collection
+TMDB_KEY = "tmdb-test-key-0123456789"
+PARTS = {601, 602}
+
+
+@guide.get("/tmdb/{path:path}")
+async def tmdb(path: str, request: Request, api_key: str = "", query: str = ""):
+    if api_key != TMDB_KEY:
+        return JSONResponse({"status_code": 7}, 401)
+    known = {}
+    for m in [*MOVIES.values(), *NEW_MOVIES]:
+        out = f"{m['year']}-03-01"
+        known[m["tmdbId"]] = {"id": m["tmdbId"], "title": m["title"], "original_title": m["title"], "release_date": out, "overview": m["overview"], "poster_path": "/x.jpg", "original_language": "en", "imdb_id": f"tt{m['tmdbId']:07}", "runtime": 110,
+                              "belongs_to_collection": {"id": 9, "name": "Tidal Collection"} if m["tmdbId"] in PARTS else None,
+                              "release_dates": {"results": [{"iso_3166_1": "US", "release_dates": [{"type": 3, "release_date": out + "T00:00:00.000Z"}, {"type": 4, "release_date": f"{m['year']}-06-01T00:00:00.000Z"}]}]}}
+    if path == "configuration":
+        return {}
+    if path == "search/movie":
+        return {"results": [m for m in known.values() if query.lower() in m["title"].lower()]}
+    if path == "collection/9":
+        return {"id": 9, "name": "Tidal Collection", "parts": [known[k] for k in sorted(PARTS)]}
+    found = known.get(int(path.split("/")[1]))
+    return found or JSONResponse({}, 404)
+
+
+@guide.get("/images/{size}/{name}")
+async def image(size: str, name: str):
+    return Response(b"\x89PNG\r\n\x1a\n" + b"x" * 50, media_type="image/png")
+
+
+@guide.get("/plex/library/sections")
+async def plex(request: Request):
+    if request.headers.get("x-plex-token") != "plex-token":
+        return JSONResponse({}, 401)
+    return {"MediaContainer": {"Directory": [{"key": "1", "type": "movie"}, {"key": "2", "type": "show"}, {"key": "3", "type": "artist"}]}}
 
 
 async def main():

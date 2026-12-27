@@ -189,7 +189,7 @@ class BuiltinFilms(Library):
         f, when = self.one(id), choose.starts(self.one(id))
         return {k: f[k] for k in ("profile", "language", "wanted_language", "start", "edition", "warning")} | {
             "languages": CHOICES, "profiles": self.profiles(), "starts": when.strftime("%Y-%m-%d") if when and when.year > 1900 else None, "file": f["file"] and {k: f["file"].get(k) for k in ("quality", "editions", "subs", "path")},
-            "collection": f["collection"]}
+            "collection": f["collection"] and {"id": f["collection"], "title": f["collection_title"]}}
 
     @staticmethod
     def profiles() -> list[dict]:

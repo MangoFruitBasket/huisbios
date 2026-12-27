@@ -813,8 +813,8 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         found = {e.kind: await outcome(e.in_bin) for e in hub.engines()}
         if not any(r["ok"] for r in found.values()):
             raise ConnectorError(found["series"]["error"])
-        rows = [x | {"kind": k} for k, r in found.items() if r["ok"] for x in r["data"]]
-        return {"rows": sorted(rows, key=lambda x: -x["since"]), "clears": hub.own_series.mode == "on"}
+        rows = [x | {"kind": k, "clears": hub.built_in(k)} for k, r in found.items() if r["ok"] for x in r["data"]]
+        return {"rows": sorted(rows, key=lambda x: -x["since"])}
 
     @app.post("/api/bin/delete", dependencies=[me])
     async def delete_from_bin(body: BinPaths):

@@ -7,12 +7,17 @@ const STATE = { available: T("Complete"), partial: T("Partly there"), downloadin
   pending: T("Waiting for you"), approved: T("Approved"), declined: T("Declined"), removed: T("Removed from library") };
 const SCOPE = { all: T("All seasons"), first: T("First season"), last: T("Latest season"), future: T("Only new episodes") };
 const PAGES = { home: T("Home"), library: T("Library"), missing: T("Missing"), downloads: T("Downloads"), torrents: T("Torrents"), nzb: T("NZB"), requests: T("Requests"), indexers: T("Indexers"), settings: T("Settings") };
-const TITLES = { ...PAGES, series: T("Series without Sonarr") };
-// Every part of Settings has its own page. Series is a page of its own, as it was before.
+const TITLES = { ...PAGES, series: T("Series without Sonarr"), films: T("Films without Radarr") };
+const START = { digital: T("From digital release"), cinema: T("From cinema release"), now: T("Right away") };
+const EDITION = { "": T("No preference"), extended: T("Extended version"), director: T("Director's cut"), imax: "IMAX", theatrical: T("Normal cinema version") };
+const FILM_DATE = { cinema: T("In cinemas"), digital: T("Digital release"), disc: T("Disc release") };
+// Every part of Settings has its own page. Series and films are pages of their own.
 const SETTINGS = {
   apps: [T("Connected apps"), T("Sonarr, Radarr, Prowlarr, NZBGet and Bazarr")],
   series: [TITLES.series, T("Let Thuisbios follow, find and file your series itself")],
-  bin: [T("Bin"), T("Replaced and removed series files")],
+  films: [TITLES.films, T("Let Thuisbios find and file your films itself")],
+  bin: [T("Bin"), T("Replaced and removed files")],
+  players: [T("Plex and Jellyfin"), T("Show new films and episodes there right away")],
   usenet: [T("Usenet"), T("Your providers and NZBGeek")],
   connection: [T("Connection"), T("Friends app, the address of your home and the VPN")],
   android: [T("Android app"), T("The admin part on your phone and app updates")],
@@ -78,7 +83,8 @@ function frame() {
         h("button.more", { "aria-expanded": "false", onclick: e => e.currentTarget.setAttribute("aria-expanded", String($(".side nav").classList.toggle("open"))) }, T("More")),
         me.version && h("p.version", {}, T`Version ${me.version}`))),
     h(".page", {},
-      h("main", { id: "main" }))));
+      // a form that someone is filling in isn't drawn again
+      h("main", { id: "main", oninput: e => e.target.form?.setAttribute("data-touched", ""), onsubmit: e => e.target.removeAttribute("data-touched") }))));
 }
 async function count() {
   const { n } = await api("GET", "pending").catch(() => ({ n: 0 }));
@@ -89,7 +95,7 @@ async function show() {
   if (!$("#main")) return;
   clearInterval(poll);
   const mine = ++turn, [page, arg] = (location.hash.slice(1) || "home").split("/");
-  const here = page === "indexers" ? "#indexers/" + (NZB[arg] ? arg : "torrent") : page === "series" ? "#settings" : "#" + page;
+  const here = page === "indexers" ? "#indexers/" + (NZB[arg] ? arg : "torrent") : page === "series" || page === "films" ? "#settings" : "#" + page;
   for (const a of document.querySelectorAll("nav a")) a.hash === here ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
   $(".side nav").classList.remove("open"); $(".more").setAttribute("aria-expanded", "false"); $(".more").classList.toggle("chosen", EXTRA.includes(here.slice(1).split("/")[0]));
   count();
@@ -97,7 +103,7 @@ async function show() {
     try {
       const out = await (views[page] ?? views.home)(arg && decodeURIComponent(arg));
       if (mine !== turn) return;
-      if (!first && ($("dialog[open], #main details[open]") || $("#main").contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName))) return;
+      if (!first && ($("dialog[open], #main details[open]") || $("#main").contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName) || $("#main form[data-touched]"))) return;
       $("#main").replaceChildren(...[out].flat(9).filter(Boolean));
     } catch (e) {
       if (mine !== turn) return;
@@ -107,7 +113,7 @@ async function show() {
   };
   $("#main").replaceChildren(h("p.dim", { role: "status" }, T("Loading")));
   await fresh(true);
-  const every = { home: 15000, downloads: 4000, torrents: 3000, nzb: 2000, series: 4000, requests: 30000 }[page];
+  const every = { home: 15000, downloads: 4000, torrents: 3000, nzb: 2000, series: 4000, films: 4000, requests: 30000 }[page];
   if (every && mine === turn) poll = setInterval(() => { if (!document.hidden) { fresh(false); if (page !== "downloads") count(); } }, every);
 }
 
@@ -237,22 +243,7 @@ const views = {
     const quality = h("select", { onchange: async e => { try { await api("PUT", "series", { profile: +e.target.value }); toast(T("Quality saved.")); } catch (x) { lost(x); } } }, s.profiles.map(p => h("option", { value: p.id, selected: p.id === s.profile }, p.name)));
     const hours = h("input", { type: "number", min: 1, max: 720, step: 1, required: true, value: s.stalled });
     const days = h("input", { type: "number", min: 1, max: 365, step: 1, required: true, value: s.share_days });
-    const WISH = { quality: [T("Best picture"), T("The highest quality that the profile allows")], both: [T("Dutch and English subtitles"), T("Both in one release")], dutch: [T("Dutch subtitles"), T("As far as the indexer or the name tells")],
-      other: [T("Not only other languages"), T("Avoids releases with only Danish subtitles, for example")], season: [T("Season in one piece"), T("What is above this can be a reason to take separate episodes")],
-      english: [T("English subtitles"), T("As far as the indexer or the name tells")] };
-    const wishes = h("ol.list.order"), reset = h("button", { onclick: () => reorder(s.standard_order) }, T("Standard order"));
-    const reorder = async (order, at) => {
-      try { await api("PUT", "series", { order }); s.order = order; drawWishes(); toast(T("Order saved.")); if (at) { const li = wishes.children[order.indexOf(at[0])]; (li.querySelector(`[data-by="${at[1]}"]:not(:disabled)`) ?? li.querySelector("button:not(:disabled)")).focus(); } }
-      catch (x) { lost(x); }
-    };
-    const drawWishes = () => {
-      reset.disabled = s.order.join() === s.standard_order.join();
-      wishes.replaceChildren(...s.order.map((k, i) => {
-        const move = (by, sign, label) => h("button", { "data-by": by, "aria-label": label, title: label, disabled: !s.order[i + by], onclick: () => { const o = [...s.order]; [o[i], o[i + by]] = [o[i + by], o[i]]; reorder(o, [k, by]); } }, sign);
-        return h("li", {}, h("span.num.dim", {}, i + 1), h(".grow", {}, h("strong", {}, WISH[k][0]), h("p.dim.small", {}, WISH[k][1])), move(-1, "↑", T`Move ${WISH[k][0]} up`), move(1, "↓", T`Move ${WISH[k][0]} down`));
-      }));
-    };
-    drawWishes();
+    const { wishes, reset } = ranking("series", s);
     const state = { on: ["on", T("Thuisbios does your series"), T("It looks for new episodes every 15 minutes and files them in your series folder.")],
       trial: ["waiting", T("Trial: Sonarr works, Thuisbios watches"), T("Thuisbios chooses what it would download and compares that with Sonarr. It doesn't download or change anything.")],
       off: ["idle", s.sonarr_known ? T("Sonarr does your series") : T("Not in use"), s.sonarr_known ? T("Copy your list first, then start a trial.") : T("Switch to Thuisbios to follow series here.")] }[s.mode];
@@ -265,8 +256,7 @@ const views = {
         s.mode === "trial" && !all && h("p.small", {}, T("This fills up as Sonarr finds new episodes. That can take a few days."))),
       !s.folder && h("section", {}, h("h2", {}, T("Your series folder is missing")), h("p", {}, T("Add this line under volumes in your compose file, with the folder that Sonarr uses now in front.")), h("code.link", {}, "- /mnt/user/YOUR-SERIES-FOLDER:/series")),
       !s.indexers && h("section", {}, h("p.note", {}, T("There is no indexer to search yet. Add one under Indexers."))),
-      s.stuck.length > 0 && h("section", {}, h("h2", {}, T("Downloaded, but not filed yet")), h("p.dim", {}, T("Thuisbios tries again every half hour.")), h("ul.list", {}, s.stuck.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.title), h("p.small", {}, x.release), h("p.small.bad", {}, S(x.problem))),
-        h(".row", {}, h("button", { onclick: act(async () => { await api("POST", "series/stuck/" + x.id); show(); }) }, T("Try again")), h("button", { onclick: act(async () => { await api("POST", `queue/series/${x.id}/drop`, { retry: true }); show(); }, T("Looking for another one.")) }, T("Find another"))))))),
+      stuck("series", s.stuck),
       s.doubles.length > 0 && h("section", {}, h(".row.apart", {}, h("h2", {}, T("Double episodes")), h("button", { onclick: () => toBin(s.doubles) }, T("Move all to the bin"))),
         h("p.dim", {}, T`Thuisbios uses another file for ${s.doubles.length === 1 ? T("this episode") : T("these episodes")}. The extra files take up ${size(s.doubles.reduce((n, x) => n + x.size, 0))}. Check the names first: a special version you want to keep can be in here too.`),
         h("details", {}, h("summary", {}, one(s.doubles.length, "extra file")), h("ul.list", {}, s.doubles.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.title), h("p.small", {}, T`Extra: ${x.path.split("/").pop()} (${size(x.size)})`), h("p.small.dim", {}, T`In use: ${x.keep.split("/").pop()}`)), h("button", { onclick: () => toBin([x]) }, T("Move to the bin"))))))),
@@ -278,16 +268,83 @@ const views = {
       h("section", {}, h(".row.apart", {}, h("h2", {}, T("Order of preferences")), reset), h("p.dim", {}, T("The first line counts most. The next one only decides between releases that are equal in everything above it. This is for new downloads: nothing is replaced only for its subtitles.")), wishes),
       h("section", {}, h("h2", {}, T("Cleaning up torrents")), h("p.dim", {}, T("Only for torrents that Thuisbios chose itself. If nothing comes in for this many hours, it deletes the torrent and looks for another one. After filing, a torrent is shared until it reaches your ratio, or for at most this many days. Then its files are deleted. Your library keeps its own copy.")),
         h("form.row.filters", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "series", { stalled: +hours.value, share_days: +days.value }); toast(T("Limits saved.")); } catch (x) { lost(x); } } }, h("label", {}, T("Hours without progress"), hours), h("label", {}, T("Days to share at most"), days), h("button", {}, T("Save limits")))),
-      h("section", {}, h("h2", {}, T("What happened")), s.log.length ? h("ul.list", {}, s.log.map(x => h("li", {}, h(".grow", {}, h("strong", {}, [x.series, S(x.what)].filter(Boolean).join(": ")), x.tries ? h("details.small", {}, h("summary", {}, T("Show each try")), x.tries.map(t => h("p.dim.small", {}, S(t)))) : h("p.dim.small", {}, S(x.detail))), h("span.dim.small.num", {}, date(x.created * 1000, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))))) : h("p.dim", {}, T("Nothing yet."))),
+      happened(s.log),
       h("section", {}, h("p.dim.small", {}, T("Episode data comes from "), h("a", { href: "https://www.tvmaze.com", target: "_blank", rel: "noreferrer" }, "TVmaze"), T(" (CC BY-SA 4.0), scene numbering from "), h("a", { href: "https://thexem.info", target: "_blank", rel: "noreferrer" }, "TheXEM"), "."))];
+  },
+  async films() {
+    const s = await api("GET", "films"), c = s.copying, busy = !!c && !c.ended, all = s.compared.same + s.compared.other + s.compared.only, ready = s.folder && s.key && !busy;
+    const put = async (body, text) => { try { await api("PUT", "films", body); toast(text); return true; } catch (x) { lost(x); } };
+    const go = (m, text) => async () => { await api("PUT", "films", { mode: m }); show(); return text; };
+    const over = () => sure(T("Let Thuisbios do all your films?"), s.radarr_known ? T("The films from Radarr come along, and nothing you have is downloaded again. Stop the Radarr container right after this, otherwise both download the same films. If you use NZBGet only for films, it can stop as well. You can go back at any time.") : T("Thuisbios looks for the films you add and files them in your films folder."), T("Switch to Thuisbios"), go("on"));
+    const stop = () => sure(s.mode === "on" ? T("Go back to Radarr?") : T("Stop the trial?"), T("Radarr has to be running for this. Films that are only in Thuisbios aren't shown or looked for until you start again. Their files stay where they are."), s.mode === "on" ? T("Go back to Radarr") : T("Stop trial"), go("off"));
+    const trial = () => sure(T("Start the trial?"), T("From now on Thuisbios downloads the films you add here. Radarr keeps the films it has, and doesn't get new ones from Thuisbios."), T("Start trial"), go("trial", T("The trial has started.")));
+    const copy = act(async () => { await api("POST", "films/copy"); show(); });
+    const quality = h("select", { onchange: e => put({ profile: +e.target.value }, T("Quality saved.")) }, s.profiles.map(p => h("option", { value: p.id, selected: p.id === s.profile }, p.name)));
+    const key = h("input", { type: "password", autocomplete: "off", required: true, minLength: 20, placeholder: s.key ? T("Saved") : "" }), check = h("button", { class: s.key ? "" : "main" }, T("Test and save"));
+    const { wishes, reset } = ranking("films", s);
+    const NAMES = { sd: "SD", 720: "720p", 1080: "1080p", 2160: "4K" };
+    const sizes = Object.fromEntries(["sd", "720", "1080", "2160"].map(k => {
+      const input = h("input", { type: "number", min: .2, max: 200, step: "any", required: true, value: s.sizes[k], oninput: () => tell() }), hint = h("span.dim.small.num"), tell = () => { hint.textContent = input.value ? T`${(input.value * 2.5).toLocaleString(locale, { maximumFractionDigits: 1 })} GB for a film of 2.5 hours` : ""; };
+      tell(); return [k, { input, hint, tell }];
+    }));
+    const standard = h("button", { type: "button", onclick: () => { for (const [k, x] of Object.entries(sizes)) { x.input.value = s.standard_sizes[k]; x.tell(); } sizes.sd.input.form.requestSubmit(); } }, T("Standard sizes"));
+    const state = { on: ["on", T("Thuisbios does your films"), T("It looks for new releases every 15 minutes and files them in your films folder.")],
+      trial: ["on", T("Trial: Thuisbios does new films, Radarr keeps its own"), T("What you add here, Thuisbios downloads itself. For the films in Radarr it only notes what it would have chosen.")],
+      off: ["idle", s.radarr_known ? T("Radarr does your films") : T("Not in use"), s.radarr_known ? T("Copy your list first, then start a trial.") : T("Switch to Thuisbios to have films here.")] }[s.mode];
+    return [back(), h("h1", {}, TITLES.films),
+      h(".vpn", { class: state[0] }, h(".row.apart", {}, h("div", {}, h("h2", {}, state[1]), h("p", {}, state[2])),
+          h(".row", {}, s.mode === "off" ? s.radarr_known && h("button", { class: s.copied ? "main" : "", disabled: !ready || !s.copied, onclick: trial }, T("Start trial")) : h("button", { onclick: stop }, s.mode === "on" ? T("Go back to Radarr") : T("Stop trial")),
+            s.mode !== "on" && h("button", { class: s.mode === "trial" || !s.radarr_known ? "main" : "", disabled: !ready, onclick: over }, T("Switch to Thuisbios")))),
+        s.mode === "on" && s.radarr && h("p.bad", {}, T("Radarr is still running. Stop its container, otherwise both download the same films.")),
+        s.mode === "trial" && h("dl.facts", {}, [[T("Same choice"), s.compared.same], [T("Another choice"), s.compared.other], [T("Only Radarr took it"), s.compared.only]].map(([k, v]) => h("div", {}, h("dt", {}, k), h("dd.num", {}, v)))),
+        s.mode === "trial" && !all && h("p.small", {}, T("This fills up as Radarr downloads films. That can take a while."))),
+      !s.folder && h("section", {}, h("h2", {}, T("Your films folder is missing")), h("p", {}, T("Add this line under volumes in your compose file, with the folder that Radarr uses now in front.")), h("code.link", {}, "- /mnt/user/YOUR-FILMS-FOLDER:/films")),
+      h("section", {}, h("h2", {}, T("TMDB key")), h("p.dim", {}, T("The film data comes from TMDB. A key is free with an account there. The API key and the read access token both work. "), h("a", { href: "https://www.themoviedb.org/settings/api", target: "_blank", rel: "noreferrer" }, T("Open TMDB"))),
+        h("form.row.filters", { onsubmit: async e => { e.preventDefault(); check.disabled = true; if (await put({ tmdb_key: key.value.trim() }, T("Key works and is saved."))) show(); check.disabled = false; } }, h("label", {}, T("API key"), key), check, h("span", { class: s.key ? "good" : "dim" }, s.key ? T("Connected") : T("Not connected")))),
+      !s.indexers && h("section", {}, h("p.note", {}, T("There is no indexer to search yet. Add one under Indexers."))),
+      stuck("films", s.stuck),
+      h("section", {}, h(".row.apart", {}, h("h2", {}, T`${one(s.own, "film")} in Thuisbios`), s.radarr_known && s.mode !== "on" && h("button", { class: s.mode === "off" && !s.copied ? "main" : "", disabled: !ready, onclick: copy }, s.copied ? T("Copy new ones from Radarr") : T("Copy list from Radarr"))),
+        s.copied > 0 && h("p", {}, T`${one(s.copied, "film")} copied from Radarr, which still takes care of them.`),
+        busy ? h("p", { role: "status" }, T`Copying ${c.at} of ${c.total}. You can leave this page.`) : s.radarr_known && s.mode !== "on" && h("p.dim", {}, T("Copying only reads from Radarr. Nothing there changes.")),
+        c?.skipped.length > 0 && h("details", {}, h("summary", {}, T`${c.skipped.length} not copied`), h("ul.list", {}, c.skipped.map(x => h("li", {}, S(x))))),
+        s.warnings.length > 0 && h("details", {}, h("summary", {}, T`${s.warnings.length} with a warning`), h("ul.list", {}, s.warnings.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.title), h("p.small.dim", {}, S(x.warning))))))),
+        h(".row.filters", {}, h("label", {}, T("Quality for new films"), quality))),
+      h("section", {}, h(".row.apart", {}, h("h2", {}, T("Order of preferences")), reset), h("p.dim", {}, T("The first line counts most. The next one only decides between releases that are equal in everything above it. This is for new downloads: nothing is replaced only for its subtitles.")), wishes),
+      h("section", {}, h(".row.apart", {}, h("h2", {}, T("Largest size")), standard), h("p.dim", {}, T("In GB for each hour of film. Larger releases aren't picked by themselves. You can still choose them in a manual search.")),
+        h("form.row.filters", { onsubmit: async e => { e.preventDefault(); await put({ sizes: Object.fromEntries(Object.entries(sizes).map(([k, x]) => [k, +x.input.value])) }, T("Sizes saved.")); } }, Object.entries(sizes).map(([k, x]) => h("label", {}, NAMES[k], x.input, x.hint)), h("button", {}, T("Save sizes")))),
+      happened(s.log),
+      h("section.credit", {}, h("img", { src: "/app/tmdb.svg", alt: "TMDB", width: "7rem" }), h("p.dim.small", {}, "This product uses the TMDB API but is not endorsed or certified by TMDB."))];
   },
   settings(part) {
     if (parts[part]) return parts[part]();
     return [h("h1", {}, T("Settings")), h("nav.menu", { "aria-label": T("Settings") }, Object.entries(SETTINGS).map(([k, [name, about]]) =>
-      h("a", { href: k === "series" ? "#series" : "#settings/" + k }, h("strong", {}, name), h("span.dim.small", {}, about))))];
+      h("a", { href: k === "series" || k === "films" ? "#" + k : "#settings/" + k }, h("strong", {}, name), h("span.dim.small", {}, about))))];
   },
 };
 
+// The parts that the pages about series and films share
+const WISH = { quality: [T("Best picture"), T("The highest quality that the profile allows")], both: [T("Dutch and English subtitles"), T("Both in one release")], dutch: [T("Dutch subtitles"), T("As far as the indexer or the name tells")],
+  other: [T("Not only other languages"), T("Avoids releases with only Danish subtitles, for example")], season: [T("Season in one piece"), T("What is above this can be a reason to take separate episodes")],
+  english: [T("English subtitles"), T("As far as the indexer or the name tells")] };
+function ranking(path, s) {
+  const wishes = h("ol.list.order"), reset = h("button", { onclick: () => reorder(s.standard_order) }, T("Standard order"));
+  const reorder = async (order, at) => {
+    try { await api("PUT", path, { order }); s.order = order; draw(); toast(T("Order saved.")); if (at) { const li = wishes.children[order.indexOf(at[0])]; (li.querySelector(`[data-by="${at[1]}"]:not(:disabled)`) ?? li.querySelector("button:not(:disabled)")).focus(); } }
+    catch (x) { lost(x); }
+  };
+  const draw = () => {
+    reset.disabled = s.order.join() === s.standard_order.join();
+    wishes.replaceChildren(...s.order.map((k, i) => {
+      const move = (by, sign, label) => h("button", { "data-by": by, "aria-label": label, title: label, disabled: !s.order[i + by], onclick: () => { const o = [...s.order]; [o[i], o[i + by]] = [o[i + by], o[i]]; reorder(o, [k, by]); } }, sign);
+      return h("li", {}, h("span.num.dim", {}, i + 1), h(".grow", {}, h("strong", {}, WISH[k][0]), h("p.dim.small", {}, WISH[k][1])), move(-1, "↑", T`Move ${WISH[k][0]} up`), move(1, "↓", T`Move ${WISH[k][0]} down`));
+    }));
+  };
+  draw();
+  return { wishes, reset };
+}
+const happened = log => h("section", {}, h("h2", {}, T("What happened")), log.length ? h("ul.list", {}, log.map(x => h("li", {}, h(".grow", {}, h("strong", {}, [x.series, S(x.what)].filter(Boolean).join(": ")), x.tries ? h("details.small", {}, h("summary", {}, T("Show each try")), x.tries.map(t => h("p.dim.small", {}, S(t)))) : h("p.dim.small", {}, S(x.detail))), h("span.dim.small.num", {}, date(x.created * 1000, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))))) : h("p.dim", {}, T("Nothing yet.")));
+const stuck = (path, list) => list.length > 0 && h("section", {}, h("h2", {}, T("Downloaded, but not filed yet")), h("p.dim", {}, T("Thuisbios tries again every half hour.")), h("ul.list", {}, list.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.title), h("p.small", {}, x.release), h("p.small.bad", {}, S(x.problem))),
+        h(".row", {}, h("button", { onclick: act(async () => { await api("POST", `${path}/stuck/${x.id}`); show(); }) }, T("Try again")), h("button", { onclick: act(async () => { await api("POST", `queue/${path === "films" ? "film" : "series"}/${x.id}/drop`, { retry: true }); show(); }, T("Looking for another one.")) }, T("Find another")))))));
 const back = () => h("a.back", { href: "#settings" }, T("Settings"));
 const heading = part => [back(), h("h1", {}, SETTINGS[part][0])];
 const parts = {
@@ -295,17 +352,18 @@ const parts = {
     const box = h("div");
     // filled again in place, so that you stay where you are in a long list
     const fill = async () => {
-      const { rows, clears } = await api("GET", "bin"), total = size(rows.reduce((n, x) => n + x.size, 0));
+      const { rows } = await api("GET", "bin"), total = size(rows.reduce((n, x) => n + x.size, 0));
       const wipe = (list, title, text, label) => sure(title, text, label, async () => {
-        try { const { deleted } = await api("POST", "bin/delete", { paths: list.map(x => x.path) }); return T`${one(deleted, "file")} deleted.`; } finally { await fill().catch(lost); }
+        let deleted = 0;
+        try { for (const kind of new Set(list.map(x => x.kind))) deleted += (await api("POST", "bin/delete", { kind, paths: list.filter(x => x.kind === kind).map(x => x.path) })).deleted; return T`${one(deleted, "file")} deleted.`; } finally { await fill().catch(lost); }
       });
       box.replaceChildren(h("div", {}, h(".row.apart", {}, h("h1", {}, SETTINGS.bin[0]), rows.length > 0 && h("button.danger", { onclick: () =>
         wipe(rows, T("Empty the bin?"), T`This deletes ${one(rows.length, "file")} (${total}) for good. This can't be undone.`, T("Empty bin")) }, T("Empty bin"))),
-        h("section", {}, h("p.dim", {}, T("Series files that were replaced or removed. Films are not in here: Radarr takes care of those."), clears && " " + T("After 30 days a file is deleted by itself.")),
+        h("section", {}, h("p.dim", {}, T("Files that were replaced or removed. Series stay here for 30 days and films for 7, and are then deleted by themselves. What Radarr or Sonarr removes is not in here.")),
           rows.length ? [h("p.num", {}, T`${one(rows.length, "file")}, ${total}`), h("ul.list", {}, rows.map(x => {
             const name = x.path.split("/").pop();
-            return h("li", {}, h(".grow", {}, h("strong.name", {}, name), h("p.dim.small.num", {}, [size(x.size), x.subtitles > 0 && T`with ${one(x.subtitles, "subtitle")}`].filter(Boolean).join(", ")),
-                h("p.dim.small.num", {}, clears ? T`Will be deleted on ${date(x.until * 1000)}` : T`In the bin since ${date(x.since * 1000)}`)),
+            return h("li", {}, h(".grow", {}, h("strong.name", {}, name), h("p.dim.small.num", {}, [KIND[x.kind], size(x.size), x.subtitles > 0 && T`with ${one(x.subtitles, "subtitle")}`].filter(Boolean).join(", ")),
+                h("p.dim.small.num", {}, x.clears ? T`Will be deleted on ${date(x.until * 1000)}` : T`In the bin since ${date(x.since * 1000)}`)),
               h("button.danger", { "aria-label": T`Delete ${name}`, onclick: () => wipe([x], T("Delete this file?"), T`${name} is deleted for good. This can't be undone.`, T("Delete")) }, T("Delete")));
           }))] : h("p", {}, T("The bin is empty.")))));
     };
@@ -315,6 +373,10 @@ const parts = {
   async apps() {
     const list = await api("GET", "connections");
     return [heading("apps"), h("section", {}, h("p.dim", {}, T("In Sonarr, Radarr, Prowlarr and Bazarr the API key is under Settings, General.")), await Promise.all(list.map(connection)))];
+  },
+  async players() {
+    const list = await api("GET", "players");
+    return [heading("players"), h("section", {}, h("p.dim", {}, T("When Thuisbios has filed something, it asks your player to look at its folders. This works for what Thuisbios does itself.")), list.map(playerForm))];
   },
   async usenet() {
     const [news, idx] = await Promise.all([api("GET", "nzb/servers"), api("GET", "indexers")]);
@@ -611,9 +673,8 @@ async function peek(r) {
     const eps = t.episodes.filter(e => e.season === s.number).sort((a, b) => b.number - a.number), name = [s.number ? T`Season ${s.number}` : T("Specials"), h("span.dim.num", {}, `  ${one(s.total, "episode")}`)];
     return eps.length ? h("details", {}, h("summary", {}, name), h("ul.eps", {}, eps.map(e => h("li", {}, h("span.num.dim", {}, e.number), h("span", {}, e.title, e.date && h("span.small.dim", {}, `  ${date(e.date)}`)))))) : h("p", {}, name);
   };
-  const film = { cinema: T("In cinemas"), digital: T("Digital release"), disc: T("Disc release") };
   const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.year, r.kind === "series" && SCOPE[r.scope]].filter(Boolean).join(", ")), stateOf(r.progress))), h("p", {}, t.overview),
-    Object.entries(t.dates).map(([k, v]) => h("p.small", {}, `${film[k]}: ${date(v)}`)),
+    dates(t),
     t.app && h("p.note", {}, already(t)),
     r.status === "pending" && !t.app && h("p.dim.small", {}, T("Approving adds it to the library and starts the search. After that you can also search by hand here.")),
     h(".row", {}, t.app ? r.status === "pending" && h("button", { onclick: () => { d.close(); decide(r); } }, T("More options")) : r.status === "pending" ? [h("button.main", { onclick: act(async () => { try { await api("POST", `requests/${r.id}/approve`, {}); } finally { show(); } d.close(); await peek(r); }, T`${r.title} approved.`) }, T("Approve")),
@@ -621,11 +682,14 @@ async function peek(r) {
       h("button", { onclick: () => d.close() }, T("Close"))),
     h("div", {}, [...t.seasons].sort((a, b) => (b.number || -1) - (a.number || -1)).map(season))));
 }
-async function placement(kind) {
-  const o = await api("GET", "options/" + kind);
+// Where a new title goes. What only films of our own have, the moment and the edition, is for adding it yourself.
+async function placement(kind, own) {
+  const o = await api("GET", "options/" + kind), pick = (all, now) => h("select", {}, Object.entries(all).map(([k, l]) => h("option", { value: k, selected: k === now }, l)));
   const profile = h("select", {}, o.profiles.map(p => h("option", { value: p.id, selected: p.id === o.profile }, p.name)));
   const folder = h("select", {}, o.folders.map(f => h("option", { value: f.path, selected: f.path === o.folder }, f.free ? T`${f.path} (${size(f.free)} free)` : f.path)));
-  return { fields: [h("label", {}, T("Quality"), profile), h("label", {}, T("Folder"), folder)], value: () => ({ profile: +profile.value || null, folder: folder.value || null }) };
+  const more = own && o.starts && { start: pick(START, "digital"), edition: pick(EDITION, "") };
+  return { built_in: !!o.starts, fields: [h("label", {}, T("Quality"), profile), !o.starts && h("label", {}, T("Folder"), folder), more && [h("label", {}, T("Start looking"), more.start), h("label", {}, T("Edition"), more.edition)]].flat().filter(Boolean),
+    value: () => ({ profile: +profile.value || null, folder: folder.value || null, ...(more && { start: more.start.value, edition: more.edition.value }) }) };
 }
 const scopes = v => h("select", {}, Object.entries(SCOPE).map(([k, l]) => h("option", { value: k, selected: k === v }, l)));
 async function decide(r) {
@@ -643,10 +707,11 @@ function there(t) {
   const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, t.year ?? ""), t.state && stateOf(t.state), h("p.small", {}, t.overview))),
     h("p.note", {}, already(t)), h(".row", {}, h("button", { onclick: () => d.close() }, T("Close")))));
 }
+const dates = t => Object.entries(t.dates ?? {}).map(([k, v]) => h("p.small.dim", {}, `${FILM_DATE[k]}: ${date(v)}`));
 async function add(t) {
   try {
-    const p = await placement(t.kind), scope = scopes("all");
-    const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, t.year ?? ""), h("p.small", {}, t.overview))),
+    const p = await placement(t.kind, true), scope = scopes("all");
+    const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, t.year ?? ""), dates(t), h("p.small", {}, t.overview))),
       t.kind === "series" && h("label", {}, T("Seasons"), scope), p.fields,
       h(".row", {}, h("button.main", { onclick: act(async () => { await api("POST", "library/" + t.kind, { ref: t.ref, scope: scope.value, ...p.value() }); d.close(); show(); }, T`${t.title} added. The search has started.`) }, T("Add and search")), h("button", { onclick: () => d.close() }, T("Cancel")))));
   } catch (e) { lost(e); }
@@ -727,6 +792,7 @@ async function previewSeason(id, season, name) {
 async function title(kind, id) {
   let t; try { t = await api("GET", `library/${kind}/${id}`); } catch (e) { return lost(e); }
   const files = h("input", { type: "checkbox" });
+  const choice = (rows, now, body, text) => h("select", { onchange: async e => { try { await api("PUT", `${kind === "film" ? "films" : "series"}/${id}`, body(e.target.value)); toast(text); } catch (x) { lost(x); } } }, rows.map(([k, v]) => h("option", { value: k, selected: k === now }, v)));
   const season = s => {
     const eps = t.episodes.filter(e => e.season === s.number).sort((a, b) => b.number - a.number), subs = new Map(eps.map(e => [e.id, h("div.subs.small.dim")]));
     // reading the files can wake up a disk, so only for a season that someone opens
@@ -745,15 +811,34 @@ async function title(kind, id) {
       h("ul.eps", {}, eps.map(e => h("li", {}, h("span.num.dim", {}, e.number), h("span", {}, e.title, h("span.small", { class: e.have ? "good" : "dim" }, e.have ? T("  In library") : e.date ? `  ${date(e.date)}` : "")),
         h("button.plain", { onclick: () => releases(kind, id, { episode: e.id }, `${t.title} S${s.number}E${e.number}`) }, T("Manual search")), subs.get(e.id)))));
   };
-  const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.year, size(t.size)].filter(Boolean).join(", ")), stateOf(t.busy ? "downloading" : t.state))), h("p", {}, t.overview),
+  const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.year, size(t.size)].filter(Boolean).join(", ")), stateOf(t.busy ? "downloading" : t.state), dates(t))), h("p", {}, t.overview),
     h(".row", {}, h("button.main", { onclick: act(() => api("POST", `library/${kind}/${id}/search`, {}), T("Search started.")) }, kind === "film" ? T("Search now") : T("Search all missing")),
       (kind === "film" || t.own) && h("button", { onclick: () => releases(kind, id, {}, t.title) }, T("Manual search")), h("button", { onclick: () => d.close() }, T("Close"))),
-    t.own && h("label", {}, T("Quality"), h("select", { onchange: async e => { try { await api("PUT", "series/" + id, { profile: +e.target.value }); toast(T("Quality saved.")); } catch (x) { lost(x); } } }, t.own.profiles.map(p => h("option", { value: p.id, selected: p.id === t.own.profile }, p.name)))),
-    t.own && h("label", {}, T("Language"), h("select", { onchange: async e => { try { await api("PUT", "series/" + id, { language: e.target.value }); toast(T("Language saved.")); } catch (x) { lost(x); } } },
-      [["", T`Original version${t.own.language ? ` (${S(t.own.language)})` : ""}`], ...t.own.languages.filter(l => l !== t.own.language).map(l => [l, S(l)]), ["any", T("Any language")]].map(([k, v]) => h("option", { value: k, selected: k === t.own.wanted_language }, v)))),
+    t.own?.warning && h("p.note", {}, S(t.own.warning)),
+    kind === "film" && t.own?.file && h("p.small", {}, T`You have: ${[t.own.file.quality, ...(t.own.file.editions ?? []).map(e => EDITION[e] ?? e)].filter(Boolean).join(", ")}`),
+    t.own && h("label", {}, T("Quality"), choice(t.own.profiles.map(p => [p.id, p.name]), t.own.profile, v => ({ profile: +v }), T("Quality saved."))),
+    t.own && h("label", {}, T("Language"), choice([["", T`Original version${t.own.language ? ` (${S(t.own.language)})` : ""}`], ...t.own.languages.filter(l => l !== t.own.language).map(l => [l, S(l)]), ["any", T("Any language")]], t.own.wanted_language, v => ({ language: v }), T("Language saved."))),
+    t.own?.start && [h("label", {}, T("Start looking"), choice(Object.entries(START), t.own.start, v => ({ start: v }), T("Choice saved."))),
+      !t.own.file && t.own.starts && new Date(t.own.starts) > new Date() && h("p.small.dim", {}, T`Thuisbios starts looking on ${date(t.own.starts)}.`),
+      h("label", {}, T("Edition"), choice(Object.entries(EDITION), t.own.edition, v => ({ edition: v }), T("Choice saved."))),
+      h("p.small.dim", {}, T("If your edition isn't there yet, Thuisbios takes the normal version first and replaces it later."))],
+    t.own?.collection && collection(t.own.collection, () => d.close()),
     kind === "series" && h("div", {}, [...t.seasons].sort((a, b) => (b.number || -1) - (a.number || -1)).map(season)),
-    h("details", {}, h("summary.bad", {}, T("Remove from library")), h("label.tick", {}, files, t.own ? T("Also remove the files. They stay in the bin for 30 days.") : T("Also delete the files. This can't be undone.")),
+    h("details", {}, h("summary.bad", {}, T("Remove from library")), h("label.tick", {}, files, t.own ? kind === "film" ? T("Also remove the files. They stay in the bin for 7 days.") : T("Also remove the files. They stay in the bin for 30 days.") : T("Also delete the files. This can't be undone.")),
       h("button.danger", { onclick: act(async () => { await api("DELETE", `library/${kind}/${id}?files=${files.checked}`); d.close(); show(); }, T`${t.title} removed.`) }, T("Remove")))));
+}
+// The other films of the same collection, asked for when someone opens it
+function collection({ id, title: name }, leave) {
+  const box = h("div", {}, h("p.dim", { role: "status" }, T("Loading")));
+  const fill = async () => {
+    const c = await api("GET", "films/collections/" + id), missing = c.parts.filter(p => !p.id);
+    const put = p => api("POST", "library/film", { ref: p.ref });
+    box.replaceChildren(h("label.tick", {}, h("input", { type: "checkbox", checked: c.follow, onchange: async e => { try { await api("PUT", "films/collections/" + id, { on: e.target.checked }); toast(e.target.checked ? T("New parts are added by themselves.") : T("New parts are no longer added.")); await fill(); } catch (x) { lost(x); e.target.checked = !e.target.checked; } } }), T("Follow this collection: add new parts by themselves")),
+      missing.length > 1 ? h("button", { onclick: act(async () => { try { for (const p of missing) await put(p); } finally { await fill(); } }, T("All added.")) }, T`Add all ${missing.length} missing`) : "",
+      h("ul.list", {}, c.parts.map(p => h("li", {}, h(".grow", {}, h("strong", {}, p.title), h("p.dim.small", {}, p.year ?? T("No date yet"))),
+        p.id ? [stateOf(p.state), h("button.plain", { onclick: () => { leave(); title("film", p.id); } }, T("Open"))] : h("button", { onclick: act(async () => { await put(p); await fill(); }, T`${p.title} added. The search has started.`) }, T("Add"))))));
+  };
+  return h("details", { ontoggle: async e => { if (e.target !== e.currentTarget || !e.target.open) return; try { await fill(); } catch (x) { box.replaceChildren(h("p.note", {}, x.message)); } } }, h("summary", {}, name), box);
 }
 async function releases(kind, id, where, name) {
   const box = h("div", {}, h("p.dim", { role: "status" }, T("Asking all indexers. This can take a minute.")));
@@ -827,13 +912,24 @@ function changePassword() {
   } }, h("h2", {}, T("Change password")), h("input", { hidden: true, autocomplete: "username", value: me.user }), h("label", {}, T("Current password"), current), h("label", {}, T("New password (at least 10 characters)"), fresh), h("label", {}, T("New password again"), again), error,
     h(".row", {}, go, h("button", { type: "button", onclick: () => d.close() }, T("Cancel")))));
 }
+function playerForm(p) {
+  const url = h("input", { required: true, value: p.url, placeholder: `http://192.168.1.10:${p.id === "plex" ? 32400 : 8096}` }), key = h("input", { type: "password", autocomplete: "off", required: !p.on, placeholder: p.on ? T("Saved") : "" }), go = h("button", { class: p.on ? "" : "main" }, p.on ? T("Save and test") : T("Connect"));
+  return h(".conn", {}, h(".row.apart", {}, h("h3", {}, p.label), h("span", { class: p.on ? "good" : "dim" }, p.on ? T("Connected") : T("Not connected"))),
+    h("p.dim.small", {}, p.id === "plex" ? T("You need your Plex token. Plex explains where to find it: ") : T("Make an API key in Jellyfin under Dashboard, API keys."), p.id === "plex" && h("a", { href: "https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/", target: "_blank", rel: "noreferrer" }, "support.plex.tv")),
+    h("form", { onsubmit: async e => {
+      e.preventDefault(); go.disabled = true;
+      try { const { libraries } = await api("PUT", "players/" + p.id, { url: url.value.trim(), api_key: key.value.trim() }); toast(T`${p.label} works and is saved. It has ${one(libraries, "library", "libraries")} with films or series.`); show(); }
+      catch (x) { lost(x); go.disabled = false; }
+    } }, h("label", {}, T("Address"), url), h("label", {}, p.id === "plex" ? T("Plex token") : T("API key"), key),
+      h(".row", {}, go, p.on && h("button.plain", { type: "button", onclick: () => sure(T`Disconnect ${p.label}?`, T`${p.label} itself keeps running and nothing in it changes.`, T("Disconnect"), async () => { await api("DELETE", "players/" + p.id); show(); }) }, T("Disconnect")))));
+}
 async function connection(c) {
   const eng = c.engines.find(e => e.id === c.config.engine) ?? c.engines[0], on = !!c.config.url;
   const example = { series: 8989, film: 7878, indexers: 9696, downloader: 6789, subtitles: 6767 }[c.role];
   const f = { url: h("input", { required: true, value: c.config.url ?? "", placeholder: `http://192.168.1.10:${example}` }) };
   for (const n of eng.needs.slice(1)) f[n] = h("input", { type: n === "username" ? "text" : "password", autocomplete: "off", value: c.config[n] ?? "", placeholder: c.saved.includes(n) ? T("Saved") : "" });
   let place;
-  if (on && (c.role === "series" || c.role === "film")) place = await placement(c.role).catch(() => null);
+  if (on && (c.role === "series" || c.role === "film")) place = await placement(c.role).then(p => p.built_in ? null : p, () => null);
   const go = h("button", { class: on ? "" : "main" }, on ? T("Save and test") : T("Connect"));
   return h(".conn", {}, h(".row.apart", {}, h("h3", {}, eng.label), h("span", { class: on ? "good" : "dim" }, on ? T("Connected") : T("Not connected"))),
     h("form", { onsubmit: async e => {

@@ -23,7 +23,7 @@ from server.hub import Hub
 from server.phoneapp import lock
 from server.series.align import invented
 from server.store import Store, digest
-from tests.fakes import KEY, PORTS
+from tests.fakes import KEY, PORTS, TMDB_KEY
 from tests.news import News, certificate, post
 from tests.test_subtitles import srt
 
@@ -42,11 +42,11 @@ def log(name):
 
 @pytest.fixture(scope="module")
 def world(tmp_path_factory):
-    news, downloads, series = (tmp_path_factory.mktemp(n) for n in ("news", "downloads", "series"))
+    news, downloads, series, films = (tmp_path_factory.mktemp(n) for n in ("news", "downloads", "series", "films"))
     guide = f"http://127.0.0.1:{PORTS['guide']}"
     env = os.environ | {"CONFIG_DIR": str(tmp_path_factory.mktemp("config")), "OWNER_PORT": "28700", "FRIENDS_PORT": "28701", "APP_FILE": str(tmp_path_factory.mktemp("app") / "app.bin"), "DOWNLOADS": str(downloads),
                         "SSL_CERT_FILE": str(certificate(news)), "NEWS": str(news),
-                        "SERIES_DIR": str(series), "TVMAZE_URL": guide, "XEM_URL": guide + "/map", "IP_CHECK": f"http://127.0.0.1:{PORTS['prowlarr']}/_ip", "DUCKDNS_URL": f"http://127.0.0.1:{PORTS['prowlarr']}/_duck",
+                        "SERIES_DIR": str(series), "FILMS_DIR": str(films), "TMDB_URL": guide + "/tmdb", "TMDB_IMAGES": guide + "/images", "TVMAZE_URL": guide, "XEM_URL": guide + "/map", "IP_CHECK": f"http://127.0.0.1:{PORTS['prowlarr']}/_ip", "DUCKDNS_URL": f"http://127.0.0.1:{PORTS['prowlarr']}/_duck",
                         "SITE_LISTS": f"http://127.0.0.1:1/x http://127.0.0.1:{PORTS['prowlarr']}/_sites.zip"}
     root = Path(__file__).parent.parent
     procs = [subprocess.Popen([sys.executable, "-m", m], cwd=root, env=env) for m in ("tests.fakes", "server")]
@@ -569,7 +569,7 @@ def test_series_without_sonarr(owner, world):
     extra.rename(old)
     assert client(OWNER).get("/api/bin").status_code == client(OWNER).post("/api/bin/delete", json={"paths": ["x"]}).status_code == 401
     got = owner.get("/api/bin").json()
-    assert got["clears"] and [(x["path"], x["size"]) for x in got["rows"]] == [("2026-01-01/Polder/Old.mkv", 1000)]
+    assert all(x["clears"] for x in got["rows"]) and [(x["path"], x["size"]) for x in got["rows"]] == [("2026-01-01/Polder/Old.mkv", 1000)]
     assert owner.post("/api/bin/delete", json={"paths": [str(have.relative_to(root))]}).json() == {"deleted": 0} and have.exists()
     assert owner.post("/api/bin/delete", json={"paths": [got["rows"][0]["path"]]}).json() == {"deleted": 1} and not old.exists()
     assert owner.get("/api/bin").json()["rows"] == [] and "deleted from the bin" in owner.get("/api/log?test=false").text
@@ -668,6 +668,73 @@ def test_sonarr_that_does_not_answer(tmp_path):
         store.run("DELETE FROM settings WHERE key='connection.series'")
         assert await down.add("series", "tvdb:2", "all", None, None) == 9       # Sonarr was disconnected
     asyncio.run(look())
+
+
+def test_films_without_radarr(owner, world):
+    root = Path(world["FILMS_DIR"])
+    state = lambda: owner.get("/api/films").json()
+    put = lambda **kw: owner.put("/api/films", json=kw)
+    if not owner.get("/api/library/film").is_success:
+        owner.put("/api/connections/film", json={"engine": "radarr", "url": f"127.0.0.1:{PORTS['radarr']}", "api_key": KEY})
+    s = state()
+    assert (s["mode"], s["folder"], s["key"], s["radarr"], s["own"], s["copied"]) == ("off", True, False, True, 0, 0)
+    # nothing starts without a key, and only a key that works is kept
+    assert "TMDB key" in put(mode="trial").json()["detail"] and "TMDB key" in owner.post("/api/films/copy").json()["detail"]
+    assert "doesn't accept this key" in put(tmdb_key="wrong" * 6).json()["detail"] and not state()["key"]
+    assert put(tmdb_key=TMDB_KEY).status_code == 200 and state()["key"] and TMDB_KEY not in owner.get("/api/films").text
+    before = owner.get("/api/library/film").json()
+    assert "another folder" in owner.post("/api/films/copy").json()["detail"]
+    for name in ("The Long Low Tide (2018)", "Copper Sky (2011)"):
+        (root / name).mkdir()
+        (root / name / f"{name} Bluray-1080p.mkv").write_bytes(b"x" * 1000)
+    calls = len(log("radarr"))
+    assert owner.post("/api/films/copy").status_code == 200
+    for _ in range(150):
+        if (s := state())["copying"]["ended"]:
+            break
+        time.sleep(.2)
+    assert s["copying"]["copied"] == s["copied"] == len(before) and not s["copying"]["skipped"], s
+    assert owner.get("/api/library/film").json() == before
+    # the trial: Radarr keeps its films, and what is new is ours
+    assert put(mode="trial").status_code == 200
+    assert {t["title"] for t in owner.get("/api/library/film").json()} == {t["title"] for t in before}
+    found = owner.get("/api/search?q=tid").json()["film"]["data"]
+    ours = next(t for t in found if t["id"] is None)
+    id = owner.post("/api/library/film", json={"ref": ours["ref"], "start": "cinema", "edition": "extended"}).json()["id"]
+    assert id >= 1_000_000_000 and "already" in owner.post("/api/library/film", json={"ref": ours["ref"]}).json()["detail"]
+    theirs = before[0]
+    assert "already" in owner.post("/api/library/film", json={"ref": theirs["ref"]}).json()["detail"]
+    t = owner.get(f"/api/library/film/{id}").json()
+    assert (t["own"]["start"], t["own"]["edition"], t["own"]["profile"]) == ("cinema", "extended", 4) and set(t["dates"]) == {"cinema", "digital"}
+    assert t["poster"].startswith("/posters/") and owner.get(t["poster"]).content.startswith(b"\x89PNG") and client(OWNER).get(t["poster"]).status_code == 401
+    assert "own" not in owner.get(f"/api/library/film/{theirs['id']}").json()
+    assert owner.put(f"/api/films/{id}", json={"profile": 6, "start": "now", "edition": ""}).status_code == 200 and owner.put(f"/api/films/{id}", json={"profile": 5}).status_code == 422
+    assert owner.get(f"/api/library/film/{id}").json()["own"]["profile"] == 6
+    c = owner.get(f"/api/films/collections/{t['own']['collection']['id']}").json()
+    assert t["own"]["collection"]["title"] == "Tidal Collection" and len(c["parts"]) == 2 and id in {p["id"] for p in c["parts"]} and not c["follow"]
+    assert owner.put("/api/films/collections/9", json={"on": True}).status_code == 200 and owner.get("/api/films/collections/9").json()["follow"]
+    assert [x for x in log("radarr")[calls:] if x[0] != "COMMAND"] == []             # nothing was changed there
+    # preferences and sizes
+    assert put(order=s["order"][::-1], sizes={"2160": 14}).status_code == 200
+    s = state()
+    assert s["order"] == s["standard_order"][::-1] and s["sizes"]["2160"] == 14 and s["sizes"]["1080"] == 5 and put(sizes={"2160": 0}).status_code == 422
+    # a friend's request, the bin and the players
+    eva = friend(owner, "Eva", auto_approve=True)
+    assert eva.get("/api/films").status_code == 404
+    assert owner.put("/api/players/plex", json={"url": f"127.0.0.1:{PORTS['guide']}/plex", "api_key": "wrong"}).status_code >= 400 and not any(p["on"] for p in owner.get("/api/players").json())
+    assert owner.put("/api/players/plex", json={"url": f"127.0.0.1:{PORTS['guide']}/plex", "api_key": "plex-token"}).json() == {"libraries": 2}
+    assert "plex-token" not in owner.get("/api/players").text and owner.delete("/api/players/plex").status_code == 200
+    old = root / ".huisbios-recycle/2026-01-01/Old (2001)/Old.mkv"
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"x" * 1000)
+    row = next(x for x in owner.get("/api/bin").json()["rows"] if x["kind"] == "film")
+    assert row["clears"] and owner.post("/api/bin/delete", json={"kind": "film", "paths": [row["path"]]}).json() == {"deleted": 1} and not old.exists()
+    # everything to Thuisbios, and back
+    assert put(mode="on").status_code == 200
+    mine = {t["title"]: t for t in owner.get("/api/library/film").json()}
+    assert set(mine) >= {t["title"] for t in before} and all(t["id"] >= 1_000_000_000 for t in mine.values()) and mine["Copper Sky"]["state"] == "available"
+    assert put(mode="off").status_code == 200 and owner.get("/api/library/film").json() == before
+    assert client(OWNER).get("/api/films").status_code == client(OWNER).get("/api/players").status_code == 401
 
 
 def test_calls_exist_in_official_api(owner):
