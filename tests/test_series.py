@@ -529,6 +529,50 @@ async def test_removed_while_it_is_being_filed(w):
 
 
 @run
+async def test_removed_right_after_filing(w):
+    """Filed, but not cleared yet: the folder still goes. Before, it stayed behind empty."""
+    w.browser.rows = [row("Signal.Box.S01E01.1080p.WEB-DL-ONE")]
+    id = await add(w, 1006)
+    video(w.down / "NzbDownloads/TV Downloads/Signal.Box.S01E01.1080p.WEB-DL-ONE", "Signal.Box.S01E01.1080p.WEB-DL-ONE.mkv")
+    w.nzb.jobs["job0"].update(state="done")
+    clear, pressed = w.e.clear_up, []
+
+    async def late():
+        if have(w, id) and not pressed:
+            pressed.append(w.e.removed("usenet", "job0"))
+        await clear()
+    w.e.clear_up = late
+    await round_(w)
+    await round_(w)
+    assert pressed == [True] and set(have(w, id)) == {(1, 1)} and w.nzb.cleaned == ["Signal.Box.S01E01.1080p.WEB-DL-ONE"]
+    assert not w.e.removed("usenet", "job0") and not w.e.removed("usenet", "someone else's") and not w.store.all("SELECT * FROM refused_releases")
+
+
+@run
+async def test_failures_share_a_line(w):
+    e, now = w.e, time.time()
+
+    def says(what, detail, series="Signal Box", ago=0):
+        e.note(series, what, detail)
+        w.store.run("UPDATE series_log SET created=? WHERE id=(SELECT MAX(id) FROM series_log)", now - ago)
+    says("Downloading S01E01", "Old.One from Test", ago=3 * 86400)
+    says("Download failed, looking for another", "Old.One: gone", ago=3 * 86400)
+    says("Filed 1 episode", "Harbor.S01E01", "Harbor")
+    for n in range(300):
+        says(f"Downloading S01E0{1 + n % 2}", f"Tales from: Try {n} from Test")
+        says("Download failed, looking for another", f"Tales from: Try {n}: too much: gone")
+    says("Downloading S01E01", "Good from Test")
+    says("Filed 1 episode", "Good")
+    says("Download failed", "Unknown: gone")
+    rows = e.log()
+    assert [(x["series"], x["what"]) for x in rows] == [
+        ("Signal Box", "Download failed"), ("Signal Box", "Filed 1 episode"), ("Signal Box", "Downloading S01E01"), ("Signal Box", "150 downloads failed for S01E02"),
+        ("Signal Box", "150 downloads failed for S01E01"), ("Harbor", "Filed 1 episode"), ("Signal Box", "Download failed, looking for another"), ("Signal Box", "Downloading S01E01")]
+    assert rows[3]["tries"][0] == "Tales from: Try 299: too much: gone" and len(rows[3]["tries"]) == 150 and "tries" not in rows[-2]
+    assert len(e.log(2)) == 2 and len(w.store.all("SELECT * FROM series_log")) == 606
+
+
+@run
 async def test_torrent_on_the_same_disk_is_not_copied(w):
     title = "Signal.Box.S01E02.1080p.WEB-DL-GRP"
     w.browser.rows = [row(title, protocol="torrent")]
