@@ -572,16 +572,58 @@ async function add(t) {
       h(".row", {}, h("button.main", { onclick: act(async () => { await api("POST", "library/" + t.kind, { ref: t.ref, scope: scope.value, ...p.value() }); d.close(); show(); }, T`${t.title} added. The search has started.`) }, T("Add and search")), h("button", { onclick: () => d.close() }, T("Cancel")))));
   } catch (e) { lost(e); }
 }
+const LANGUAGE = new Intl.DisplayNames(locale, { type: "language" });
+// The subtitles of one episode: Dutch and English first, and a long list of others behind a button
+function subtitles({ built_in, separate }) {
+  const rank = x => /^nl\b/.test(x.language) ? 0 : /^en\b/.test(x.language) ? 1 : x.language ? 2 : 3;
+  const line = (label, list) => {
+    const rows = list.map(x => {
+      const extra = [x.forced && T("forced"), x.hi && T("SDH"), x.image && T("image")].filter(Boolean).join(", ");
+      const name = x.language ? LANGUAGE.of(x.language) : x.name ? T`unknown language, “${x.name}”` : T("unknown language");
+      return { rank: rank(x), text: extra ? `${name} (${extra})` : name };
+    }).sort((a, b) => a.rank - b.rank || a.text.localeCompare(b.text, locale));
+    const names = r => [...new Set(r.map(x => x.text))], all = names(rows), first = names(rows.filter(x => x.rank < 2)), out = h("span", {}, all.join(", "));
+    if (all.length > first.length + 3) out.replaceChildren(first.join(", "), first.length ? " " : "", h("button.plain.others", { onclick: () => out.replaceChildren(all.join(", ")) }, first.length ? T`and ${all.length - first.length} more` : T`${all.length} languages, no Dutch or English`));
+    return h("p", {}, label, out);
+  };
+  if (built_in && !built_in.length && !separate.length) return [h("p", {}, T("No subtitles"))];
+  return [!built_in ? h("p", {}, T("Built-in subtitles can't be read from this file.")) : built_in.length > 0 && line(T("Built in: "), built_in), separate.length > 0 && line(T("Separate file: "), separate)].filter(Boolean);
+}
+const canAlign = v => ["nl", "en"].every(l => [...v.built_in ?? [], ...v.separate].some(x => x.language.split("-")[0] === l && !x.forced && !x.image));
+const DAMAGE = { none: T("Left as it is"), late: T("3.7 seconds late"), far: T("48 seconds early"), speed: T("Other speed (25 instead of 24 frames)"), both: T("Other speed and 12 seconds late"), cut: T("25 seconds cut out halfway"), breaks: T("Three breaks added"), other: T("Subtitle that doesn't belong here") };
+async function alignTest(id, episode, name) {
+  const box = h("div", {}, h("p.dim", { role: "status" }, T("Reading the whole file. This can take a few minutes for a large one.")));
+  const d = modal(h(".stack", {}, h("h2", {}, T("Test subtitle timing")), h("p", {}, name), h("p.dim.small", {}, T("Thuisbios breaks the timing of the Dutch subtitle on purpose, repairs it with the English one and measures the difference with the original. Only in memory: your files stay as they are.")), box, h(".row", {}, h("button", { onclick: () => d.close() }, T("Close")))));
+  try {
+    const r = await api("POST", `library/series/${id}/episode/${episode}/align-test`), sec = x => x.toLocaleString(locale, { maximumFractionDigits: 2 });
+    const from = x => x === "built in" ? T("built in") : x;
+    box.replaceChildren(h("ul.list", {}, r.rows.map(x => {
+      const other = x.damage === "other", ok = other ? !x.sure : x.sure && x.good >= 95;
+      return h("li", {}, h(".grow", {}, h("strong", {}, DAMAGE[x.damage]), h("p.dim.small.num", {}, other ? (x.sure ? T("Was changed, and that is wrong") : T("Recognised and left alone"))
+          : [T`${sec(x.before)} s off, after the repair ${sec(x.after)} s`, T`${x.good}% of the lines within half a second`, !x.sure && T("too unsure to use")].filter(Boolean).join(", "))),
+        h("span", { class: ok ? "good" : "bad" }, ok ? T("Passed") : T("Failed")));
+    })), h("p.dim.small", {}, T`Dutch: ${from(r.dutch)}, ${r.lines[0]} lines. English: ${from(r.english)}, ${r.lines[1]} lines.`));
+  } catch (e) { box.replaceChildren(h("p.note", {}, e.message)); }
+}
 async function title(kind, id) {
   let t; try { t = await api("GET", `library/${kind}/${id}`); } catch (e) { return lost(e); }
   const files = h("input", { type: "checkbox" });
   const season = s => {
-    const eps = t.episodes.filter(e => e.season === s.number).sort((a, b) => b.number - a.number);
-    return h("details", {}, h("summary", {}, s.number ? T`Season ${s.number}` : T("Specials"), h("span.dim.num", {}, `  ${s.have}/${s.total}${s.monitored ? "" : T(", not followed")}`)),
+    const eps = t.episodes.filter(e => e.season === s.number).sort((a, b) => b.number - a.number), subs = new Map(eps.map(e => [e.id, h("div.subs.small.dim")]));
+    // reading the files can wake up a disk, so only for a season that someone opens
+    const look = async e => {
+      if (!t.own || !s.have || !e.target.open || e.target.dataset.read) return;
+      e.target.dataset.read = "yes";
+      const say = x => eps.forEach(e => e.have && subs.get(e.id).replaceChildren(x));
+      say(T("Looking for subtitles"));
+      try { const found = await api("GET", `library/series/${id}/season/${s.number}/subtitles`); say(""); for (const [k, v] of Object.entries(found)) subs.get(+k)?.replaceChildren(...subtitles(v), canAlign(v) ? h("button.plain.others", { onclick: () => alignTest(id, +k, `${t.title} S${s.number}E${eps.find(e => e.id === +k)?.number}`) }, T("Test subtitle timing")) : ""); }
+      catch (x) { say(""); delete e.target.dataset.read; lost(x); }
+    };
+    return h("details", { ontoggle: look }, h("summary", {}, s.number ? T`Season ${s.number}` : T("Specials"), h("span.dim.num", {}, `  ${s.have}/${s.total}${s.monitored ? "" : T(", not followed")}`)),
       h(".row", {}, h("button", { onclick: act(async () => { await api("PUT", `library/series/${id}/season/${s.number}`, { on: !s.monitored }); d.close(); title(kind, id); }) }, s.monitored ? T("Stop following") : T("Follow and search")),
         h("button", { onclick: () => releases(kind, id, { season: s.number }, T`${t.title} season ${s.number}`) }, T("Manual search"))),
       h("ul.eps", {}, eps.map(e => h("li", {}, h("span.num.dim", {}, e.number), h("span", {}, e.title, h("span.small", { class: e.have ? "good" : "dim" }, e.have ? T("  In library") : e.date ? `  ${date(e.date)}` : "")),
-        h("button.plain", { onclick: () => releases(kind, id, { episode: e.id }, `${t.title} S${s.number}E${e.number}`) }, T("Manual search"))))));
+        h("button.plain", { onclick: () => releases(kind, id, { episode: e.id }, `${t.title} S${s.number}E${e.number}`) }, T("Manual search")), subs.get(e.id)))));
   };
   const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.year, size(t.size)].filter(Boolean).join(", ")), stateOf(t.busy ? "downloading" : t.state))), h("p", {}, t.overview),
     h(".row", {}, h("button.main", { onclick: act(() => api("POST", `library/${kind}/${id}/search`, {}), T("Search started.")) }, kind === "film" ? T("Search now") : T("Search all missing")),

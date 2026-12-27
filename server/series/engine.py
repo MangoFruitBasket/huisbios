@@ -15,7 +15,7 @@ from pathlib import Path
 from ..connectors.base import ConnectorError, Library, QueueItem, Title
 from ..diary import note, speed
 from ..store import Store
-from . import choose, files, names
+from . import align, choose, files, lines, names, tracks
 from .guide import Guide, number_scene
 
 SCHEMA = """
@@ -69,6 +69,7 @@ class BuiltinSeries(Library):
             if "wanted_language" not in {r[1] for r in store.db.execute("PRAGMA table_info(series)")}:
                 store.db.execute("ALTER TABLE series ADD COLUMN wanted_language TEXT NOT NULL DEFAULT ''")      # empty: the original version
         self.disk, self.tidying, self.sweeping, self.tasks = asyncio.Lock(), asyncio.Lock(), asyncio.Lock(), set()
+        self.aligning = asyncio.Lock()
         self.searching: set[int] = set()
         self.again: dict[int, set] = {}
         self.stopped: set[int] = set()
@@ -278,6 +279,38 @@ class BuiltinSeries(Library):
     async def episodes(self, id) -> list[dict]:
         return [{"id": e["id"], "season": e["season"], "number": e["number"], "title": e["title"], "date": e["stamp"] or e["date"], "have": bool(e["file"]), "monitored": e["monitored"]}
                 for e in self.parts(id)]
+
+    async def subtitles(self, id: int, season: int) -> dict[int, dict]:
+        """What each episode of a season has. Read from the files at that moment, so it is never out of date."""
+        paths = {e["id"]: self.root / e["file"]["path"] for e in self.parts(id) if e["season"] == season and e["file"]}
+
+        def look():
+            found = {p: tracks.look(p) for p in set(paths.values())}
+            return {e: found[p] for e, p in paths.items()}
+        return await asyncio.to_thread(look)
+
+    async def try_align(self, id: int, episode: int) -> dict:
+        """Breaks the timing of the Dutch subtitle in memory, repairs it with the English one, and says how well that went. Changes nothing on disk."""
+        e = next((e for e in self.parts(id) if e["id"] == episode and e["file"]), None)
+        if not e:
+            raise ConnectorError("There is no file of this episode.")
+        if self.aligning.locked():
+            raise ConnectorError("Another test is still running. Try again in a minute.")
+
+        def work():
+            start = time.monotonic()
+            (dutch, mine), (english, good) = lines.pair(self.root / e["file"]["path"])
+            read = time.monotonic() - start
+            if min(len(mine), len(good)) < 20:
+                raise ConnectorError("This test needs a full Dutch and a full English subtitle with text, built into an mkv or as a separate file.")
+            return {"dutch": dutch, "english": english, "lines": [len(mine), len(good)], "seconds": round(read), "rows": align.trial(mine, good)}
+        async with self.aligning:
+            try:
+                found = await asyncio.to_thread(work)
+            except tracks.Unreadable:
+                raise ConnectorError("The subtitles in this file can't be read.") from None
+        note("subtitles: alignment test", file=e["file"]["path"], lines=found["lines"], seconds=found["seconds"], rows=found["rows"])
+        return found
 
     async def releases(self, id, season=None, episode_id=None) -> list[dict]:
         return (await self.by_hand(id, season, episode_id))[0]

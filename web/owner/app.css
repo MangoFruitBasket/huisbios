@@ -31,6 +31,8 @@ form.row { align-items: end; } form.row > .grow { flex-basis: 14rem; }
 .filters select { width: auto; }
 .filters input { width: 14rem; }
 .release { width: 100%; }
+.eps .subs { grid-column: 2 / -1; margin: -.75rem 0 .5rem; } .eps .subs:empty { display: none; }
+.eps button.others { text-align: left; padding: 0; min-height: 0; border: 0; font: inherit; color: inherit; text-decoration: underline; }
 .conn { border-top: 1px solid var(--seat); padding: 1.25rem 0; display: grid; gap: .75rem; }
 .conn form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: .75rem 1rem; align-items: end; }
 code.link { display: block; background: var(--night); padding: .75rem; border-radius: 6px; user-select: all; overflow-wrap: anywhere; }
