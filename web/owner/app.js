@@ -12,6 +12,7 @@ const TITLES = { ...PAGES, series: T("Series without Sonarr") };
 const SETTINGS = {
   apps: [T("Connected apps"), T("Sonarr, Radarr, Prowlarr, NZBGet and Bazarr")],
   series: [TITLES.series, T("Let Thuisbios follow, find and file your series itself")],
+  bin: [T("Bin"), T("Replaced and removed series files")],
   usenet: [T("Usenet"), T("Your providers and NZBGeek")],
   connection: [T("Connection"), T("Friends app, the address of your home and the VPN")],
   android: [T("Android app"), T("The admin part on your phone and app updates")],
@@ -35,9 +36,10 @@ const act = (work, done) => async ev => {
   const b = ev.currentTarget; b.disabled = true;
   try { await work(); if (done) toast(done); } catch (e) { lost(e); } finally { b.disabled = false; }
 };
+// What work gives back is shown afterwards: a message inside the dialog would close with it.
 const sure = (title, text, label, work) => {
   const d = modal(h(".stack", {}, h("h2", {}, title), h("p", {}, text),
-    h(".row", {}, h("button.danger", { onclick: act(async () => { await work(); d.close(); }) }, label), h("button", { onclick: () => d.close() }, T("Cancel")))));
+    h(".row", {}, h("button.danger", { onclick: act(async () => { const said = await work(); d.close(); if (typeof said === "string") toast(said); }) }, label), h("button", { onclick: () => d.close() }, T("Cancel")))));
 };
 
 async function start() {
@@ -289,6 +291,27 @@ const views = {
 const back = () => h("a.back", { href: "#settings" }, T("Settings"));
 const heading = part => [back(), h("h1", {}, SETTINGS[part][0])];
 const parts = {
+  async bin() {
+    const box = h("div");
+    // filled again in place, so that you stay where you are in a long list
+    const fill = async () => {
+      const { rows, clears } = await api("GET", "bin"), total = size(rows.reduce((n, x) => n + x.size, 0));
+      const wipe = (list, title, text, label) => sure(title, text, label, async () => {
+        try { const { deleted } = await api("POST", "bin/delete", { paths: list.map(x => x.path) }); return T`${one(deleted, "file")} deleted.`; } finally { await fill().catch(lost); }
+      });
+      box.replaceChildren(h("div", {}, h(".row.apart", {}, h("h1", {}, SETTINGS.bin[0]), rows.length > 0 && h("button.danger", { onclick: () =>
+        wipe(rows, T("Empty the bin?"), T`This deletes ${one(rows.length, "file")} (${total}) for good. This can't be undone.`, T("Empty bin")) }, T("Empty bin"))),
+        h("section", {}, h("p.dim", {}, T("Series files that were replaced or removed. Films are not in here: Radarr takes care of those."), clears && " " + T("After 30 days a file is deleted by itself.")),
+          rows.length ? [h("p.num", {}, T`${one(rows.length, "file")}, ${total}`), h("ul.list", {}, rows.map(x => {
+            const name = x.path.split("/").pop();
+            return h("li", {}, h(".grow", {}, h("strong.name", {}, name), h("p.dim.small.num", {}, [size(x.size), x.subtitles > 0 && T`with ${one(x.subtitles, "subtitle")}`].filter(Boolean).join(", ")),
+                h("p.dim.small.num", {}, clears ? T`Will be deleted on ${date(x.until * 1000)}` : T`In the bin since ${date(x.since * 1000)}`)),
+              h("button.danger", { "aria-label": T`Delete ${name}`, onclick: () => wipe([x], T("Delete this file?"), T`${name} is deleted for good. This can't be undone.`, T("Delete")) }, T("Delete")));
+          }))] : h("p", {}, T("The bin is empty.")))));
+    };
+    await fill();
+    return [back(), box];
+  },
   async apps() {
     const list = await api("GET", "connections");
     return [heading("apps"), h("section", {}, h("p.dim", {}, T("In Sonarr, Radarr, Prowlarr and Bazarr the API key is under Settings, General.")), await Promise.all(list.map(connection)))];
@@ -423,7 +446,8 @@ async function setupVpn(s) {
 }
 const toBin = list => sure(T`Move ${one(list.length, "extra file")} to the bin?`, T("They stay in the bin for 30 days, and are deleted after that. The files in use stay where they are."), T("Move to the bin"), async () => {
   const { moved } = await api("POST", "series/doubles", { paths: list.map(x => x.path) });
-  toast(T`${one(moved, "file")} moved to the bin.`); show();
+  show();
+  return T`${one(moved, "file")} moved to the bin.`;
 });
 function torrent(t) {
   const part = t.size ? 100 * t.done / t.size : 0, item = a => act(async () => { await api("POST", `torrents/${t.hash}/${a}`); show(); });

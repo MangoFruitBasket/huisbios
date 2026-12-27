@@ -1,7 +1,7 @@
 """Episode files: finding them, giving them their place, and replacing them.
 
 Nothing is ever deleted outright. A file that is replaced or removed goes to the hidden
-.huisbios-recycle folder of the series folder, and only leaves that after thirty days.
+.huisbios-recycle folder of the series folder, and only leaves that after thirty days, or when the owner empties it.
 """
 from __future__ import annotations
 
@@ -146,16 +146,56 @@ def left_halfway(folder: Path, root: Path) -> list[str]:
     return found
 
 
-def empty_bin(root: Path) -> None:
-    folder = root / RECYCLE
+def in_bin(root: Path) -> list[dict]:
+    """What is in the bin, newest first. Subtitles go with the video they belong to."""
+    folder, there = root / RECYCLE, {}
+    for p in folder.rglob("*"):
+        with contextlib.suppress(FileNotFoundError):        # deleted in the meantime
+            if p.is_symlink() or p.is_file():
+                there[p] = p.lstat()
+    heads: dict[Path, list[Path]] = {}
+    for p in there:
+        if p.suffix.lower() in VIDEO:
+            heads.setdefault(p.parent, []).append(p)
+    groups = {p: [p] for p in there if p.suffix.lower() not in SUBS}
+    for p in there:
+        if p not in groups:
+            # with a longer name that fits as well, that is the one
+            own = [v for v in heads.get(p.parent, []) if p.stem == v.stem or p.stem.startswith(v.stem + ".")]
+            groups.setdefault(max(own, key=lambda v: (len(v.stem), v.name), default=p), []).append(p)
+    rows = [{"path": str(head.relative_to(folder)), "size": sum(there[p].st_size for p in parts), "since": there[head].st_mtime, "until": there[head].st_mtime + KEEP_DAYS * 86400,
+             "subtitles": len(parts) - 1, "parts": parts} for head, parts in groups.items()]
+    return sorted(rows, key=lambda x: (-x["since"], x["path"]))
+
+
+def delete_from_bin(root: Path, paths: list[str]) -> tuple[list[dict], str]:
+    """Deletes these rows of in_bin() for good, and nothing that isn't in the bin. Gives what is gone, and what went wrong.
+    The empty folders stay until empty_bin(), because something may be on its way into them."""
+    wanted, gone, problem = set(paths), [], ""
+    for x in in_bin(root):
+        if x["path"] in wanted:
+            try:
+                for p in reversed(x["parts"]):      # the video last, so that what is left stays one row
+                    p.unlink(missing_ok=True)
+                gone.append(x)
+            except OSError as e:
+                problem = e.strerror or str(e)
+    return gone, problem
+
+
+def empty_bin(root: Path) -> list[str]:
+    """Deletes what has been in the bin for thirty days, and gives the names."""
+    folder, gone = root / RECYCLE, []
     if not folder.exists():
-        return
+        return gone
     old = time.time() - KEEP_DAYS * 86400
     for p in sorted(folder.rglob("*"), reverse=True):
         if p.is_file() and p.stat().st_mtime < old:
-            p.unlink()
+            p.unlink(missing_ok=True)
+            gone.append(p.name)
         elif p.is_dir() and not any(p.iterdir()):
             p.rmdir()
+    return gone
 
 
 class Stopped(Exception):

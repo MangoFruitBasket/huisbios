@@ -613,6 +613,23 @@ class BuiltinSeries(Library):
             await self.look_at_files(id)
         return done
 
+    async def in_bin(self) -> list[dict]:
+        await self.check(False)
+        return [{k: v for k, v in x.items() if k != "parts"} for x in await asyncio.to_thread(files.in_bin, self.root)]
+
+    async def delete_from_bin(self, paths: list[str]) -> int:
+        """For good. Doesn't wait for a download that is being filed: that never touches what is in the bin already."""
+        await self.check()
+        gone, problem = await asyncio.to_thread(files.delete_from_bin, self.root, paths)
+        for x in gone:
+            note("deleted from the bin", path=x["path"], size=f"{x['size'] // 1048576}MB", subtitles=x["subtitles"])
+        if gone:
+            self.note("", f"You deleted from the bin: {len(gone)}", ", ".join(Path(x["path"]).name for x in gone))
+        if problem:
+            note("not everything could be deleted from the bin", asked=len(paths), deleted=len(gone), error=problem)
+            raise ConnectorError(f"Not everything could be deleted: {problem}")
+        return len(gone)
+
     async def sweep(self) -> None:
         """Once a day: what a crash or a removed download left behind, and belongs to nothing any more."""
         if self.sweeping.locked():
@@ -1194,7 +1211,9 @@ class BuiltinSeries(Library):
             await self.search(r["series_id"], only=ids)
         if self.mode == "on" and self.root.is_dir():
             async with self.disk:
-                await asyncio.to_thread(files.empty_bin, self.root)
+                gone = await asyncio.to_thread(files.empty_bin, self.root)
+            if gone:
+                self.note("", f"Deleted from the bin after 30 days: {len(gone)}", ", ".join(gone))
 
     async def keep(self) -> None:
         self.store.run("UPDATE grabs SET state='downloading' WHERE state='importing'")

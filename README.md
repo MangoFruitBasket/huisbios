@@ -113,6 +113,7 @@ What you download by hand is never cleared.
 A release that failed is not chosen again, until someone asks for the title once more.
 
 A replaced or removed file goes to `.huisbios-recycle` in the series folder and stays there for 30 days.
+Under Settings, `Bin` shows what is in there. You can delete a file from it or empty it at once.
 Bazarr depends on Sonarr, so new episodes don't get subtitles from it any more.
 
 Open a season to see which subtitles each episode has, built in and as separate files. This works for mkv, webm, mp4,

@@ -316,11 +316,38 @@ async def test_upgrade_goes_through_the_bin(w):
     assert all(p.exists() for p in bin_)
     for p in bin_:
         os.utime(p, (time.time() - 31 * 86400,) * 2)
-    files.empty_bin(w.root)
+    assert sorted(files.empty_bin(w.root)) == sorted(p.name for p in bin_)
     assert not any(p.exists() for p in bin_)
     # a repack only counts for the group that made the first one
     assert not judged(w, "Lighthouse.North.S01E01.REPACK.1080p.WEB-DL-OTHER").ok
     assert judged(w, "Lighthouse.North.S01E01.REPACK.1080p.WEB-DL-GRP").ok
+
+
+@run
+async def test_deleting_from_the_bin(w):
+    s = w.root / "Signal Box (2021)/Season 1"
+    assert await w.e.in_bin() == [] and await w.e.delete_from_bin(["x"]) == 0
+    kept = video(s, "Signal Box - S01E09 - Nine.mkv")
+    for n in ("Signal Box - S01E01.mkv", "Signal Box - S01E01.extended.mkv", "Signal Box - S01E02.avi"):
+        p = video(s, n)
+        for tail in (".nl.srt", ".en.srt") if n.endswith("mkv") else ():
+            p.with_name(p.stem + tail).write_text("x")
+        files.recycle(p, w.root)
+    alone = w.root / files.RECYCLE / "2026-01-01/Else/loose.nl.srt"
+    alone.parent.mkdir(parents=True)
+    alone.write_text("x")
+    rows = {Path(x["path"]).name: x for x in await w.e.in_bin()}
+    assert {k: x["subtitles"] for k, x in rows.items()} == {"Signal Box - S01E01.mkv": 2, "Signal Box - S01E01.extended.mkv": 2, "Signal Box - S01E02.avi": 0, "loose.nl.srt": 0}
+    assert all(29.9 < (x["until"] - time.time()) / 86400 <= 30 for x in rows.values())
+    # only what is in the list, whatever is asked
+    assert await w.e.delete_from_bin([str(kept), "../Signal Box (2021)/Season 1/" + kept.name, "../../etc/passwd", ""]) == 0 and kept.exists()
+    async with w.e.disk:            # doesn't wait for a file that is being copied
+        assert await w.e.delete_from_bin([rows["Signal Box - S01E01.mkv"]["path"]]) == 1
+    left = {p.name for p in (w.root / files.RECYCLE).rglob("*") if p.is_file()}
+    assert left == {"Signal Box - S01E01.extended.mkv", "Signal Box - S01E01.extended.nl.srt", "Signal Box - S01E01.extended.en.srt", "Signal Box - S01E02.avi", "loose.nl.srt"}
+    assert await w.e.delete_from_bin([x["path"] for x in rows.values()]) == 3 and await w.e.in_bin() == [] and kept.exists()
+    said = [(x["what"], x["detail"]) for x in w.e.log()]
+    assert ("You deleted from the bin: 1", "Signal Box - S01E01.mkv") in said and said[0][0] == "You deleted from the bin: 3"
 
 
 @run

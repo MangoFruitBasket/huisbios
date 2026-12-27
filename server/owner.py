@@ -222,7 +222,7 @@ class SeriesProfile(BaseModel):
     language: Literal["", "any", *CHOICES] | None = None        # empty is the original version
 
 
-class Doubles(BaseModel):
+class Paths(BaseModel):
     paths: list[str] = Field(min_length=1, max_length=20_000)
 
 
@@ -770,8 +770,16 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
             store.run("UPDATE series SET wanted_language=? WHERE id=?", body.language, id)
 
     @app.post("/api/series/doubles", dependencies=[me])
-    async def bin_doubles(body: Doubles):
+    async def bin_doubles(body: Paths):
         return {"moved": await hub.own_series.bin_doubles(body.paths)}
+
+    @app.get("/api/bin", dependencies=[me])
+    async def in_bin():
+        return {"rows": await hub.own_series.in_bin(), "clears": hub.own_series.mode == "on"}
+
+    @app.post("/api/bin/delete", dependencies=[me])
+    async def delete_from_bin(body: Paths):
+        return {"deleted": await hub.own_series.delete_from_bin(body.paths)}
 
     @app.post("/api/series/stuck/{id}", dependencies=[me])
     async def try_filing_again(id: int):

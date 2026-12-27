@@ -561,7 +561,15 @@ def test_series_without_sonarr(owner, world):
     extra = have.with_name("Polder.S01E02.480p.DVDRip-OLD.avi")
     extra.write_bytes(b"x" * 1000)
     assert owner.post("/api/series/doubles", json={"paths": [str(have.relative_to(root))]}).json() == {"moved": 0} and have.exists() and owner.get("/api/series").json()["doubles"] == []
-    extra.unlink()
+    old = root / ".huisbios-recycle/2026-01-01/Polder/Old.mkv"
+    old.parent.mkdir(parents=True)
+    extra.rename(old)
+    assert client(OWNER).get("/api/bin").status_code == client(OWNER).post("/api/bin/delete", json={"paths": ["x"]}).status_code == 401
+    got = owner.get("/api/bin").json()
+    assert got["clears"] and [(x["path"], x["size"]) for x in got["rows"]] == [("2026-01-01/Polder/Old.mkv", 1000)]
+    assert owner.post("/api/bin/delete", json={"paths": [str(have.relative_to(root))]}).json() == {"deleted": 0} and have.exists()
+    assert owner.post("/api/bin/delete", json={"paths": [got["rows"][0]["path"]]}).json() == {"deleted": 1} and not old.exists()
+    assert owner.get("/api/bin").json()["rows"] == [] and "deleted from the bin" in owner.get("/api/log?test=false").text
     assert owner.put("/api/series", json={"stalled": 0}).status_code == 422
     assert owner.put("/api/series", json={"stalled": 36}).status_code == 200 and owner.get("/api/series").json()["stalled"] == 36
     order = owner.get("/api/series").json()["order"]
