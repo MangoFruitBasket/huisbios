@@ -148,6 +148,10 @@ SAME = {"Dutch": {"Flemish"}, "Portuguese": {"PortugueseBrazil"}, "Spanish": {"S
 CHOICES = ["English", "Dutch", "German", "French", "Spanish", "Italian", "Portuguese", "Japanese", "Korean", "Chinese", "Danish", "Swedish", "Norwegian", "Finnish", "Polish", "Turkish"]
 DUBBED = re.compile(r"(?<![a-z])(dubbed|dub)(?![a-z])", re.I)
 SEVERAL = re.compile(r"(?<![a-z])(multi|dual[-_. ]?audio|dual)(?![a-z])", re.I)
+# "Dutch subs", "EN+NL subs" or "Subs.Dutch" is about reading. Only the word right beside it: in "Dutch.Eng.Subs" people speak Dutch.
+LANGUAGE = (r"(?:dutch|nl|flemish|english|eng|en|danish|dk|swedish|swe|norwegian|nor|finnish|fin|icelandic|german|ger|de|french|fre|fra|fr|spanish|spa|esp|italian|ita|portuguese|por|brazilian|latino|"
+            r"polish|pl|czech|cz|slovak|sk|hungarian|hun|romanian|bulgarian|bg|greek|turkish|tur|russian|rus|ukrainian|ukr|hebrew|arabic|hindi|korean|kor|japanese|jpn|chinese|thai|vietnamese|lithuanian|lt|latvian|lv)")
+SUBTITLES = re.compile(rf"(?<![a-z])(?:{LANGUAGE}[-_. ]?[+&][-_. ]?)*{LANGUAGE}[-_. ]?(?:subs?|subbed|subtitles?|ondertitel(?:d|ing|s)?)(?![a-z])|(?<![a-z])(?:subs?|subtitles?)[-_. ]{LANGUAGE}(?![a-z])", re.I)
 
 # Subtitles that are part of the picture, as far as a name tells. "Subbed" and "DKsubs" say nothing about that. HC only in capitals, and not as the group.
 BURNED_IN = re.compile(r"(?<![a-z])(?:hard[-_. ]?(?:coded)?[-_. ]?(?:[a-z]{2,10}[-_. ]){0,2}sub(?:s|bed|titles?)?|kor[-_. ]?subs?|burn(?:ed|t)[-_. ]?in[-_. ]?subs?)(?![a-z])|(?-i:(?<![A-Za-z0-9-])HC(?![A-Za-z0-9]))", re.I)
@@ -163,6 +167,8 @@ def wrong_language(p: Parsed, series: dict, episodes: list[dict]) -> str:
         return ""
     wanted = chosen or original
     named = set(p.languages) - {"Unknown"}
+    if (spoken := SUBTITLES.sub(" ", p.release_title)) != p.release_title:
+        named &= set(names.languages(spoken))
     # "The Russian Guest" as the title of an episode says nothing about the language
     rest = p.release_title.lower()
     for e in episodes[:3]:

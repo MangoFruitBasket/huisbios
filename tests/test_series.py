@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from server.connectors import ConnectorError
-from server.series import files, hints, names
+from server.series import files, hints
 from server.series.engine import BuiltinSeries
 from server.store import Store
 
@@ -1034,10 +1034,8 @@ def test_subtitles_in_a_name():
                                   ("Signal.Box.S02.MULTi.1080p.WEB-GRP", [], "audio"), ("The.Dutch.Subs.S02.1080p.WEB-DL-GRP", [], ""), ("Signal.Box.S02.1080p.WEB-DL-SUBMERGE", [], ""), ("Signal.Box.S02.1080p.No.Subs-GRP", [], "")):
         assert hints.in_name(title) == (langs, several), title
     assert hints.from_indexer(["Dutch / English / English", "fra", "Portuguese (BR)", "Klingon", ""]) == ["nl", "en", "fr", "pt", "Klingon"]
-    spoken = lambda name: hints.without_subs(names.parse(name), name).languages
-    assert spoken("X.S01E01.Dutch.Subs.1080p.WEB-DL-GRP") == ["Unknown"] and spoken("X.S01E01.DUTCH.ENG.SUBS.1080p.WEB-DL-GRP") == ["Dutch"]
     points = lambda title, *subs: hints.read({"title": title, "subs": list(subs)})["points"]
-    assert [points("X.S01.1080p", "English", "Dutch"), points("X.S01.1080p", "Dutch"), points("X.S01.MULTi.1080p", "English"), points("X.S01.MULTi.1080p"), points("X.S01.1080p"), points("X.S01.1080p", "Danish"), points("X.S01.EN+NL.Subs.1080p"), points("X.S01.NL.Subs.1080p")] == [6, 4, 2, 1, 0, -1, 3, 1]
+    assert [points("X.S01.1080p", "English", "Dutch"), points("X.S01.1080p", "Dutch"), points("X.S01.MULTi.1080p", "English"), points("X.S01.MULTi.1080p"), points("X.S01.1080p"), points("X.S01.1080p", "Danish"), points("X.S01.EN+NL.Subs.1080p"), points("X.S01.NL.Subs.1080p")] == [6, 4, 2, 1, 0, -1, 6, 4]
 
 
 @run
@@ -1062,9 +1060,7 @@ async def test_compare_with_subtitles_in_mind(w):
     assert not r["same"] and (r["now"]["title"], r["then"]["title"]) == (danish["title"], plain["title"])
     r = await test(danish, plain, small)        # but the picture doesn't get worse for it
     assert r["then"]["title"] == plain["title"] and r["known"][0]["title"] == small["title"]
-    r = await test(danish, plain, dutch)        # Dutch subtitles that only the name tells can be part of the picture
-    assert r["then"]["title"] == plain["title"] and "part of the picture" in next(x for x in r["known"] if x["title"] == dutch["title"])["why"][0]
-    r = await test(danish, plain, dutch | {"subs": ["Dutch", "English"]})       # the indexer saw them as separate ones
+    r = await test(danish, plain, dutch)        # "Dutch subs" in a name counts as separate subtitles
     assert r["then"]["title"] == dutch["title"] and not r["then"]["why"]
     r = await test(danish, plain, row(f"{season}.HC.1080p.WEB-DL-F", 14000, subs=["Dutch", "English"]))
     assert r["then"]["title"] == plain["title"]
@@ -1081,3 +1077,15 @@ async def test_subtitles_in_the_picture_are_skipped(w):
         assert "part of the picture" in " ".join(judged(w, f"Signal.Box.S01E01.{name}").why), name
     for name in ("DKsubs.1080p.WEB-DL-GRP", "1080p.WEB-DL.NL.Subs-GRP", "1080p.WEB-DL.SUBBED-GRP", "1080p.WEB-DL-HC", "Hard.Landing.1080p.WEB-DL-GRP", "Softsubs.1080p.WEB-DL-GRP"):
         assert judged(w, f"Signal.Box.S01E01.{name}").why == [], name
+
+
+@run
+async def test_subtitles_are_not_the_language_that_is_spoken(w):
+    id = await add(w, 1006)
+    for name in ("Dutch.Subs.1080p.WEB-DL", "1080p.WEB-DL.DUTCH.SUBBED", "1080p.WEB-DL.Subs.Dutch", "1080p.Danish+Dutch.Subs.WEB-DL", "DutchSubs.1080p.WEB-DL", "1080p.WEB-DL.English.Dutch.Subs"):
+        assert judged(w, f"Signal.Box.S01E01.{name}-GRP").why == [], name
+    for name, language in (("DUTCH.1080p.WEB-DL", "Dutch"), ("FRENCH.1080p.ENG.SUBS.WEB-DL", "French"), ("DUTCH.1080p.Dutch.Subs.WEB-DL", "Dutch"), ("DUTCH.NL.Subs.1080p.WEB-DL", "Dutch"), ("GERMAN.1080p.WEB-DL.SUBMERGE", "German")):
+        assert language in judged(w, f"Signal.Box.S01E01.{name}-GRP").why[0], name
+    # and someone who wants Dutch speech isn't served with Dutch subtitles
+    w.store.run("UPDATE series SET wanted_language='Dutch' WHERE id=?", id)
+    assert judged(w, "Signal.Box.S01E01.DUTCH.1080p.WEB-DL-GRP").ok and not judged(w, "Signal.Box.S01E01.Dutch.Subs.1080p.WEB-DL-GRP").ok

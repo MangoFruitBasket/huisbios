@@ -389,22 +389,16 @@ class BuiltinSeries(Library):
             for r in found:
                 rows.setdefault((r["title"], r.get("source")), r)
 
-        def judged(r: dict, subs: bool) -> choose.Choice:
+        def judged(r: dict) -> choose.Choice:
             p = names.parse(r["title"])
-            if p and subs:
-                p = hints.without_subs(p, r["title"])
             hit = choose.match_series(p, every, self.extra_names) if p else None
             mine = hit if hit and hit[0]["id"] == id else None
-            c = choose.judge(r, p, s if mine else None, choose.match_episodes(p, s, eps, mine[1]) if mine else [], profile=s["profile"], blocked=self.blocked, under_way={}, wanted_only=False)
-            if subs and hints.doubtful(hints.read(r)):
-                c.why.append("The name says Dutch subtitles and the indexer doesn't confirm that, so they may be part of the picture.")
-            return c
+            return choose.judge(r, p, s if mine else None, choose.match_episodes(p, s, eps, mine[1]) if mine else [], profile=s["profile"], blocked=self.blocked, under_way={}, wanted_only=False)
         whole, first = {e["id"] for e in wanted}, {wanted[0]["id"]}
         size = lambda c: 2 if whole <= {e["id"] for e in c.episodes} else 1 if {e["id"] for e in c.episodes} == first else 0
-        now = [c for r in rows.values() if size(c := judged(r, False))]
-        then = [(c, hints.read(c.row)) for r in rows.values() if size(c := judged(r, True))]
-        real = max((c for c in now if c.ok), key=lambda c: (size(c), c.score), default=None)
-        fits = [(c, x) for c, x in then if c.ok]
+        seen = [(c, hints.read(c.row)) for r in rows.values() if size(c := judged(r))]
+        real = max((c for c, _ in seen if c.ok), key=lambda c: (size(c), c.score), default=None)
+        fits = [(c, x) for c, x in seen if c.ok]
         if real:                # subtitles never win from a better picture
             fits = [(c, x) for c, x in fits if choose.weight(c.parsed.quality.name) >= choose.weight(real.parsed.quality.name)]
         best = max(fits, key=lambda f: (f[1]["points"], size(f[0]), f[0].score), default=None)
@@ -412,17 +406,17 @@ class BuiltinSeries(Library):
             best = (real, hints.read(real.row))
         show = lambda c, x: {"title": c.row["title"], "source": c.row.get("source"), "protocol": c.row["protocol"], "size": c.row["size"], "quality": c.parsed.quality.label,
                              "whole": size(c) == 2, "why": c.why} | x
-        known = sorted((f for f in then if f[1]["listed"] or f[1]["named"] or f[1]["several"]), key=lambda f: (f[1]["points"], f[0].ok, size(f[0]), f[0].score or (-1,)), reverse=True)
+        known = sorted((f for f in seen if f[1]["listed"] or f[1]["named"] or f[1]["several"]), key=lambda f: (f[1]["points"], f[0].ok, size(f[0]), f[0].score or (-1,)), reverse=True)
         bridged = {x.get("name") for x in self.browser.indexers() if x.get("kind") == "prowlarr"}
         sources = {}
-        for c, x in then:
+        for c, x in seen:
             at = sources.setdefault(c.row.get("source") or "", {"name": c.row.get("source") or "", "found": 0, "listed": 0, "bridged": c.row.get("source") in bridged})
             at["found"] += 1
             at["listed"] += bool(x["listed"])
         out = {"have": have, "now": show(real, hints.read(real.row)) if real else None, "then": show(*best) if best else None, "same": bool(real and best and best[0].row is real.row),
-               "looked": len(then), "suitable": sum(c.ok for c, _ in then), "known": [show(*f) for f in known[:15]], "sources": list(sources.values()), "errors": list(dict.fromkeys(errors))}
+               "looked": len(seen), "suitable": sum(c.ok for c, _ in seen), "known": [show(*f) for f in known[:15]], "sources": list(sources.values()), "errors": list(dict.fromkeys(errors))}
         note("subtitles: choice compared", series=s["title"], season=season, **{k: v for k, v in out.items() if k != "known"})
-        for c, x in sorted(then, key=lambda f: (f[0].ok, f[1]["points"]), reverse=True)[:60]:
+        for c, x in sorted(seen, key=lambda f: (f[0].ok, f[1]["points"]), reverse=True)[:60]:
             note("subtitles: candidate", title=c.row["title"], source=c.row.get("source"), **x, why=c.why)
         return out
 

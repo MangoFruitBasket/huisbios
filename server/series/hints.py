@@ -6,10 +6,8 @@ Used for the comparison "Test subtitle choice"; the real choice doesn't look at 
 from __future__ import annotations
 
 import re
-from dataclasses import replace
 
 from . import tracks
-from .names import Parsed
 
 NAMES = {"nl": "nl|dutch|nederlandse?|flemish|vlaamse?", "en": "en|eng|english", "da": "dk|dan|danish|dansk", "sv": "se|swe|swedish|svensk", "no": "nor|norwegian|norsk", "fi": "fi|fin|finnish",
          "de": "de|ger|german", "fr": "fr|fre|french", "es": "es|spa|spanish", "it": "it|ita|italian", "pl": "pl|pol|polish", "pt": "pt|por|portuguese"}
@@ -17,8 +15,6 @@ ANY = "|".join(NAMES.values())
 SUBS = r"(?:subs?|subbed|subtitles?|ondertiteld|ondertiteling|ondertitels?)"
 # "NL.Subs", "DKsubs" and "EN-NL Subs", or the other way around: "Subs.NL"
 BEFORE = re.compile(rf"(?<![a-z])((?:(?:{ANY})[-_. +&]{{0,3}})+){SUBS}(?![a-z])", re.I)
-# only the word right beside it: in "Dutch.Eng.Subs" people can speak Dutch
-BESIDE = re.compile(rf"(?<![a-z])(?:(?:{ANY})[-_. ]?[+&][-_. ]?)*(?:{ANY})[-_. ]?{SUBS}(?![a-z])", re.I)
 BEHIND = re.compile(rf"(?<![a-z]){SUBS}[-_. ]((?:(?:{ANY})(?![a-z])[-_. +&]?)+)", re.I)
 SEVERAL_SUBS = re.compile(rf"(?<![a-z])multi(?:ple)?[-_. ]?{SUBS}(?![a-z])", re.I)
 SEVERAL = re.compile(r"(?<![a-z])multi(?![a-z])", re.I)
@@ -54,22 +50,8 @@ def read(row: dict) -> dict:
     listed = from_indexer(row.get("subs") or [])
     named, several = in_name(row["title"])
     known = {*listed, *named}
-    # an indexer lists separate tracks; two languages in a name are most likely separate too, and one can be part of the picture
-    points = 4 * ("nl" in listed) + 2 * ("en" in listed) or (3 if {"nl", "en"} <= set(named) else int(bool({"nl", "en"} & set(named))))
+    points = 4 * ("nl" in known) + 2 * ("en" in known)
     if not points:
         # MULTi is mostly about sound, so it is worth little
         points = -1 if known else {"subs": 3, "audio": 1}.get(several, 0)
     return {"points": points, "listed": listed, "named": named, "several": several}
-
-
-def doubtful(x: dict) -> bool:
-    """Only the name says Dutch subtitles, and nothing shows that they are separate, or that there are English ones."""
-    return "nl" in x["named"] and "nl" not in x["listed"] and "en" not in x["named"] and x["several"] != "subs"
-
-
-def without_subs(p: Parsed, title: str) -> Parsed:
-    """"Dutch subs" in a name isn't the language that is spoken, while the name reader takes it for that."""
-    text = BEHIND.sub(" ", BESIDE.sub(" ", title))
-    gone = {n for n, words in (("Dutch", r"dutch"), ("Flemish", r"flemish"), ("Danish", r"danish"), ("Swedish", r"swedish"), ("Norwegian", r"norwegian"), ("Finnish", r"finnish"))
-            if not re.search(words, text, re.I)}
-    return replace(p, languages=[x for x in p.languages if x not in gone] or ["Unknown"])
