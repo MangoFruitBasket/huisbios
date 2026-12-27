@@ -737,7 +737,8 @@ async function releases(kind, id, where, name) {
       if (!more) limit = 60;
       const found = rows.filter(r => !type.value || r.protocol === type.value); if (order.value) found.sort(by[order.value]);
       list.replaceChildren(found.length ? h("ul.list", {}, found.slice(0, limit).map(r => h("li", {}, h(".grow", {}, h("strong.small", {}, r.title),
-        h("p.dim.small", {}, [r.protocol === "torrent" ? T("Torrent") : T("NZB"), r.quality, size(r.size), T`${one(r.age, "day")} old`, r.indexer, r.languages.map(S).join(T(" and ")), r.seeders != null && T`${r.seeders} seeders`].filter(Boolean).join(", ")), r.subs.points && r.subs.points !== 1 ? h("p.small", { class: expected(r.subs).look }, T("Subtitles"), ". ", expected(r.subs).text) : "", r.why.map(w => h("p.small.bad", {}, S(w)))),
+        h("p.dim.small", {}, [r.protocol === "torrent" ? T("Torrent") : T("NZB"), r.quality, size(r.size), T`${one(r.age, "day")} old`, r.indexer, r.languages.map(S).join(T(" and ")), r.seeders != null && T`${r.seeders} seeders`].filter(Boolean).join(", ")), r.subs.points && r.subs.points !== 1 ? h("p.small", { class: expected(r.subs).look }, T("Subtitles"), ". ", expected(r.subs).text) : "",
+        r.subs.missing?.length ? h("p.small.good", {}, r.subs.files > 1 ? T`Not every episode you have has these subtitles: ${r.subs.missing.map(x => LANGUAGE.of(x)).join(", ")}` : T`What you have lacks these subtitles: ${r.subs.missing.map(x => LANGUAGE.of(x)).join(", ")}`) : "", r.why.map(w => h("p.small.bad", {}, S(w)))),
         h("button", { class: r.ok ? "main" : "", onclick: act(async () => { await api("POST", `library/${kind}/grab`, { guid: r.guid, indexer_id: r.indexer_id }); d.close(); }, T("Sent to the downloader.")) }, r.ok ? T("Download") : T("Download anyway"))))) : h("p.dim", {}, T("No releases found.")),
         found.length > limit ? h("button", { onclick: () => { limit += 100; draw(true); } }, T`Show more (${found.length - limit} left)`) : "");
     };

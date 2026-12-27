@@ -258,7 +258,7 @@ def judge(row: dict, parsed: Parsed | None, series: dict | None, found: list[dic
         no("You chose the file you have yourself, so it stays.")
     if all(files):
         if not all(better(q, parsed.group, f) for f in files if f):
-            no("What you have is as good or better.")
+            no("The picture quality of what you have is as good or better.")
         elif all(weight(f["quality"]) >= weight(enough) and weight(q.name) != weight(f["quality"]) for f in files):
             no("What you have is good enough for the profile.")
         elif hints.read(row)["points"] < hints.DUTCH and any("nl" in f.get("subs", ()) and (order.index("dutch") < order.index("quality") or weight(f["quality"]) == weight(q.name)) for f in files):
