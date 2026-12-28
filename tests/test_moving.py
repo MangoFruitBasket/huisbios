@@ -243,3 +243,21 @@ async def test_files_from_after_the_copy_are_told_to_sonarr(w):
     id = w.e.mover.mine("tvdb:1006")["id"]
     w.store.run("INSERT INTO grabs (series_id,episodes,release,protocol,job,quality,state,created,moved) VALUES (?,'[]','x','usenet','','{}','done',0,0)", id)
     assert (await move(w, "tvdb:1006", action="drop"))["done"] and w.a.sent == [("POST", "command", {"name": "RescanSeries", "seriesId": 1})]
+
+
+@pytest.mark.parametrize("theirs", ["announced", "inCinemas", "released"])
+def test_a_film_that_is_only_in_the_cinema_waits(films, theirs):
+    async def go(w):
+        w.theirs.add(1, 11, "Winter Timetable", minimumAvailability=theirs)            # in the cinema for a month, no other date known
+        a = Arr("movie", w.theirs.movies.values(), qualityprofile=[{"id": 1, "items": []}], **{"config/naming": {}})
+        r = Radarr({"url": "http://radarr", "api_key": "x"}, transport=httpx.MockTransport(a))
+        w.e.mover.app = lambda: r
+        w.browser.rows = [test_films.row(f"Winter.Timetable.{test_films.MOVIES[11]['release_date'][:4]}.1080p.BluRay-GRP")]
+        job = await move(w, "tmdb:11")
+        when = test_films.choose.starts(w.e.every()[0])
+        assert when.strftime("%Y-%m-%d") == day(60) and job["done"][0]["why"] == f"Not out at home yet. Thuisbios starts looking on {when.day}-{when.month}-{when.year}."
+        await w.e.news()
+        await w.e.upkeep()
+        await settle(w.e)
+        assert test_films.taken(w) == [] and w.e.every()[0]["monitored"] and not w.e.due()
+    asyncio.run(go(films))

@@ -1054,7 +1054,11 @@ class BuiltinFilms(Library):
         id = await self.copy_one(m | {"monitored": False}, profiles, "")
         if self.one(id)["warning"]:
             raise ConnectorError(f"Radarr has a file of this film in {m.get('path')}, and Thuisbios can't find it in the films folder.")
-        return id, ""
+        f = self.one(id)                # the same start as for every other film, whatever Radarr had
+        if f["file"] or not m.get("monitored") or choose.started(f):
+            return id, ""
+        when = choose.starts(f)
+        return id, f"Not out at home yet. Thuisbios starts looking on {when.day}-{when.month}-{when.year}." if when else "It has no release date yet, so Thuisbios doesn't look for it yet."
 
     async def settle_copy(self, radarr, id: int, m: dict, profiles: dict) -> None:
         """Copying took everything over already."""
@@ -1068,8 +1072,7 @@ class BuiltinFilms(Library):
         if not found:
             raise ConnectorError("TMDB doesn't have it.")
         profile = profiles.get(m.get("qualityProfileId")) or {}
-        start = {"announced": "now", "inCinemas": "cinema"}.get(m.get("minimumAvailability"), "digital")
-        id = self.insert(found, self.profile_like(profile), self.folder_of(m), start=start, monitored=int(bool(m.get("monitored"))), keeper=keeper)
+        id = self.insert(found, self.profile_like(profile), self.folder_of(m), start="digital", monitored=int(bool(m.get("monitored"))), keeper=keeper)
         await self.posters.keep("film", found["tmdb"], found["poster"])
         await self.see(id, m, profile)
         return id
