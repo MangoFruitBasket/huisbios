@@ -806,7 +806,7 @@ def test_subtitles(owner, world):
         if not job["running"]:
             break
         time.sleep(.1)
-    assert job["rows"][0]["result"] == "Dutch subtitles aligned again.", job
+    assert job["rows"][0]["result"] == "Aligned again, with the same result. Nothing has changed.", job
     rows = [json.loads(x) for x in owner.get("/api/subtitles/reports?kind=film&id=1999999999").text.splitlines()]
     assert rows[0]["used"] and rows[0]["found"].startswith("file:") and len(owner.get("/api/subtitles/reports").text.splitlines()) == len(rows)
     assert owner.get("/api/subtitles/reports?kind=film").status_code == 404 and client(OWNER).get("/api/subtitles/reports").status_code == 401

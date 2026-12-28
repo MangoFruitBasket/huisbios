@@ -525,7 +525,7 @@ export const SERVER = {
   "Lines that were off by themselves: {} of {}, up to {} seconds.": "Regels die los daarvan verkeerd stonden: {} van {}, tot {} seconden.",
   "Lines split because the rest is said later: {}.": "Regels gesplitst omdat de rest later wordt gezegd: {}.",
   "There is no Dutch srt file beside this video.": "Er staat geen Nederlands srt-bestand bij deze video.", "There is nothing in the video to compare the timing with.": "Er is niets in de video om de timing mee te vergelijken.",
-  "Aligning again: {}": "Lijnt opnieuw uit: {}", "Dutch subtitles aligned again.": "Nederlandse ondertitels opnieuw uitgelijnd.", "Not aligned: too little of it surely fits this video.": "Niet uitgelijnd: te weinig past zeker bij deze video.",
+  "Aligning again: {}": "Lijnt opnieuw uit: {}", "The same result as what was there, so nothing has changed.": "Hetzelfde resultaat als wat er al stond, dus er is niets veranderd.", "Aligned again, with the same result. Nothing has changed.": "Opnieuw uitgelijnd, met hetzelfde resultaat. Er is niets veranderd.", "Dutch subtitles aligned again.": "Nederlandse ondertitels opnieuw uitgelijnd.", "Not aligned: too little of it surely fits this video.": "Niet uitgelijnd: te weinig past zeker bij deze video.",
   "Certain of their place: {} of the lines.": "Zeker van hun plek: {} van de regels.",
   "The timing was right already.": "De timing klopte al.",
   "Its timing doesn't fit this video.": "De timing past niet bij deze video.",

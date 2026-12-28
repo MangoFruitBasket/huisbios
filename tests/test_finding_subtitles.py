@@ -586,7 +586,8 @@ async def test_aligning_again(w):
     assert r["used"] and len(r["original"]) == len(r["lines"]) == len(DUTCH) and len(r["reference"]) == len(ENGLISH) and r["lines"][5]["now"] and r["lines"][5]["likely"][0][1] > .5
     # the second time it starts from what came in, and not from what was made of it
     made = file.read_bytes()
-    assert (await again())["state"] == "good" and file.read_bytes() == made and binned() == [before]
+    row = await again()
+    assert row["state"] == "good" and row["result"] == "Aligned again, with the same result. Nothing has changed." and file.read_bytes() == made and binned() == [before]
     assert [json.loads(x)["original"] for x in w.s.reports().splitlines()] == [r["original"]] * 2
     # one of something else stays as it is, and has a report too
     file.write_bytes(other := srt(align.invented(77)[1], "nl"))
