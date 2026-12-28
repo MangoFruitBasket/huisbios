@@ -1,6 +1,7 @@
 """What the two web apps share: login, safety headers, error answers, files."""
 from __future__ import annotations
 
+import hashlib
 import os
 import time
 from collections import defaultdict, deque
@@ -8,7 +9,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -108,8 +109,17 @@ class Door:
             self.store.run("UPDATE users SET lang=? WHERE id=?", body.lang, user["id"])
 
 
+def build_of(folder: str) -> str:
+    """Stands for the files of the page, so that an open page can tell that there are newer ones. See fresh in web/shared/ui.js."""
+    found = hashlib.sha256()
+    for p in sorted(p for part in (folder, "shared") for p in (WEB / part).iterdir() if p.is_file()):
+        found.update(p.name.encode() + b"\0" + hashlib.sha256(p.read_bytes()).digest())
+    return found.hexdigest()[:12]
+
+
 def base_app(folder: str) -> FastAPI:
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app, build = FastAPI(docs_url=None, redoc_url=None, openapi_url=None), build_of(folder)
+    page = (WEB / folder / "index.html").read_text("utf-8").replace("<html ", f'<html data-build="{build}" ', 1)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -120,6 +130,7 @@ def base_app(folder: str) -> FastAPI:
         response.headers["Content-Security-Policy"] = CSP
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Build"] = build
         response.headers["Cache-Control"] = "no-store" if request.url.path.startswith("/api/") else "private, max-age=604800" if request.url.path.startswith("/posters/") and response.status_code == 200 else "no-cache"
         return response
 
@@ -137,7 +148,11 @@ def base_app(folder: str) -> FastAPI:
 
     @app.get("/")
     async def index():
-        return FileResponse(WEB / folder / "index.html")
+        return HTMLResponse(page)
+
+    @app.get("/api/build")
+    async def which():
+        return {"build": build}
 
     @app.get("/sw.js")
     async def worker():

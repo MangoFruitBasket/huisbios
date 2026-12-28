@@ -57,10 +57,12 @@ export class ApiError extends Error {
 }
 export async function api(method, path, body) {
   let r;
+  asking++;
   try {
     r = await fetch("/api/" + path, { method, headers: { "x-app": "huisbios", ...(body ? { "content-type": "application/json" } : {}) },
       body: body ? JSON.stringify(body) : undefined });
-  } catch { throw new ApiError(0, { detail: "No connection to the server.", code: "offline" }); }
+  } catch { throw new ApiError(0, { detail: "No connection to the server.", code: "offline" }); } finally { asking--; }
+  newest = r.headers.get("x-build") ?? newest;
   const data = await r.json().catch(() => null);
   if (!r.ok) throw new ApiError(r.status, data);
   return data;
@@ -85,3 +87,30 @@ export function modal(...content) {
   return d;
 }
 export const shell = () => { if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {}); };
+
+// After an update the server has newer files than a page that was still open. That page loads itself again, once nobody is busy with it.
+const mine = document.documentElement.dataset.build, typed = new Map();          // field → whether nothing is lost with it: a search, or a form that was sent
+let newest = mine, asking = 0, active = performance.now(), asked = active, tried = -Infinity;
+for (const e of ["pointerdown", "pointermove", "keydown", "wheel", "touchmove", "scroll"]) addEventListener(e, () => { active = performance.now(); }, { capture: true, passive: true });
+addEventListener("input", e => { active = performance.now(); typed.set(e.target, e.target.type === "search" || !e.target.form); }, true);
+addEventListener("submit", e => { for (const x of e.target.elements) if (typed.has(x)) typed.set(x, true); }, true);
+function busy() {
+  const still = (performance.now() - active) / 1000;
+  for (const x of typed.keys()) if (!x.isConnected || x.type !== "checkbox" && !x.value) typed.delete(x);
+  if (asking || still < 60 && !document.hidden || $("dialog[open], .toast") || [...typed.values()].includes(false)) return true;
+  // someone may still be reading what they opened or searched for
+  return still < 300 && (typed.size > 0 || Boolean($("#main details[open]")));
+}
+async function fresh() {
+  const now = performance.now();
+  if (now - asked > 60000 && !document.hidden) { asked = now; await api("GET", "build").catch(() => {}); }
+  if (newest === mine || busy() || now - tried < 60000) return;
+  tried = now;
+  // only when the new page is really there, so it can never keep loading
+  const page = await fetch("/", { cache: "reload" }).then(r => r.ok ? r.text() : "", () => "");
+  if (page.includes(`data-build="${newest}"`) && !busy()) location.reload();
+}
+if (mine) {
+  setInterval(fresh, 5000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { asked = -Infinity; fresh(); } });
+}

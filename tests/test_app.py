@@ -836,3 +836,14 @@ def test_calls_exist_in_official_api(owner):
         assert set(params) <= known, (app, method, path, set(params) - known)
         checked += 1
     assert checked > 40
+
+
+def test_open_pages_can_tell_there_is_a_newer_one(owner):
+    from server.web import WEB, build_of
+    for base, folder in ((OWNER, "owner"), (FRIENDS, "friends")):
+        c, build = client(base), build_of(folder)
+        assert c.get("/api/build").json() == {"build": build}               # also without being logged in
+        page = c.get("/")
+        assert f'<html data-build="{build}" lang="en">' in page.text and page.headers["cache-control"] == "no-cache"
+        assert c.get("/api/state").headers["x-build"] == c.get("/app/app.js").headers["x-build"] == build
+    assert build_of("owner") != build_of("friends") and (WEB / "shared/ui.js").is_file()
