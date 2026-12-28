@@ -203,7 +203,7 @@ const views = {
     const out = [h(".row.apart", {}, h("h1", {}, T("Torrents")), on && h(".row", {}, h("button", { onclick: () => location.hash = "settings/torrents" }, T("Limits")), h("button.main", { onclick: () => newTorrent() }, T("Add torrent")))),
       h("section", {}, vpnBox(vpn))];
     if (on) out.push(h("section", {}, h("h2", {}, T("Your torrents")), list.error ? h("p.note", {}, list.error) : [
-      h("p.dim.num", {}, T`${pace(list.status.down)} down, ${pace(list.status.up)} up`),
+      h("p.dim.num", {}, T`${pace(list.status.down)} down, ${pace(list.status.up)} up`, list.slow_until && [". ", h("a", { href: "#settings/torrents" }, T`Slower until ${list.slow_until}`)]),
       list.rows.length ? h("ul.list", {}, list.rows.map(torrent)) : h("p.dim", {}, T("Nothing here yet. Find something below, or add a link or file."))]));
     // the search box and results stay in place while the rest of the page refreshes, until you go to another page
     browser.torrent ??= finder(src, "torrent");
@@ -404,15 +404,26 @@ const parts = {
     const n = (value, o) => h("input", { type: "number", min: 0, step: "any", required: true, value, ...o }), whole = { min: 1, step: 1 };
     const save = (path, body) => async e => { e.preventDefault(); try { await api("PUT", path, body()); toast(T("Limits saved.")); } catch (x) { lost(x); } };
     const form = (submit, rows) => h("form.stack.limits", { onsubmit: submit }, rows.map(([text, input]) => h("label", {}, text, input)), h(".row", {}, h("button", {}, T("Save limits"))));
-    const down = n(l?.down_kb / 1024), up = n(l?.up_kb / 1024), ratio = n(l?.ratio, { max: 1000 }), active = n(l?.active, { ...whole, max: 100 });
+    const down = n(l?.down_kb / 1024), up = n(l?.up_kb / 1024), ratio = n(l?.ratio, { max: 1000 }), active = n(l?.active, { ...whole, max: 100 }), sharing = n(l?.sharing, { ...whole, max: 200 });
+    const slow = s.slow, on = h("input", { type: "checkbox", checked: slow.on }), start = h("input", { type: "time", required: true, value: slow.start }), end = h("input", { type: "time", required: true, value: slow.end });
+    const slowDown = n(slow.down_kb / 1024), slowUp = n(slow.up_kb / 1024), own = n(s.own_days, { step: 1, max: 3650 });
     const hours = n(s.stalled, { ...whole, max: 720 }), days = n(s.share_days, { ...whole, max: 365 });
     return [heading("torrents"),
       h("section", {}, h("h2", {}, T("Speed and sharing")), h("p.dim", {}, T("For all torrents, also the ones you add yourself.")),
-        l ? form(save("torrents/settings", () => ({ down_kb: Math.round(down.value * 1024), up_kb: Math.round(up.value * 1024), ratio: +ratio.value, active: +active.value })),
-          [[T("Download speed in MB/s (0 means no limit)"), down], [T("Upload speed in MB/s (0 means no limit)"), up], [T("Stop sharing at this ratio (0 means keep sharing)"), ratio], [T("Downloads at the same time"), active]])
-          : h("p.note", {}, T("You can only see and change these while the VPN is connected."))),
-      h("section", {}, h("h2", {}, T("Cleaning up torrents")), h("p.dim", {}, T("For torrents that Thuisbios chose itself: series, films and releases it only takes the subtitles from. If nothing comes in for this many hours, it deletes the torrent and looks for another one. A finished torrent is shared until it reaches your ratio, or for at most this many days. Then its files are deleted. Your library keeps its own copy. Torrents you added yourself stay until you remove them.")),
+        l ? form(save("torrents/settings", () => ({ down_kb: Math.round(down.value * 1024), up_kb: Math.round(up.value * 1024), ratio: +ratio.value, active: +active.value, sharing: +sharing.value })),
+          [[T("Download speed in MB/s (0 means no limit)"), down], [T("Upload speed in MB/s (0 means no limit)"), up], [T("Stop sharing at this ratio (0 means keep sharing)"), ratio], [T("Downloads at the same time"), active], [T("Torrents that share at the same time"), sharing]])
+          : h("p.note", {}, T("You can only see and change these while the VPN is connected.")),
+        l && h("p.dim.small.under", {}, T("The rest waits in line to share. A torrent that nobody is downloading from doesn't count, because it doesn't use your disk."))),
+      h("section", {}, h("h2", {}, T("Slower at set times")), h("p.dim", {}, T("Every day between these times, torrents go no faster than this. The end can be after midnight. Outside these times your normal limits count. NZB downloads don't change.")),
+        s.slow_now && h("p.small.good", {}, T`On now, until ${slow.end}.`),
+        h("form.stack.limits", { onsubmit: save("torrents/slow", () => ({ on: on.checked, start: start.value, end: end.value, down_kb: Math.round(slowDown.value * 1024), up_kb: Math.round(slowUp.value * 1024) })) },
+          h("label.tick", {}, on, T("Slower at set times")), h(".row.times", {}, h("label.grow", {}, T("From"), start), h("label.grow", {}, T("Until"), end)), h("p.dim.small", {}, T`It is ${s.clock} on your server now.`),
+          h("label", {}, T("Download speed in MB/s (0 means your normal limit)"), slowDown), h("label", {}, T("Upload speed in MB/s (0 means your normal limit)"), slowUp), h(".row", {}, h("button", {}, T("Save limits"))))),
+      h("section", {}, h("h2", {}, T("Cleaning up torrents")), h("p.dim", {}, T("For torrents that Thuisbios chose itself: series, films and releases it only takes the subtitles from. If nothing comes in for this many hours, it deletes the torrent and looks for another one. A finished torrent is shared until it reaches your ratio, or for at most this many days. Then its files are deleted. Your library keeps its own copy.")),
         form(save("torrents/cleaning", () => ({ stalled: +hours.value, share_days: +days.value })), [[T("Hours without progress"), hours], [T("Days to share at most"), days]])),
+      h("section", {}, h("h2", {}, T("Torrents you added yourself")), h("p.dim", {}, T("This many days after the download was complete, Thuisbios stops sharing it and takes it off the list. The files always stay, and you delete those yourself. This also counts for torrents that are in the list now.")),
+        form(save("torrents/own", () => ({ days: +own.value })), [[T("Days on the list (0 means until you remove them)"), own]]),
+        s.let_go.length > 0 && h("details", {}, h("summary", {}, T("Taken off the list, files are still there")), h("ul.list", {}, s.let_go.map(x => h("li", {}, h(".grow", {}, h("strong.name", {}, x.name), h("p.dim.small.num", {}, [date(x.at * 1000), size(x.size), x.kept ? T("in your folder for manual downloads") : T`in ${S("Manual downloads")}`].join(", ")))))))),
       h("section", {}, h(".row.apart", {}, h("h2", {}, T("VPN")), h("button", { onclick: () => location.hash = "torrents" }, T("Open"))), h("p.dim", {}, T("You see and change the VPN on the Torrents page.")))];
   },
   async usenet() {

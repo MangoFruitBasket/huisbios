@@ -4,6 +4,9 @@ from __future__ import annotations
 from .base import ConnectorError, Download, Downloader
 
 
+COMPLETE = ("seeding", "waiting to share", "done")
+
+
 class BuiltinTorrents(Downloader):
     label, needs = "Torrents", ()
 
@@ -22,17 +25,17 @@ class BuiltinTorrents(Downloader):
     async def status(self) -> dict:
         s = await self.vpn.ask("GET", "/status")
         rows = await self.vpn.ask("GET", "/torrents")
-        busy = [t for t in rows if t["state"] not in ("seeding", "done")]
+        busy = [t for t in rows if t["state"] not in COMPLETE]
         # it has no switch for everything, so it counts as paused when every download is
         return {"speed": s["down"], "left": sum(t["size"] - t["done"] for t in busy), "paused": bool(busy) and all(t["state"] == "paused" for t in busy), "limit": s["settings"]["down_kb"], "free": 0}
 
     async def downloads(self) -> list[Download]:
         return [Download(t["hash"], t["name"], t["size"], t["size"] - t["done"], t["state"], t["error"], t["hash"])
-                for t in await self.vpn.ask("GET", "/torrents") if t["state"] not in ("seeding", "done")]
+                for t in await self.vpn.ask("GET", "/torrents") if t["state"] not in COMPLETE]
 
     async def history(self, limit=30) -> list[dict]:
         return [{"name": t["name"], "size": t["size"], "ok": True, "status": t["state"], "date": None}
-                for t in await self.vpn.ask("GET", "/torrents") if t["state"] in ("seeding", "done")][:limit]
+                for t in await self.vpn.ask("GET", "/torrents") if t["state"] in COMPLETE][:limit]
 
     async def add(self, kind: str, magnet: str | None = None, file: str | None = None) -> str:
         """For the Sonarr and Radarr replacement: films go to Movie Downloads, series to TV Downloads."""
@@ -43,7 +46,7 @@ class BuiltinTorrents(Downloader):
     async def _all(self, action):
         """Only what isn't finished: sharing goes on, and what stopped sharing doesn't start again."""
         for t in await self.vpn.ask("GET", "/torrents"):
-            if t["state"] not in ("seeding", "done") and (t["state"] == "paused") == (action == "resume"):
+            if t["state"] not in COMPLETE and (t["state"] == "paused") == (action == "resume"):
                 await self.act(t["hash"], action)
 
     async def pause(self):

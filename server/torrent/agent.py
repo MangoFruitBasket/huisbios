@@ -56,6 +56,12 @@ class Settings(BaseModel):
     up_kb: int = Field(0, ge=0)
     ratio: float = Field(1.0, ge=0)
     active: int = Field(5, ge=1, le=100)
+    sharing: int = Field(50, ge=1, le=200)      # one that nobody downloads from doesn't count
+
+
+class Slow(BaseModel):
+    down_kb: int = Field(0, ge=0)       # 0 leaves the normal limit
+    up_kb: int = Field(0, ge=0)
 
 
 class Fetch(BaseModel):
@@ -91,7 +97,7 @@ def clear(paths: list[Path]) -> list[dict]:
 
 class Client:
     def __init__(self):
-        self.settings = Settings()
+        self.settings, self.slow = Settings(), Slow()
         self.session = lt.session({
             "listen_interfaces": f"{ADDRESS}:6881", "outgoing_interfaces": ADDRESS,
             "enable_dht": True, "enable_lsd": False, "enable_upnp": False, "enable_natpmp": False,
@@ -128,10 +134,15 @@ class Client:
         except (OSError, ValueError):
             self.apply(self.settings)
 
+    def pace(self) -> None:
+        """The slower speed of set hours never makes it faster than the normal limit."""
+        lowest = lambda *kb: min((x for x in kb if x), default=0) * 1024
+        self.session.apply_settings({"download_rate_limit": lowest(self.settings.down_kb, self.slow.down_kb), "upload_rate_limit": lowest(self.settings.up_kb, self.slow.up_kb)})
+
     def apply(self, s: Settings):
         self.settings = s
-        self.session.apply_settings({"download_rate_limit": s.down_kb * 1024, "upload_rate_limit": s.up_kb * 1024,
-                                     "active_downloads": s.active, "active_seeds": 50, "active_limit": 200})
+        self.pace()
+        self.session.apply_settings({"active_downloads": s.active, "active_seeds": s.sharing, "active_limit": s.active + s.sharing + 100})
         self.write(STATE / "settings.json", s.model_dump_json().encode())
 
     @staticmethod
@@ -329,8 +340,11 @@ class Client:
         if s.errc.value():
             state = "error"
         elif held:
-            state = "queued" if s.auto_managed else ("done" if s.is_finished else "paused")
-        return {"hash": str(t.info_hash()), "name": s.name or "Waiting for the name", "state": state, "error": s.errc.message() if s.errc.value() else "",
+            state = ("waiting to share" if s.is_finished else "queued") if s.auto_managed else ("done" if s.is_finished else "paused")
+        # since when something you added yourself is complete, and in the folder where it stays
+        there = kept and Path(s.save_path) != ARRIVING / str(t.info_hash()) or Path(s.save_path) == ROOT / PLACES["manual"] and not MANUAL.is_dir()
+        finished = s.completed_time if there and s.is_finished and s.total_wanted and state in ("seeding", "waiting to share", "done") else 0
+        return {"hash": str(t.info_hash()), "finished": finished, "name": s.name or "Waiting for the name", "state": state, "error": s.errc.message() if s.errc.value() else "",
                 "size": s.total_wanted, "done": s.total_wanted_done, "down": s.download_payload_rate, "up": s.upload_payload_rate,
                 "seeds": s.num_seeds, "peers": s.num_peers, "ratio": round(s.all_time_upload / s.total_wanted, 2) if s.total_wanted else 0,
                 "added": s.added_time, "folder": PLACES["film" if Path(s.save_path) == FILMS / SHARED else "series"] if (shared := Path(s.save_path).name == SHARED) else PLACES["manual"] if kept else Path(s.save_path).name, "shared": shared, "moving": str(t.info_hash()) == self.moving, "kept": kept, "details": s.has_metadata}
@@ -416,6 +430,12 @@ def build(c: Client) -> FastAPI:
     @app.put("/settings")
     async def settings(body: Settings):
         c.apply(body)
+
+    @app.put("/slow")
+    async def slow(body: Slow):
+        if body != c.slow:
+            c.slow = body
+            c.pace()
 
     @app.put("/port/{port}")
     async def port(port: int):

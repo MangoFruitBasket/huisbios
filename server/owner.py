@@ -30,6 +30,7 @@ from .subtitles import REASONS as BAD_SUBTITLE
 from .subtitles import LABELS as SUBTITLE_ORDER
 from .subtitles import Subtitles
 from .torrent.browse import CATEGORIES, Browser
+from .torrent.routine import Routine
 from .torrent.vpn import Pia, Vpn, parse_config
 from .usenet.client import Usenet
 from .web import NAME, Door, base_app
@@ -198,6 +199,19 @@ class TorrentSettings(BaseModel):
     up_kb: int = Field(ge=0, le=10_000_000)
     ratio: float = Field(ge=0, le=1000)
     active: int = Field(ge=1, le=100)
+    sharing: int = Field(ge=1, le=200)
+
+
+class SlowTorrents(BaseModel):
+    on: bool
+    start: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    end: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    down_kb: int = Field(ge=0, le=10_000_000)
+    up_kb: int = Field(ge=0, le=10_000_000)
+
+
+class OwnTorrents(BaseModel):
+    days: int = Field(ge=0, le=3650)            # 0 keeps them on the list
 
 
 class TorrentCleaning(BaseModel):
@@ -309,7 +323,7 @@ def clean_url(url: str) -> str:
     return url
 
 
-def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser, usenet: Usenet, home: HomeAddress, push: Push, players: Players, subtitles: Subtitles):
+def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser, usenet: Usenet, home: HomeAddress, push: Push, players: Players, subtitles: Subtitles, routine: Routine):
     testing = asyncio.Lock()
     app = base_app("owner")
     door = Door(store, "owner", days=30)
@@ -523,7 +537,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     @app.get("/api/torrents", dependencies=[me])
     async def torrents():
         rows, own = await vpn.ask("GET", "/torrents"), set().union(*(e.torrents() for e in hub.engines()))
-        return {"rows": [r | {"own": r["hash"] in own} for r in rows], "status": await vpn.ask("GET", "/status")}
+        return {"rows": [r | {"own": r["hash"] in own} for r in rows], "status": await vpn.ask("GET", "/status"), "slow_until": routine.slow()["end"] if routine.slow_now() else None}
 
     @app.post("/api/torrents", dependencies=[me])
     async def add_torrent(body: NewTorrent):
@@ -537,12 +551,27 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     async def all_torrent_settings():
         """The torrent client keeps its own limits, so those can only be read while it runs. The rest is for series, films and borrowed subtitles."""
         status = await outcome(lambda: vpn.ask("GET", "/status"))
-        return {"limits": status["data"]["settings"] if status["ok"] else None, "stalled": store.get("series_stalled", STALLED), "share_days": store.get("series_share_days", SHARE_DAYS)}
+        return {"limits": status["data"]["settings"] if status["ok"] else None, "stalled": store.get("series_stalled", STALLED), "share_days": store.get("series_share_days", SHARE_DAYS),
+                "slow": routine.slow(), "slow_now": routine.slow_now(), "clock": time.strftime("%H:%M"), "own_days": routine.days(), "let_go": routine.gone()}
 
     @app.put("/api/torrents/cleaning", dependencies=[me])
     async def torrent_cleaning(body: TorrentCleaning):
         store.put("series_stalled", body.stalled)
         store.put("series_share_days", body.share_days)
+
+    @app.put("/api/torrents/slow", dependencies=[me])
+    async def slow_torrents(body: SlowTorrents):
+        if body.on and body.start == body.end:
+            raise HTTPException(422, "The start and the end can't be the same time.")
+        if body.on and not (body.down_kb or body.up_kb):
+            raise HTTPException(422, "Fill in a download or upload speed for these hours.")
+        store.put("torrent_slow", body.model_dump())
+        await outcome(routine.pace)         # right away when the torrent client runs, otherwise as soon as it does
+
+    @app.put("/api/torrents/own", dependencies=[me])
+    async def own_torrents(body: OwnTorrents):
+        store.put("torrent_own_days", body.days)
+        note("torrents: days before your own ones go off the list", days=body.days)
 
     @app.put("/api/torrents/settings", dependencies=[me])
     async def torrent_settings(body: TorrentSettings):

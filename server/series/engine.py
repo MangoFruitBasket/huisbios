@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from ..connectors.base import ConnectorError, Library, QueueItem, Title
+from ..connectors.torrents import COMPLETE
 from ..diary import note, speed
 from ..posters import Posters
 from ..store import Store
@@ -941,7 +942,7 @@ class BuiltinSeries(Library):
         """Where a download is, once it is complete."""
         if protocol == "usenet":
             return (self.root if j["result"].startswith(INCOMING + "/") else self.downloads / "NzbDownloads") / j["result"] if j["state"] == "done" else None
-        return (self.root / SHARED if j.get("shared") else self.downloads / "Torrent downloads" / j["folder"]) / j["name"] if j["state"] in ("seeding", "done") and j["size"] else None
+        return (self.root / SHARED if j.get("shared") else self.downloads / "Torrent downloads" / j["folder"]) / j["name"] if j["state"] in COMPLETE and j["size"] else None
 
     borrowed = staticmethod(lambda protocol, job: False)        # whether a download is only there for its subtitles
 

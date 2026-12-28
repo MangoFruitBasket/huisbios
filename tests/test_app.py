@@ -561,7 +561,8 @@ def test_series_without_sonarr(owner, world):
     assert (own["profile"], own["wanted_language"]) == (3, "Dutch")
     cleaning = lambda **k: owner.put("/api/torrents/cleaning", json={"stalled": 12, "share_days": 14} | k).status_code
     assert client(OWNER).get("/api/torrents/settings").status_code == client(OWNER).put("/api/torrents/cleaning", json={"stalled": 9, "share_days": 9}).status_code == 401
-    assert owner.get("/api/torrents/settings").json() == {"limits": None, "stalled": 12, "share_days": 14}         # no VPN here, so no torrent client
+    known = lambda: {k: v for k, v in owner.get("/api/torrents/settings").json().items() if k in ("limits", "stalled", "share_days")}
+    assert known() == {"limits": None, "stalled": 12, "share_days": 14}         # no VPN here, so no torrent client
     have = next(p for p in root.rglob("*.mkv") if p.is_relative_to(root / "Polder") or "Polder" in str(p))
     extra = have.with_name("Polder.S01E02.480p.DVDRip-OLD.avi")
     extra.write_bytes(b"x" * 1000)
@@ -576,7 +577,15 @@ def test_series_without_sonarr(owner, world):
     assert owner.post("/api/bin/delete", json={"paths": [got["rows"][0]["path"]]}).json() == {"deleted": 1} and not old.exists()
     assert owner.get("/api/bin").json()["rows"] == [] and "deleted from the bin" in owner.get("/api/log?test=false").text
     assert cleaning(stalled=0) == cleaning(share_days=0) == 422 and cleaning(stalled=36, share_days=7) == 200
-    assert owner.get("/api/torrents/settings").json() == {"limits": None, "stalled": 36, "share_days": 7}
+    assert known() == {"limits": None, "stalled": 36, "share_days": 7}
+    hours = {"on": True, "start": "18:00", "end": "23:30", "down_kb": 1024, "up_kb": 0}
+    slow = lambda **k: owner.put("/api/torrents/slow", json=hours | k).status_code
+    assert slow() == slow(on=False, end="18:00", down_kb=0) == slow(start="22:00", end="06:00") == 200
+    assert [slow(**k) for k in ({"end": "18:00"}, {"down_kb": 0}, {"start": "24:00"}, {"start": "9:00"})] == [422] * 4
+    assert [owner.put("/api/torrents/own", json={"days": d}).status_code for d in (-1, 30)] == [422, 200]
+    got = owner.get("/api/torrents/settings").json()
+    assert got["slow"] == hours | {"start": "22:00", "end": "06:00"} and got["own_days"] == 30 and got["let_go"] == []
+    assert {client(OWNER).put(f"/api/torrents/{x}", json=b).status_code for x, b in (("slow", hours), ("own", {"days": 1}))} == {401}
     order = owner.get("/api/series").json()["order"]
     assert order == owner.get("/api/series").json()["standard_order"] and order[0] == "quality"
     assert owner.put("/api/series", json={"order": order[::-1]}).status_code == 200 and owner.get("/api/series").json()["order"] == order[::-1]

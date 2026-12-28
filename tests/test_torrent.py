@@ -317,3 +317,88 @@ def test_removed_stays_removed(manual, wait):
     (manual.agent.STATE / f"{'0' * 40}.resume").write_bytes(b"d1:ai1ee")
     c = manual.start()
     assert not c.session.get_torrents() and not c.unread
+
+
+def test_hours_past_midnight():
+    from server.torrent.routine import within
+    assert [within("18:00", "23:00", t) for t in ("17:59", "18:00", "22:59", "23:00")] == [False, True, True, False]
+    assert [within("22:00", "06:00", t) for t in ("21:59", "22:00", "00:00", "05:59", "06:00")] == [False, True, True, True, False]
+
+
+class Told:
+    """The real torrent client behind what the web app uses to talk to it."""
+    state = "on"
+
+    def __init__(self, app):
+        self.app = app
+
+    async def ask(self, method, path, **kw):
+        from server.connectors.base import ConnectorError
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(self.app), base_url="http://agent") as web:
+            r = await web.request(method, path, **kw)
+        if r.status_code >= 400:
+            raise ConnectorError(r.text)
+        return r.json()
+
+
+def test_slower_and_off_the_list(manual, tmp_path, monkeypatch):
+    from server.connectors.torrents import BuiltinTorrents
+    from server.store import Store
+    from server.torrent import routine
+    c = manual.start()
+    c.apply(manual.agent.Settings(down_kb=1000, up_kb=0, sharing=3))
+    engine = type("Engine", (), {"torrents": lambda self: ours})()
+    ours, told = set(), Told(manual.agent.build(c))
+    r = routine.Routine(Store(tmp_path / "config"), told, lambda: [engine])
+    limits = lambda: [c.session.get_settings()[k] // 1024 for k in ("download_rate_limit", "upload_rate_limit")]
+    clock = lambda t: monkeypatch.setattr(routine, "datetime", type("Now", (), {"now": staticmethod(lambda: type("T", (), {"strftime": lambda self, f: t})())}))
+    r.store.put("torrent_slow", {"on": True, "start": "18:00", "end": "23:00", "down_kb": 5000, "up_kb": 200})
+    for now, want in (("17:00", [1000, 0]), ("19:00", [1000, 200]), ("23:00", [1000, 0])):          # never faster than the normal limit
+        clock(now)
+        asyncio.run(r.pace())
+        assert limits() == want
+    assert c.session.get_settings()["active_seeds"] == 3 and c.settings.up_kb == 0
+
+    film, mine, chosen = manual.add(c, "Film", "film"), manual.add(c), manual.add(c, "Chosen")
+    ours.add(chosen)
+    where = lambda h: c.describe(c.find(h))
+    assert where(mine)["finished"] == 0                     # still has to move
+    manual.until(c, lambda: all(where(h)["kept"] for h in (mine, chosen)) and not c.moving and where(film)["state"] == "seeding")
+    assert abs(where(mine)["finished"] - time.time()) < 60 and where(film)["finished"] == 0
+    there = lambda: {t["hash"] for t in asyncio.run(told.ask("GET", "/torrents"))}
+    later = lambda days: monkeypatch.setattr(routine.time, "time", lambda t=time.time(): t + days * 86400)
+    later(40)
+    asyncio.run(r.let_go())
+    assert there() == {film, mine, chosen}                  # switched off until you choose a number of days
+    r.store.put("torrent_own_days", 50)
+    asyncio.run(r.let_go())
+    assert there() == {film, mine, chosen}
+    r.store.put("torrent_own_days", 30)
+    asyncio.run(r.let_go())
+    assert there() == {film, chosen} and [x["name"] for x in r.gone()] == ["Holiday"]
+    assert manual.whole(manual.folder) and manual.whole(manual.folder, "Chosen")
+    asyncio.run(c.close())
+    assert manual.whole(manual.folder) and not (manual.agent.STATE / f"{mine}.resume").exists()
+
+    # complete, but waiting for its turn to share: that is a finished download, not one that still has to start
+    from server.series.engine import BuiltinSeries
+    c.session.pause()
+    d = where(film) | {"state": "waiting to share"}
+    engine = type("E", (), {"root": tmp_path, "downloads": tmp_path})()
+    assert BuiltinSeries.landed(engine, "torrent", d).name == "Film"
+
+    class Fixed:
+        async def ask(self, *a, **k):
+            return [d]
+    assert asyncio.run(BuiltinTorrents(Fixed()).downloads()) == []
+
+
+def test_waiting_to_share(manual):
+    """More complete torrents than may share at once, forced with the rule for quiet ones switched off."""
+    c = manual.start()
+    c.session.apply_settings({"dont_count_slow_torrents": False, "auto_manage_interval": 1})
+    c.apply(manual.agent.Settings(sharing=1))
+    for name in ("A", "B", "C"):
+        manual.add(c, name, "film")
+    states = lambda: sorted(c.describe(t)["state"] for t in c.session.get_torrents())
+    manual.until(c, lambda: states() == ["seeding", "waiting to share", "waiting to share"], 30)

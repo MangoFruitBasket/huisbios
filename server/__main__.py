@@ -22,6 +22,7 @@ from .series.engine import BuiltinSeries
 from .store import Store
 from .subtitles import Subtitles
 from .torrent.browse import Browser
+from .torrent.routine import Routine
 from .torrent.vpn import Vpn
 from .usenet.client import Usenet
 
@@ -76,9 +77,10 @@ async def main():
     subtitles.series, subtitles.films = series, films
     series.borrowed = films.borrowed = subtitles.borrow.has
     home = HomeAddress(store)
+    routine = Routine(store, vpn, hub.engines)
     # the friends app is not given the torrent part at all
     servers = [Server(uvicorn.Config(app, host="0.0.0.0", port=port, access_log=False, server_header=False, log_level="info"))
-               for app, port in ((owner.build(store, hub, requests, vpn, browser, usenet, home, push, players, subtitles), int(os.environ.get("OWNER_PORT", 8700))),
+               for app, port in ((owner.build(store, hub, requests, vpn, browser, usenet, home, push, players, subtitles, routine), int(os.environ.get("OWNER_PORT", 8700))),
                                  (friends.build(store, hub, requests, push), int(os.environ.get("FRIENDS_PORT", 8701))))]
 
     def stop():
@@ -87,7 +89,7 @@ async def main():
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop)
-    keepers = [asyncio.create_task(x.keep()) for x in (vpn, usenet, series, films, home, push, subtitles)] + [asyncio.create_task(watch([series, films]))]
+    keepers = [asyncio.create_task(x.keep()) for x in (vpn, usenet, series, films, home, push, subtitles, routine)] + [asyncio.create_task(watch([series, films]))]
     await asyncio.gather(*(s._serve() for s in servers))
     for k in keepers:
         k.cancel()
