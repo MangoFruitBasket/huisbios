@@ -13,6 +13,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from base64 import urlsafe_b64encode
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 
 import httpx
@@ -23,6 +24,7 @@ from server.hub import Hub
 from server.phoneapp import lock
 from server.series.align import invented
 from server.store import Store, digest
+from server.week import WeekLink
 from tests.fakes import KEY, PORTS, TMDB_KEY
 from tests.news import News, certificate, post
 from tests.test_subtitles import srt
@@ -847,3 +849,79 @@ def test_open_pages_can_tell_there_is_a_newer_one(owner):
         assert f'<html data-build="{build}" lang="en">' in page.text and page.headers["cache-control"] == "no-cache"
         assert c.get("/api/state").headers["x-build"] == c.get("/app/app.js").headers["x-build"] == build
     assert build_of("owner") != build_of("friends") and (WEB / "shared/ui.js").is_file()
+
+
+def test_calendar_link(owner, world):
+    about = lambda: owner.get("/api/week").json()
+    address = lambda url: owner.put("/api/friends/address", json={"url": url})
+    before, out, https = owner.get("/api/friends").json()["url"], client(FRIENDS), {"x-forwarded-proto": "https"}
+    try:
+        for url, problem in (("", "address"), ("http://films.example.com", "https"), ("https://192.168.1.10", "home")):
+            address(url)
+            assert about() | {"used": None} == {"on": True, "problem": problem, "link": None, "used": None}
+        address("https://films.example.com")
+        link = about()["link"]
+        code = link.removeprefix("https://films.example.com/week/")
+        assert len(code) == 40 and code.isalnum() and about()["used"] is None
+
+        assert out.get("/week/" + code).status_code == 403                                     # only over HTTPS
+        r = out.get("/week/" + code, headers=https)
+        got = r.json()
+        assert r.status_code == 200 and r.headers["cache-control"] == "no-store" and r.headers["x-robots-tag"] == "noindex, nofollow, noarchive" and r.headers["referrer-policy"] == "no-referrer" and got["complete"] is True and about()["used"]
+        items = [i for d in got["days"] for i in d["items"]]
+        assert "Lighthouse North" in {i["title"] for i in items} and {i["kind"] for i in items} == {"series", "film"}
+        assert all(set(i) == ({"kind", "title", "release"} if i["kind"] == "film" else {"kind", "title", "episode", "time"}) for i in items)
+        assert set(got) == {"today", "until", "complete", "days"} and got["days"] == sorted(got["days"], key=lambda d: d["date"])
+
+        # nowhere else, and not without the right code
+        assert client(OWNER).get("/week/" + code, headers=https).status_code == 404
+        assert client(OWNER).get("/api/week").status_code == 401 and out.get("/api/week").status_code == 404
+        wrong = out.get("/week/" + code[:-1] + "é", headers=https)
+        assert (wrong.status_code, wrong.json()) == (404, out.get("/nothing").json())
+
+        owner.put("/api/week", json={"on": False})
+        assert about()["on"] is False and out.get("/week/" + code, headers=https).status_code == 404
+        owner.put("/api/week", json={"on": True})
+        assert about()["link"] == link and out.get("/week/" + code, headers=https).status_code == 200
+        owner.post("/api/week/new")
+        new = about()["link"].rsplit("/", 1)[1]
+        assert new != code and about()["used"] is None and out.get("/week/" + code, headers=https).status_code == 404
+
+        assert [out.get(f"/week/{n}", headers=https).status_code for n in range(40)][-1] == 429
+        assert out.get("/week/" + new, headers=https).status_code == 200                       # guessing doesn't shut out your own link
+        text = owner.get("/api/log").text
+        assert code not in text and new not in text and "calendar link: read" in text and "calendar link: new code" in text
+    finally:
+        address(before)
+
+
+def test_calendar_link_counts_whole_days_of_your_own(tmp_path, monkeypatch):
+    asked = []
+
+    class Shelf:
+        def __init__(self, kind):
+            self.kind = kind
+
+        async def calendar(self, start, end):
+            asked.append((start.isoformat(), end.isoformat()))
+            if self.kind == "film":
+                raise ConnectorError("Can't reach http://192.168.1.10")
+            return [{"kind": "series", "title_id": 1, "title": "Night", "detail": "S01E01 One", "date": "2026-12-27T23:30:00Z", "have": False}]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromtimestamp(1798414200, tz)      # 28 December 00:30 in Amsterdam, still the 27th in UTC
+    monkeypatch.setenv("TZ", "Europe/Amsterdam")
+    time.tzset()
+    try:
+        monkeypatch.setattr("server.hub.datetime", Clock)
+        hub = Hub(Store(tmp_path))
+        monkeypatch.setattr(hub, "library", Shelf)
+        got = asyncio.run(WeekLink(hub.store, hub).read())
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+    assert set(asked) == {("2026-12-28T00:00:00+01:00", "2027-01-04T23:59:59+01:00")}
+    assert got == {"today": "2026-12-28", "until": "2027-01-04", "complete": False, "days": [
+        {"date": "2026-12-28", "weekday": "Monday", "items": [{"kind": "series", "title": "Night", "episode": "S01E01 One", "time": "00:30"}]}]}

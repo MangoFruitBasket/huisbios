@@ -21,7 +21,7 @@ const SETTINGS = {
   subtitles: [T("Subtitles"), T("OpenSubtitles and SubDL, and when to look for subtitles")],
   torrents: [T("Torrents"), T("Speed, sharing and cleaning up")],
   usenet: [T("Usenet"), T("Your providers and NZBGeek")],
-  connection: [T("Connection"), T("Friends app, the address of your home and the VPN")],
+  connection: [T("Connection"), T("Friends app, calendar link, the address of your home and the VPN")],
   android: [T("Android app"), T("The admin part on your phone and app updates")],
   log: [T("Log"), T("Make a log when something is slow or goes wrong")],
   account: [T("Your account"), T("Language, password and logging out")],
@@ -445,11 +445,12 @@ const parts = {
           h("li", {}, h(".grow", {}, h("strong", {}, "NZBGeek"), h("p.dim.small", {}, T("Searches for NZB files. Needs your API key."))), h("span", { class: geek ? "good" : "dim" }, geek ? T("Connected") : T("Not connected")), h("button", { onclick: () => editIndexer("usenet", { geek: true, id: geek?.id }) }, geek ? T("Change key") : T("Add key")))))];
   },
   async connection() {
-    const [f, home] = await Promise.all([api("GET", "friends"), api("GET", "home")]);
+    const [f, home, week] = await Promise.all([api("GET", "friends"), api("GET", "home"), api("GET", "week")]);
     const url = h("input", { value: f.url, placeholder: "https://request.example.com" });
     return [heading("connection"),
       h("section", {}, h("h2", {}, T("Friends app")), h("p.dim", {}, T("The address your friends use. It goes into invitation links.")),
-        h("form.row", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "friends/address", { url: url.value }); toast(T("Address saved.")); } catch (x) { lost(x); } } }, h("label.grow", {}, T("Address"), url), h("button", {}, T("Save address")))),
+        h("form.row", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "friends/address", { url: url.value }); toast(T("Address saved.")); show(); } catch (x) { lost(x); } } }, h("label.grow", {}, T("Address"), url), h("button", {}, T("Save address")))),
+      weekLink(week),
       homeName(home),
       h("section", {}, h(".row.apart", {}, h("h2", {}, T("VPN")), h("button", { onclick: () => location.hash = "torrents" }, T("Open"))), h("p.dim", {}, T("You see and change the VPN on the Torrents page.")))];
   },
@@ -1049,6 +1050,25 @@ function invite(f, link) {
   const d = modal(h("form.stack", { onsubmit: async e => { e.preventDefault(); try { const { code } = await api("POST", "friends/invite", { note: note.value, auto_approve: auto.checked, weekly_limit: +limit.value }); d.close(); show(); showLink(link(code)); } catch (x) { lost(x); } } },
     h("h2", {}, T("Invite a friend")), !f.url && h("p.note", {}, T("Set the friends app address under Settings, Connection first, so the link is correct.")), h("label", {}, T("Note for yourself"), note), h("label", {}, T("Requests per week (0 means no limit)"), limit), h("label.tick", {}, auto, T("Approve requests automatically")),
     h(".row", {}, h("button.main", {}, T("Create link")), h("button", { type: "button", onclick: () => d.close() }, T("Cancel")))));
+}
+// The browser only gives its clipboard to a page over HTTPS, and at home this page usually isn't
+async function copyText(text) {
+  if (navigator.clipboard) return navigator.clipboard.writeText(text);
+  const box = h("textarea", { value: text, readOnly: true });
+  document.body.append(box); box.select();
+  const done = document.execCommand("copy");
+  box.remove();
+  if (!done) throw new Error(T("Copying doesn't work in this browser. Select the link and copy it yourself."));
+}
+function weekLink(w) {
+  const problem = { address: T("Save the address of your friends app above first. Until then this link can't work from outside."), https: T("The address of your friends app doesn't start with https, so this link can't work from outside yet."),
+    home: T("The address of your friends app only works inside your home, so this link can't work from outside yet.") }[w.problem];
+  return h("section.stack", {}, h("h2", {}, T("Calendar link")), h("p.dim", {}, T("A secret link to what comes out today and in the 7 days after it, for example for a morning report. It only shows titles, episodes and dates. Whoever has the link can read that, so share it with nobody else.")),
+    h("label.tick", {}, h("input", { type: "checkbox", checked: w.on, onchange: async e => { const on = e.target.checked; try { await api("PUT", "week", { on }); toast(on ? T("The calendar link is on.") : T("The calendar link is off.")); e.target.blur(); show(); } catch (x) { lost(x); e.target.checked = !on; } } }), T("Calendar link is on")),
+    w.on && problem && h("p.note", {}, problem),
+    w.on && w.link && [h("code.link", {}, w.link), h("p.dim.small", {}, w.used ? T`Last used ${moment(w.used)}` : T("Not used yet")),
+      h(".row", {}, h("button.main", { onclick: act(() => copyText(w.link), T("Link copied.")) }, T("Copy link")),
+        h("button", { onclick: () => sure(T("Make a new link?"), T("The link you have now stops working at once. Put the new one everywhere you use it."), T("Make a new link"), async () => { await api("POST", "week/new"); show(); return T("The old link no longer works."); }) }, T("New link")))]);
 }
 function showLink(url) {
   const d = modal(h(".stack", {}, h("h2", {}, T("Invitation link")), h("p.dim", {}, T("Works once, for seven days. Send it only to the person it's for.")), h("code.link", {}, url),

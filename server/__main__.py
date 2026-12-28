@@ -25,6 +25,7 @@ from .torrent.browse import Browser
 from .torrent.routine import Routine
 from .torrent.vpn import Vpn
 from .usenet.client import Usenet
+from .week import WeekLink
 
 
 class Server(uvicorn.Server):
@@ -77,11 +78,12 @@ async def main():
     subtitles.series, subtitles.films = series, films
     series.borrowed = films.borrowed = subtitles.borrow.has
     home = HomeAddress(store)
+    week = WeekLink(store, hub)
     routine = Routine(store, vpn, hub.engines)
     # the friends app is not given the torrent part at all
     servers = [Server(uvicorn.Config(app, host="0.0.0.0", port=port, access_log=False, server_header=False, log_level="info"))
-               for app, port in ((owner.build(store, hub, requests, vpn, browser, usenet, home, push, players, subtitles, routine), int(os.environ.get("OWNER_PORT", 8700))),
-                                 (friends.build(store, hub, requests, push), int(os.environ.get("FRIENDS_PORT", 8701))))]
+               for app, port in ((owner.build(store, hub, requests, vpn, browser, usenet, home, push, players, subtitles, routine, week), int(os.environ.get("OWNER_PORT", 8700))),
+                                 (friends.build(store, hub, requests, push, week), int(os.environ.get("FRIENDS_PORT", 8701))))]
 
     def stop():
         for s in servers:

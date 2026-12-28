@@ -34,6 +34,7 @@ from .torrent.routine import Routine
 from .torrent.vpn import Pia, Vpn, parse_config
 from .usenet.client import Usenet
 from .web import NAME, Door, base_app
+from .week import WeekLink
 
 Kind = Literal["series", "film"]
 Scope = Literal["all", "first", "last", "future"]
@@ -324,7 +325,7 @@ def clean_url(url: str) -> str:
     return url
 
 
-def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser, usenet: Usenet, home: HomeAddress, push: Push, players: Players, subtitles: Subtitles, routine: Routine):
+def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser, usenet: Usenet, home: HomeAddress, push: Push, players: Players, subtitles: Subtitles, routine: Routine, week: WeekLink):
     testing = asyncio.Lock()
     app = base_app("owner")
     door = Door(store, "owner", days=30)
@@ -790,6 +791,20 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     @app.put("/api/friends/address", dependencies=[me])
     async def address(body: Address):
         store.put("friends_url", clean_url(body.url) if body.url.strip() else "")
+
+    @app.get("/api/week", dependencies=[me])
+    async def week_link():
+        return week.about()
+
+    @app.put("/api/week", dependencies=[me])
+    async def week_switch(body: Watch):
+        store.put("week_on", body.on)
+        note("calendar link: turned on" if body.on else "calendar link: turned off")
+
+    @app.post("/api/week/new", dependencies=[me])
+    async def week_renew():
+        week.renew()
+        note("calendar link: new code")
 
     @app.put("/api/friends/admin", dependencies=[me])
     async def admin_addresses(body: Addresses):

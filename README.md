@@ -206,6 +206,10 @@ To reach it from outside, use a reverse proxy or tunnel with HTTPS that points t
 Never forward port 8700. With HTTPS, friends can add it to their home screen as an app.
 Your proxy should pass the `X-Forwarded-Proto` header, so the login cookie is marked HTTPS-only.
 
+Under Settings, `Connection` is also a calendar link: a secret address on the same port with what comes out today and in the
+seven days after it, as JSON. It is meant for something that reads it by itself, such as a morning report. It only gives titles,
+episodes and dates, and only works when your proxy passes `X-Forwarded-Proto: https`. You can turn it off or replace it there.
+
 If the address of your home can change, use a fixed name for it: under Settings, `Connection`.
 Huisbios keeps that name up to date, over your normal connection. It works with DuckDNS; `server/address.py`
 is made so other providers can be added. Give your own subdomain a CNAME record to that name.

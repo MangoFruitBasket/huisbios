@@ -120,6 +120,14 @@ export const PAGE = {
   "Remove friend": "Vriend verwijderen", "{} is blocked.": "{} is geblokkeerd.", "{} can log in again.": "{} kan weer inloggen.", "Block": "Blokkeren", "Unblock": "Deblokkeren", "Who is it for?": "Voor wie is het?",
   "Set the friends app address under Settings, Connection first, so the link is correct.": "Vul eerst het adres van de vriendenapp in bij Instellingen, Verbinding, zodat de link klopt.", "Note for yourself": "Notitie voor jezelf", "Create link": "Link maken", "Invitation link": "Uitnodigingslink",
   "Works once, for seven days. Send it only to the person it's for.": "Werkt één keer, zeven dagen lang. Stuur hem alleen naar de persoon voor wie hij is.", "Link copied.": "Link gekopieerd.", "Copy link": "Link kopiëren",
+  "Copying doesn't work in this browser. Select the link and copy it yourself.": "Kopiëren werkt niet in deze browser. Selecteer de link en kopieer hem zelf.",
+  "Calendar link": "Agendalink", "Calendar link is on": "Agendalink staat aan", "The calendar link is on.": "De agendalink staat aan.", "The calendar link is off.": "De agendalink staat uit.",
+  "A secret link to what comes out today and in the 7 days after it, for example for a morning report. It only shows titles, episodes and dates. Whoever has the link can read that, so share it with nobody else.": "Een geheime link naar wat er vandaag en in de 7 dagen daarna uitkomt, bijvoorbeeld voor een ochtendrapport. Hij toont alleen titels, afleveringen en datums. Wie de link heeft kan dat lezen, dus deel hem met niemand anders.",
+  "Save the address of your friends app above first. Until then this link can't work from outside.": "Sla eerst hierboven het adres van je vriendenapp op. Tot dan kan deze link niet van buitenaf werken.",
+  "The address of your friends app doesn't start with https, so this link can't work from outside yet.": "Het adres van je vriendenapp begint niet met https, dus deze link kan nog niet van buitenaf werken.",
+  "The address of your friends app only works inside your home, so this link can't work from outside yet.": "Het adres van je vriendenapp werkt alleen in huis, dus deze link kan nog niet van buitenaf werken.",
+  "Last used {}": "Laatst gebruikt op {}", "Not used yet": "Nog niet gebruikt", "New link": "Nieuwe link", "Make a new link": "Nieuwe link maken", "Make a new link?": "Nieuwe link maken?",
+  "The link you have now stops working at once. Put the new one everywhere you use it.": "De link die je nu hebt werkt meteen niet meer. Zet de nieuwe overal waar je hem gebruikt.", "The old link no longer works.": "De oude link werkt niet meer.",
   // series without Sonarr
   "Let Thuisbios do your series?": "Thuisbios je series laten doen?",
   "Stop the Sonarr container right after this, otherwise both download the same episodes. Bazarr gets its series from Sonarr, so new episodes won't get subtitles from Bazarr any more. You can go back at any time.":
@@ -151,7 +159,7 @@ export const PAGE = {
   "You can only see and change these while the VPN is connected.": "Je kunt deze alleen zien en wijzigen als de VPN verbonden is.",
   "Hours without progress": "Uren zonder voortgang", "Days to share at most": "Hooguit zoveel dagen delen", "What happened": "Wat er gebeurde", "Nothing yet.": "Nog niets.", "Episode data comes from ": "De afleveringsgegevens komen van ", " (CC BY-SA 4.0), scene numbering from ": " (CC BY-SA 4.0), de scene-nummering van ",
   // settings
-  "Sonarr, Radarr, Prowlarr, NZBGet and Bazarr": "Sonarr, Radarr, Prowlarr, NZBGet en Bazarr", "Your providers and NZBGeek": "Je providers en NZBGeek", "Connection": "Verbinding", "Friends app, the address of your home and the VPN": "Vriendenapp, het adres van je huis en de VPN",
+  "Sonarr, Radarr, Prowlarr, NZBGet and Bazarr": "Sonarr, Radarr, Prowlarr, NZBGet en Bazarr", "Your providers and NZBGeek": "Je providers en NZBGeek", "Connection": "Verbinding", "Friends app, calendar link, the address of your home and the VPN": "Vriendenapp, agendalink, het adres van je huis en de VPN",
   "Android app": "Android-app", "The admin part on your phone and app updates": "Het beheer op je telefoon en app-updates", "Make a log when something is slow or goes wrong": "Maak een log als iets traag is of misgaat", "Language, password and logging out": "Taal, wachtwoord en uitloggen",
   "VPN": "VPN", "You see and change the VPN on the Torrents page.": "Je ziet en wijzigt de VPN op de pagina Torrents.",
   // bin

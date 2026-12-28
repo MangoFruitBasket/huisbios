@@ -5,6 +5,7 @@ import asyncio
 import time
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from datetime import time as time_of_day
 
 from .connectors import ENGINES, Connector, ConnectorError, Library, Title
 from .store import Store
@@ -256,7 +257,16 @@ class Hub:
 
     async def calendar(self, days: int, back: int = 0) -> dict:
         now = datetime.now(timezone.utc)
-        start, end = now - timedelta(days=back), now + timedelta(days=days)
+        return await self.between(now - timedelta(days=back), now + timedelta(days=days))
+
+    async def ahead(self, days: int) -> dict:
+        """Whole days on your own clock: all of today, and as many days after it."""
+        today = datetime.now().date()
+        start, end = (datetime.combine(today + timedelta(days=n), time_of_day()).astimezone() for n in (0, days + 1))
+        last = end - timedelta(seconds=1)
+        return await self.between(start, last) | {"first": today.isoformat(), "last": last.date().isoformat()}
+
+    async def between(self, start: datetime, end: datetime) -> dict:
         results = await asyncio.gather(*(outcome(lambda k=k: self.library(k).calendar(start, end)) for k in KINDS))
         items = sorted((i for r in results for i in r.get("data", [])), key=lambda i: i["date"] or "")
         return {"items": items, "errors": [r["error"] for r in results if not r["ok"] and r["connected"]]}

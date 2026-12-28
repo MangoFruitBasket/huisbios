@@ -19,6 +19,7 @@ from .push import SERVICE, Push, read_key
 from .requests import RequestError, Requests
 from .store import Store, digest
 from .web import NAME, Door, Limiter, base_app
+from .week import WeekLink
 
 
 # With this Android opens your invitation links in the app. The fingerprint of the key the app is signed with; it isn't secret.
@@ -63,7 +64,7 @@ def in_full(t: dict) -> dict:
                         "episodes": [{k: e[k] for k in ("season", "number", "title", "date", "have")} | {"wanted": (t["id"] is not None or bool(t.get("app"))) and e["monitored"]} for e in t["episodes"]]}
 
 
-def build(store: Store, hub: Hub, requests: Requests, push: Push):
+def build(store: Store, hub: Hub, requests: Requests, push: Push, week: WeekLink):
     app = base_app("friends")
     door = Door(store, "friend", days=90)
     searches, looks, joins = Limiter(40, 60), Limiter(40, 60), Limiter(30, 900)
@@ -101,6 +102,8 @@ def build(store: Store, hub: Hub, requests: Requests, push: Push):
         except sqlite3.IntegrityError:
             raise RequestError("name_taken", "That name is taken.") from None
         door.enter(request, response, uid)
+
+    week.route(app)
 
     # for the Android app
     @app.get("/.well-known/assetlinks.json")

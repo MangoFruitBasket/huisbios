@@ -71,7 +71,7 @@ def test_values_come_along(words):
 # only for the log file, the firewall, a program or the friends part, which has its own texts
 SKIP = re.compile(r"^(==|AUTHINFO|-A HB|flush |add element|\(no log|vapid|Home address:|NZB servers:|NZB job|VPN manager|Listening failed|VPN lock active|Can't reopen|Can't write to the settings|Huisbios \(|Thuisbios log|"
                   r"\{(Movie|Original) [A-Z]|(movie|release|quality|edition|imdb|tmdb|original) [a-z]+$|(behind the|deleted) scenes$|Bearer \{|MediaBrowser |Thuisbios v$|NZB downloads are off|\^|any maskable|https?:|\{\} files right|not a code|another code|Downloads of the other|This month)|stopped unexpectedly|torrent client stopped\.|"
-                  r"^(manual downloads|NZB downloader|NZB downloads|Torrent client|Torrent downloads|There is no new version\.|Too many searches\. Wait a minute\.|Unknown (title|key)\.|You already asked for this\.|Weekly limit reached\.|"
+                  r"^(manual downloads|NZB downloader|NZB downloads|Torrent client|Torrent downloads|There is no new version\.|HTTPS only|Too many searches\. Wait a minute\.|Unknown (title|key)\.|You already asked for this\.|Weekly limit reached\.|"
                   r"This invitation was used or has expired\.|Would download|and \{\} more|Talk Show|no single connection|rejected the login|written before a power cut|not matched with a download|not there|wrong password|password is incorrect|disk full|"
                   r"zero one two.*|jan feb mar.*|Season \{\}|\{\}: (another size|the checksums differ|read, and not right|its name is taken)|\{\} from \{\})$")
 

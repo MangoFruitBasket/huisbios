@@ -131,7 +131,9 @@ def base_app(folder: str) -> FastAPI:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Build"] = build
-        response.headers["Cache-Control"] = "no-store" if request.url.path.startswith("/api/") else "private, max-age=604800" if request.url.path.startswith("/posters/") and response.status_code == 200 else "no-cache"
+        if request.url.path.startswith("/week/"):       # a secret link: search engines may not list or keep it
+            response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+        response.headers["Cache-Control"] = "no-store" if request.url.path.startswith(("/api/", "/week/")) else "private, max-age=604800" if request.url.path.startswith("/posters/") and response.status_code == 200 else "no-cache"
         return response
 
     @app.exception_handler(ConnectorError)
