@@ -1342,22 +1342,25 @@ function subtitleSite(p, all) {
   const secret = () => h("input", { type: "password", autocomplete: "off", required: !p.on, placeholder: p.on ? T("Saved") : "" });
   const key = secret(), password = secret(), name = h("input", { required: true, autocomplete: "off", value: p.username });
   const link = (url, text) => h("a", { href: url, target: "_blank", rel: "noreferrer" }, text);
+  // before it is connected the choice goes along with the key, afterwards it works right away
+  const vpn = h("input", { type: "checkbox", checked: p.vpn, onchange: async () => {
+    if (!p.on) return;
+    vpn.disabled = true;
+    try { await api("PUT", `subtitles/sites/${p.id}/vpn`, { on: vpn.checked }); toast(vpn.checked ? T`${p.label} now goes through the VPN.` : T`${p.label} now uses your normal connection.`); }
+    catch (x) { vpn.checked = !vpn.checked; lost(x); }
+    vpn.disabled = false;
+  } }), through = h("label.tick", {}, vpn, T("Search and download through the VPN"));
   return h(".conn", {}, h(".row.apart", {}, h("h3", {}, p.label), h("span", { class: p.on && !p.resting ? "good" : "dim" }, p.resting ? T("Limit reached, continues later") : p.on ? T("Connected") : T("Not connected"))),
     askFirst(p, all),
     open ? h("p.dim.small", {}, T("Needs a free account and an API key. You make the key on their site under API consumers: "), link("https://www.opensubtitles.com/en/consumers", "opensubtitles.com"))
       : h("p.dim.small", {}, T("Only needs an API key, which is free with an account: "), link("https://subdl.com/panel/api", "subdl.com")),
     (p.on || p.total > 0) && h("p.small.num", {}, p.allowed ? T`Downloaded today: ${p.today} of ${p.allowed}. In total: ${p.total}.` : T`Downloaded today: ${p.today}. In total: ${p.total}.`, p.bad > 0 && " ", p.bad > 0 && T`Reported as bad: ${p.bad}.`),
-    !open && p.on && [h("label.tick", {}, h("input", { type: "checkbox", checked: p.vpn, onchange: async e => {
-      const x = e.target; x.disabled = true;
-      try { await api("PUT", "subtitles/sites/subdl/vpn", { on: x.checked }); toast(x.checked ? T("SubDL now goes through the VPN.") : T("SubDL now uses your normal connection.")); }
-      catch (y) { x.checked = !x.checked; lost(y); }
-      x.disabled = false;
-    } }), T("Search and download through the VPN")), h("p.dim.small", {}, T("Tested before it goes on. When the VPN is down, SubDL is skipped and never asked over your normal connection."))],
+    p.on && [through, h("p.dim.small", {}, T`Tested before it changes. When the VPN is down, ${p.label} is skipped and never asked over your normal connection.`)],
     h("form", { onsubmit: async e => {
       e.preventDefault(); go.disabled = true;
-      try { await api("PUT", "subtitles/sites/" + p.id, { api_key: key.value.trim(), ...(open && { username: name.value.trim(), password: password.value }) }); toast(T`${p.label} works and is saved.`); show(); }
+      try { await api("PUT", "subtitles/sites/" + p.id, { api_key: key.value.trim(), ...(!p.on && { vpn: vpn.checked }), ...(open && { username: name.value.trim(), password: password.value }) }); toast(T`${p.label} works and is saved.`); show(); }
       catch (x) { lost(x); go.disabled = false; }
-    } }, h("label", {}, T("API key"), key), open && [h("label", {}, T("Username"), name), h("label", {}, T("Password"), password)],
+    } }, h("label", {}, T("API key"), key), open && [h("label", {}, T("Username"), name), h("label", {}, T("Password"), password)], !p.on && through,
       h(".row", {}, go, p.on && h("button.plain", { type: "button", onclick: () => sure(T`Disconnect ${p.label}?`, T("Subtitles that you have stay."), T("Disconnect"), async () => { await api("DELETE", "subtitles/sites/" + p.id); show(); }) }, T("Disconnect")))));
 }
 // One search for subtitles: each video with its steps. The one that is being done is open, of the others only the result shows

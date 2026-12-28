@@ -204,6 +204,17 @@ def _episode(name: str, want: Wanted) -> bool:
     return bool(p and p.episodes == [want.number] and p.seasons == [want.season])
 
 
+class Tunnel(httpx.AsyncBaseTransport):
+    """Asks through the VPN. The part behind it does one request at a time and follows nothing by itself, so keys go where they would go otherwise."""
+
+    def __init__(self, ask):
+        self.ask = ask
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        got = await self.ask("POST", "/ask", json={"method": request.method, "url": str(request.url), "headers": dict(request.headers), "data": base64.b64encode(await request.aread()).decode()})
+        return httpx.Response(got["status"], headers=got["headers"], content=base64.b64decode(got["data"]))
+
+
 class Sites:
     """The two sites, behind the same three questions: does the account work, what is there, and give me this one."""
 
@@ -215,7 +226,11 @@ class Sites:
         self.rest: dict[str, float] = {}            # until when a site has had enough
         self.gate = asyncio.Lock()
         self.next = 0.0
-        self.vpn = None             # asks the part behind the VPN, once there is one
+        self.tunnel: httpx.AsyncClient | None = None        # the same as web, but through the VPN
+
+    def behind(self, ask) -> None:
+        """Ask is how the part behind the VPN is reached."""
+        self.tunnel = httpx.AsyncClient(timeout=70, headers=self.web.headers, transport=Tunnel(ask))
 
     def saved(self) -> dict[str, dict]:
         return self.store.get("subtitle_sites", {})
@@ -229,76 +244,60 @@ class Sites:
         saved = self.saved()
         return [k for k in self.order() if k in saved and self.rest.get(k, 0) <= time.time()]
 
-    async def save(self, site: str, config: dict) -> None:
-        """Tries it first. An empty key or password keeps the saved one."""
+    async def save(self, site: str, config: dict, vpn: bool | None = None) -> None:
+        """Tries it first. An empty key or password keeps the saved one, and without a choice the VPN stays as it was."""
         old = self.saved().get(site, {})
+        way = {"vpn": True} if (old.get("vpn") if vpn is None else vpn) else {}
         new = {k: v.strip() if k != "password" else v for k, v in config.items()}
         new = {k: v or old.get(k, "") for k, v in new.items()}
         if site == "opensubtitles":
             if not all(new.get(k) for k in ("api_key", "username", "password")):
                 raise ConnectorError("OpenSubtitles needs an API key, a username and a password.")
+            new |= way
             _, _, allowed = await self.login(new)
             new["allowed"] = allowed
         else:
-            new = {"api_key": new.get("api_key", "")}
+            new = {"api_key": new.get("api_key", "")} | way
             if not new["api_key"]:
                 raise ConnectorError("SubDL needs an API key.")
-            if old.get("vpn"):
-                new["vpn"] = True
-            await self.try_subdl(new)
+            await self.subdl(new, type="movie", imdb_id="tt0133093", languages="EN", subs_per_page=1)
         self.store.put("subtitle_sites", self.saved() | {site: new})
         self.rest.pop(site, None)
         if site == "opensubtitles":
             self.token = None
 
-    async def try_subdl(self, config: dict) -> None:
-        await self.subdl(config, type="movie", imdb_id="tt0133093", languages="EN", subs_per_page=1)
-
-    async def through_vpn(self, on: bool) -> None:
-        """Whether SubDL is asked through the VPN. On only when SubDL answers there. OpenSubtitles can't: that part only opens pages, and can't log in."""
-        old = self.saved().get("subdl")
-        if not old:
-            raise ConnectorError("Connect SubDL first.")
-        new = {k: v for k, v in old.items() if k != "vpn"} | ({"vpn": True} if on else {})
-        if on:
-            await self.try_subdl(new)
-        self.store.put("subtitle_sites", self.saved() | {"subdl": new})
-        self.rest.pop("subdl", None)
-        note("subtitles: SubDL through the VPN", on=on)
+    async def through_vpn(self, site: str, on: bool) -> None:
+        """On or off only when the site answers that way."""
+        if site not in self.saved():
+            raise ConnectorError(f"Connect {SITES[site]} first.")
+        await self.save(site, {k: "" for k in ("api_key", "username", "password")}, on)
+        note("subtitles: through the VPN", site=site, on=on)
 
     def forget(self, site: str) -> None:
         self.store.put("subtitle_sites", {k: v for k, v in self.saved().items() if k != site})
         if site == "opensubtitles":
             self.token = None
 
-    async def behind(self, url: str, **kw) -> httpx.Response:
-        """Asks SubDL through the VPN, the way indexers are. Never over the normal connection instead. Of an error only the number comes back."""
-        try:
-            got = await self.vpn("POST", "/fetch", json={"url": str(httpx.URL(url, params=kw["params"]) if kw.get("params") else url), "headers": {"user-agent": self.web.headers["user-agent"]} | kw.get("headers", {})}) if self.vpn else None
-        except ConnectorError as e:
-            if code := re.search(r" (\d{3})\.$", str(e)):
-                return httpx.Response(int(code[1]))
-            raise ConnectorError("The VPN is not connected, so SubDL isn't asked." if "not connected" in str(e) else "SubDL can't be reached through the VPN.") from None
-        if not got or "data" not in got:
-            raise ConnectorError("SubDL can't be reached through the VPN.")
-        return httpx.Response(200, content=base64.b64decode(got["data"]))
-
-    async def ask(self, site: str, method: str, url: str, vpn: bool = False, **kw) -> httpx.Response:
+    async def ask(self, site: str, method: str, url: str, config: dict | None = None, **kw) -> httpx.Response:
+        """Config is for one that isn't saved yet. With the VPN chosen it never goes over the normal connection instead."""
+        vpn = (self.saved().get(site, {}) if config is None else config).get("vpn")
+        if vpn and not self.tunnel:
+            raise ConnectorError(f"{SITES[site]} can't be reached through the VPN.")
         for attempt in range(3):
             async with self.gate:           # both allow only a few questions per second
                 await asyncio.sleep(max(0, self.next - time.monotonic()))
                 self.next = time.monotonic() + .4
             try:
-                r = await (self.behind(url, **kw) if vpn else self.web.request(method, url, **kw))
+                r = await (self.tunnel if vpn else self.web).request(method, url, **kw)
             except httpx.HTTPError:
                 raise ConnectorError(f"{SITES[site]} can't be reached.") from None
+            except ConnectorError as e:
+                raise ConnectorError(f"The VPN is not connected, so {SITES[site]} isn't asked." if "not connected" in str(e) else f"{SITES[site]} can't be reached through the VPN.") from None
             if r.status_code == 429 and self._said(r).get("error") in ("daily_limit", "api_download_limit_exceeded", "download_limit_exceeded"):
                 raise self.enough(site)
             if r.status_code not in (429, 502, 503):
                 return r
             await asyncio.sleep(3 * (attempt + 1))
-        if vpn and r.status_code == 429:            # it can be the limit for the day, but there is no telling
-            raise self.enough(site, time.time() + HOUR)
         raise ConnectorError(f"{SITES[site]} is too busy now.")
 
     @staticmethod
@@ -316,7 +315,7 @@ class Sites:
 
     # OpenSubtitles
     async def login(self, config: dict) -> tuple[str, str, int]:
-        r = await self.ask("opensubtitles", "POST", f"{OPEN}/api/v1/login", headers={"api-key": config["api_key"]}, json={"username": config["username"], "password": config["password"]})
+        r = await self.ask("opensubtitles", "POST", f"{OPEN}/api/v1/login", config, headers={"api-key": config["api_key"]}, json={"username": config["username"], "password": config["password"]})
         said = self._said(r)
         if r.status_code in (400, 401):
             raise ConnectorError("OpenSubtitles doesn't accept this username and password. Use your username, not your email address.")
@@ -377,12 +376,7 @@ class Sites:
 
     # SubDL
     async def subdl(self, config: dict, **ask) -> list[dict]:
-        vpn = bool(config.get("vpn"))
-        r = await self.ask("subdl", "GET", f"{SUBDL}/api/v1/subtitles", vpn=vpn, params=ask | {"api_key": config["api_key"]})
-        if vpn and r.status_code == 403:
-            raise ConnectorError("SubDL refuses this: it doesn't accept the API key, or not the address of your VPN.")
-        if vpn and r.status_code in (400, 404):         # what it says with it doesn't come along
-            return []
+        r = await self.ask("subdl", "GET", f"{SUBDL}/api/v1/subtitles", config, params=ask | {"api_key": config["api_key"]})
         said = self._said(r)
         error = str(said.get("error") or said.get("message") or "").lower()
         if r.status_code in (401, 403) or said.get("status") is False and "key" in error:
@@ -422,11 +416,6 @@ class Sites:
 
     async def get(self, site: str, url: str) -> bytes:
         """The key only goes to SubDL itself, also when it sends us on to another address."""
-        if site == "subdl" and self.saved()["subdl"].get("vpn"):        # without the key, because that part passes it on wherever the site sends it
-            r = await self.ask(site, "GET", url, vpn=True, headers={"accept": "*/*"})
-            if r.status_code < 300 and 0 < len(r.content) <= MOST:
-                return r.content
-            raise ConnectorError(f"{SITES[site]} didn't give this subtitle.")
         for _ in range(5):
             here = urlsplit(url)
             if here.scheme != "https" and not url.startswith((OPEN, SUBDL_FILES)):

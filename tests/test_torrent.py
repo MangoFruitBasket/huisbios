@@ -131,6 +131,40 @@ def test_pia(tmp_path, monkeypatch):
     s.shutdown(), s.server_close()
 
 
+def test_one_request_with_an_account(tmp_path, monkeypatch):
+    """What a subtitle site is asked through the VPN: the answer comes back as it is, and keys don't go along to where it sends you on."""
+    monkeypatch.setenv("DOWNLOADS", str(tmp_path))
+    monkeypatch.setenv("VPN_ADDRESS", "127.0.0.1")
+    agent = pytest.importorskip("server.torrent.agent")
+    seen = []
+
+    class Site(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen.append((self.command, self.path, self.headers["api-key"], self.headers["cookie"], self.rfile.read(int(self.headers["content-length"] or 0))))
+            code = {"/login": 200, "/limit": 406, "/on": 302}[self.path]
+            self.send_response(code)
+            self.send_header("location", "/elsewhere") if code == 302 else None
+            self.send_header("content-length", "7")
+            self.end_headers()
+            self.wfile.write(b'{"a":1}')
+        do_GET = do_POST
+
+        def log_message(self, *a):
+            pass
+    s = http.server.HTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(agent.build(None)), base_url="http://agent") as c:
+            ask = lambda path, **kw: c.post("/ask", json={"url": f"http://127.0.0.1:{s.server_port}{path}", "headers": {"api-key": "k", "cookie": "no", "host": "x"}} | kw)
+            a = [(await ask("/login", method="POST", data=base64.b64encode(b'{"u":2}').decode())).json(), (await ask("/limit")).json(), (await ask("/on")).json()]
+            return a, (await c.post("/ask", json={"url": "file:///etc/passwd"})).status_code, (await ask("/login", method="DELETE")).status_code, (await c.post("/ask", json={"url": "http://127.0.0.1:1/"})).status_code
+    a, *codes = asyncio.run(go())
+    s.shutdown(), s.server_close()
+    assert [x["status"] for x in a] == [200, 406, 302] and a[2]["headers"]["location"] == "/elsewhere" and base64.b64decode(a[1]["data"]) == b'{"a":1}' and codes == [422, 422, 502]
+    assert seen == [("POST", "/login", "k", None, b'{"u":2}'), ("GET", "/limit", "k", None, b""), ("GET", "/on", "k", None, b"")]
+
+
 def test_where_series_are_kept(tmp_path, monkeypatch):
     monkeypatch.setenv("DOWNLOADS", str(tmp_path))
     monkeypatch.setenv("VPN_ADDRESS", "127.0.0.1")
