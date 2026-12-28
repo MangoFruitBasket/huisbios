@@ -1204,7 +1204,8 @@ async def test_subtitles_in_the_choice(w):
     w.store.put("series_order", ["season", "english", "quality", "dutch", "other"])     # saved before there was a line for both
     assert w.e.order() == ["season", "english", "quality", "both", "dutch", "other"] and w.e.order() == w.e.order()
     w.store.put("series_order", choose.ORDER)
-    # for real
+    # for real, and not with what the previews above found
+    w.e.kept.asked.clear()
     answer([danish, one(1, subs=["English"]), one(2, subs=["Dutch", "English"])])
     await w.e.watch_season(id, 2, True)
     await settle(w.e)
@@ -1320,3 +1321,88 @@ async def test_plan_is_what_happens(w):
         await w.e.upkeep()
         assert set(asked) == promised, (out, looked, seen)
         assert not seen or promised == {ids[n] for n, a, b in zip((1, 2, 3), out, looked) if a < 0 and b > 1}
+
+
+# ---- the results of a search are used again for an hour
+def fail(w, *names_):
+    for c in (w.nzb, w.vpn):
+        for j in c:
+            if not names_ or j["name"] in names_:
+                j["state"] = "failed"
+
+
+def exact(w):
+    """Indexers that only give what was asked for: a season doesn't give its episodes, or the other way around."""
+    async def find(source, query, category, protocol):
+        w.browser.asked.append(query)
+        last = query.split()[-1].lower() if query else ""
+        return [r for r in w.browser.rows if r["protocol"] == protocol and (not last or f".{last}." in r["title"].lower())], []
+    w.browser.find = find
+
+
+@run
+async def test_a_failed_season_goes_on_with_the_next_and_then_with_episodes(w):
+    exact(w)
+    w.store.put("series_order", ["season", *(k for k in choose.ORDER if k != "season")])           # so the episodes aren't looked at first
+    first, second = "Signal.Box.S01.1080p.BluRay.x264-A", "Signal.Box.S01.1080p.WEB-DL.H264-B"
+    apart = [f"Signal.Box.S01E{n:02}.1080p.WEB-DL.H264-C" for n in range(1, 4)]
+    w.browser.rows = [row(first, 9000), row(second, 6000), *(row(t) for t in apart)]
+    id = await add(w, 1006)
+    assert first in grabbed(w)
+    count = sum(e["season"] == 1 for e in w.e.parts(id))
+    assert count > 2
+    w.browser.asked.clear()
+    fail(w, first)
+    await round_(w)
+    assert second in grabbed(w) and "Signal Box S01" not in w.browser.asked
+    w.browser.asked.clear()
+    fail(w, second)
+    await round_(w)
+    assert set(apart) <= set(grabbed(w)) and {f"Signal Box S01E{n:02}" for n in range(1, 4)} <= set(w.browser.asked)          # these weren't in the list
+    assert len(w.store.all("SELECT * FROM grabs WHERE state='downloading'")) == 3
+
+
+@run
+async def test_two_that_fail_at_once(w):
+    rows = [f"Signal.Box.S01E0{n}.1080p.{x}" for n in (1, 2) for x in ("BluRay.x264-A", "WEB-DL.H264-B")]
+    w.browser.rows = [row(t) for t in rows]
+    exact(w)
+    id = await add(w, 1006)
+    assert sorted(grabbed(w)) == [rows[0], rows[2]]
+    w.browser.asked.clear()
+    fail(w)
+    await round_(w)
+    assert sorted(grabbed(w)) == [rows[1], rows[3]] and not w.browser.asked and not w.store.get("series_owed")
+    last = w.e.past.last(e["id"] for e in w.e.parts(id))
+    assert sum(bool(x["earlier"]) for x in last.values()) == 2
+
+
+@run
+async def test_the_library_button_while_episodes_download(w):
+    exact(w)
+    w.browser.rows = [row("Signal.Box.S01E01.1080p.WEB-DL.H264-A"), row("Signal.Box.S01E01.720p.WEB-DL.H264-B")]
+    id = await add(w, 1006)
+    w.browser.asked.clear()
+    await w.e.search_now(id, 1)
+    await settle(w.e)
+    assert grabbed(w) == ["Signal.Box.S01E01.1080p.WEB-DL.H264-A"] and not any("S01E01" in q for q in w.browser.asked)
+    # of the others the list gave nothing, so they are really searched for
+    assert any("S01E02" in q for q in w.browser.asked)
+
+
+@run
+async def test_the_newest_uploads_took_one_in_between(w):
+    exact(w)
+    a, b = (f"Signal.Box.S01E01.1080p.WEB-DL.H264-{x}" for x in "AB")
+    await add(w, 1006)
+    assert not grabbed(w)                       # the list of an hour ago is empty
+    w.browser.rows = [row(a, subs=["Dutch", "English"])]
+    await w.e.news()
+    assert grabbed(w) == [a]
+    w.browser.rows += [row(b), row("Signal.Box.S01E02.1080p.WEB-DL.H264-D")]
+    w.browser.asked.clear()
+    await w.e.news()
+    news = len(w.browser.asked)
+    fail(w, a)
+    await round_(w)
+    assert sorted(g["release"] for g in w.store.all("SELECT * FROM grabs")) == [b, "Signal.Box.S01E02.1080p.WEB-DL.H264-D"] and w.browser.asked[news:] == []

@@ -16,7 +16,7 @@ from ..connectors.base import ConnectorError, Library, QueueItem, Title
 from ..connectors.torrents import COMPLETE
 from ..diary import note, speed
 from ..posters import Posters
-from ..searches import News, Searches, started_by
+from ..searches import Kept, News, Reuse, Searches, found_earlier, started_by, twice
 from ..store import Store
 from . import align, choose, files, hints, lines, names, subs, tracks
 from .guide import Guide, number_scene
@@ -78,10 +78,11 @@ class BuiltinSeries(Library):
             if "wanted_language" not in {r[1] for r in store.db.execute("PRAGMA table_info(series)")}:
                 store.db.execute("ALTER TABLE series ADD COLUMN wanted_language TEXT NOT NULL DEFAULT ''")      # empty: the original version
         self.past, self.latest = Searches(store, "episode_searches", "episodes"), News(store, "series_news")
+        self.kept = Kept(browser)
         self.disk, self.tidying, self.sweeping, self.tasks = asyncio.Lock(), asyncio.Lock(), asyncio.Lock(), set()
         self.aligning = asyncio.Lock()
         self.searching: set[int] = set()
-        self.again: dict[int, set] = {}
+        self.again: dict[int, dict[int, bool]] = {}         # series → episodes to search for right after, and whether recent results may be used
         self.stopped: set[int] = set()
         self.copied: dict[int, list] = {}     # download → bytes done, total, and three for the speed, while it is being filed
         self.strays: dict[tuple, float] = {}
@@ -312,7 +313,7 @@ class BuiltinSeries(Library):
 
     async def search_now(self, id, season=None) -> None:
         self.one(id)
-        self.later(started_by("asked", self.search(id, season)))
+        self.later(started_by("asked", self.search(id, season, again=True)))
 
     async def episodes(self, id) -> list[dict]:
         return [{"id": e["id"], "season": e["season"], "number": e["number"], "title": e["title"], "date": e["stamp"] or e["date"], "have": bool(e["file"]), "monitored": e["monitored"]}
@@ -518,7 +519,7 @@ class BuiltinSeries(Library):
         await self.clear_up()
         if retry:
             self.refuse(g, "You chose to try another one.")
-            self.later(self.search(g["series_id"], only=json.loads(g["episodes"])))
+            self.later(self.search(g["series_id"], only=json.loads(g["episodes"]), again=True))
 
     async def calendar(self, start, end) -> list[dict]:
         rows = self.store.all("SELECT e.*, s.title show FROM episodes e JOIN series s ON s.id=e.series_id WHERE COALESCE(e.stamp, e.date) >= ? AND COALESCE(e.stamp, e.date) <= ? AND e.monitored AND s.monitored",
@@ -742,30 +743,38 @@ class BuiltinSeries(Library):
                     out.append(f"{t} S{season:02}E{number:02}")
         return list(dict.fromkeys(out))
 
-    async def find(self, query: str) -> tuple[list[dict], list[str]]:
+    async def find(self, query: str, reuse: Reuse | None = None) -> tuple[list[dict], list[str]]:
         rows, errors = [], []
         for protocol in ("usenet", "torrent"):
             if not any(x["on"] and x["protocol"] == protocol for x in self.browser.indexers()):
                 continue
-            t, before = time.monotonic(), len(rows)
+            if (known := self.kept.get(query, protocol, reuse)) is not None:
+                rows += known
+                continue
+            t, before, asked = time.monotonic(), len(rows), time.time()
             try:
                 r, e = await self.browser.find("all", query, "series", protocol)
                 rows, errors = rows + r, errors + e
+                if not e:                   # without the answer of one indexer it isn't the whole choice
+                    self.kept.put(query, protocol, asked, r)
             except ConnectorError as e:
                 errors.append(str(e))
             note("searched", protocol=protocol, query=query or "(newest)", results=len(rows) - before, seconds=round(time.monotonic() - t, 1), errors=errors[-3:])
         return rows, errors
 
-    async def look(self, s: dict, eps: list[dict], wanted: list[dict], whole: bool, by_hand: bool = False, ask: list[str] | None = None) -> tuple[list[choose.Choice], list[str]]:
+    async def look(self, s: dict, eps: list[dict], wanted: list[dict], whole: bool, by_hand: bool = False, ask: list[str] | None = None, reuse: Reuse | None = None) -> tuple[list[choose.Choice], list[str]]:
         seen, errors = {}, []
         for q in ask or self.questions(s, wanted, whole):
-            rows, e = await self.find(q)
+            rows, e = await self.find(q, reuse)
             errors += e
             for r in rows:
                 seen.setdefault((r["title"], r.get("source")), r)
         # by hand the series is known, so a name that also fits another one is fine
         every, cache = [s] if by_hand else self.every(), {s["id"]: eps}
-        choices = [self.judge(r, every, cache, by_hand, s) for r in seen.values()]
+        choices, ids = [self.judge(r, every, cache, by_hand, s) for r in seen.values()], {e["id"] for e in wanted}
+        for r in self.kept.newest(reuse):
+            if (r["title"], r.get("source")) not in seen and (c := self.judge(r, every, cache, by_hand, s)).episodes and {e["id"] for e in c.episodes} <= ids:
+                choices.append(c)
         return sorted(choices, key=lambda c: (c.ok, c.score or (-1,)), reverse=True), list(dict.fromkeys(errors))
 
     # what still has to be looked for survives a restart, and a moment in which no indexer could be reached
@@ -836,11 +845,12 @@ class BuiltinSeries(Library):
             if id not in self.searching:
                 await self.search(id, only=ids)
 
-    async def search(self, id: int, season: int | None = None, only: list[int] | None = None) -> int:
-        """Looks for everything that is missing, whole seasons first. Returns how many were taken."""
+    async def search(self, id: int, season: int | None = None, only: list[int] | None = None, again: bool = False) -> int:
+        """Looks for everything that is missing, whole seasons first. Returns how many were taken. With again the results of the last hour come first."""
         if id in self.searching:
             if only:                        # a download failed while the search was still going: that one comes right after
-                self.again.setdefault(id, set()).update(only)
+                after = self.again.setdefault(id, {})
+                after |= {e: again and after.get(e, True) for e in only}
             return 0
         self.searching.add(id)
         taken = 0
@@ -858,12 +868,18 @@ class BuiltinSeries(Library):
                 eps = self.parts(id)
                 part, all_ = [e for e in todo if e["season"] == n], [e for e in eps if e["season"] == n]
                 if len(part) > 2 and len(part) >= len(all_) * .6 and all(e["aired"] for e in all_):
-                    choices, _ = await self.look(s, eps, all_, whole=True)
-                    taken += await self.season(s, choices)
+                    async def whole(reuse: Reuse | None) -> int:
+                        return await self.season(s, (await self.look(s, eps, all_, whole=True, reuse=reuse))[0], reuse)
+                    taken += await twice(whole, again)
             alone = []
             for e in due():
-                choices, errors = await self.look(s, self.parts(id), [e], whole=False)
-                got = await self.best(choices)
+                choices, errors = [], []
+
+                async def single(reuse: Reuse | None) -> int:
+                    nonlocal choices, errors
+                    choices, errors = await self.look(s, self.parts(id), [e], whole=False, reuse=reuse)
+                    return await self.best(choices)
+                got = await twice(single, again)
                 taken += got
                 if errors and not choices or not got and any(c.ok for c in choices):     # nobody could be asked, or a downloader is still starting
                     self.owe([e["id"]], tries.get(e["id"], 0) + 1)
@@ -882,12 +898,12 @@ class BuiltinSeries(Library):
                     why = choices[0].why[0] if choices and choices[0].why else "Nothing was found."
                     self.note(s["title"], f"Nothing suitable for S{e['season']:02}E{e['number']:02}", " ".join([f"{len(choices)} results. Best: {choices[0].row['title']}. {why}" if choices else why, *errors]))
                 await asyncio.sleep(1)
-            taken += await self.back_to_season(s, alone)
+            taken += await self.back_to_season(s, alone, again)
             self.settled({e["id"] for e in todo} & set(self.under_way()))        # taken as a whole season
         finally:
             self.searching.discard(id)
             if rest := self.again.pop(id, None):
-                self.later(self.search(id, only=list(rest)))
+                self.later(self.search(id, only=list(rest), again=all(rest.values())))
         return taken
 
     async def apart(self, pack: choose.Choice | None, wanted: list[dict], look) -> list[list[choose.Choice]]:
@@ -912,7 +928,7 @@ class BuiltinSeries(Library):
                 covered |= {x["id"] for x in fits[0].episodes}
         return out
 
-    async def season(self, s: dict, choices: list[choose.Choice]) -> int:
+    async def season(self, s: dict, choices: list[choose.Choice], reuse: Reuse | None = None) -> int:
         """Takes a season in one piece, or separate episodes with better subtitles and the season only for the rest."""
         good = [c for c in choices if c.ok]
         if not good:
@@ -922,7 +938,7 @@ class BuiltinSeries(Library):
 
         async def look(what: list[dict], whole: bool) -> list[choose.Choice]:
             await asyncio.sleep(1)
-            return (await self.look(s, self.parts(s["id"]), what, whole))[0]
+            return (await self.look(s, self.parts(s["id"]), what, whole, reuse=reuse))[0]
         taken = 0
         for fits in await self.apart(good[0], [e for e in good[0].episodes if not e["file"]], look):
             if await self.best(fits):
@@ -946,14 +962,17 @@ class BuiltinSeries(Library):
                 return 1
         return await self.best([c for c in packs if c.episodes])
 
-    async def back_to_season(self, s: dict, alone: list[dict]) -> int:
+    async def back_to_season(self, s: dict, alone: list[dict], again: bool = False) -> int:
         """For episodes that were taken separately because of their subtitles, and of which that failed."""
         taken = 0
         for n in sorted({e["season"] for e in alone}):
             ids = {e["id"] for e in alone if e["season"] == n}
             eps = self.parts(s["id"])
-            choices, _ = await self.look(s, eps, [e for e in eps if e["season"] == n], whole=True)
-            got = await self.rest_of([c for c in choices if c.ok and c.parsed.full_season], ids)
+
+            async def whole(reuse: Reuse | None) -> int:
+                choices, _ = await self.look(s, eps, [e for e in eps if e["season"] == n], whole=True, reuse=reuse)
+                return await self.rest_of([c for c in choices if c.ok and c.parsed.full_season], ids)
+            got = await twice(whole, again)
             taken += got
             if got:
                 self.store.put("series_apart", [i for i in self.store.get("series_apart", []) if i not in ids])
@@ -984,7 +1003,7 @@ class BuiltinSeries(Library):
                        c.row["title"], c.row["protocol"], job, c.row.get("source") or "", c.row["size"], json.dumps({"quality": q.name, "version": q.version, "real": q.real, "group": c.parsed.group or ""}), state, now, now, int(by_hand))
         for e in c.episodes:
             self.past.add(e["id"], "trial" if state == "trial" else "taken", row=c.row, how="list" if by_hand else "")
-        self.note(s["title"], f"{'Would download' if state == 'trial' else 'Downloading'} {where}", f"{c.row['title']} from {c.row.get('source')}" + (". You chose this one." if by_hand else ""))
+        self.note(s["title"], f"{'Would download' if state == 'trial' else 'Downloading'} {where}", f"{c.row['title']} from {c.row.get('source')}" + (". You chose this one." if by_hand else found_earlier(c.row)))
 
     # ---- downloads
     async def download(self, row: dict) -> str:
@@ -1123,7 +1142,7 @@ class BuiltinSeries(Library):
         self.note(self.one(g["series_id"])["title"], "Download failed" + (", looking for another" if self.mode == "on" else ""), f"{g['release']}: {why}")
         if self.mode == "on":
             self.owe(json.loads(g["episodes"]))
-            self.later(self.search(g["series_id"], only=json.loads(g["episodes"])))
+            self.later(self.search(g["series_id"], only=json.loads(g["episodes"]), again=True))
 
     async def bring_in(self, g: dict, source: Path, move: bool) -> None:
         self.store.run("UPDATE grabs SET state='importing' WHERE id=?", g["id"])
@@ -1144,7 +1163,7 @@ class BuiltinSeries(Library):
             self.refuse(g, "It didn't hold every episode it promised.")
             if self.mode == "on":
                 self.owe(missed)
-                self.later(self.search(s["id"], only=missed))
+                self.later(self.search(s["id"], only=missed, again=True))
         if count:
             self.ready("series")
             self.filed("series", [e["id"] for e in self.parts(s["id"]) if e["id"] in meant and e["file"] and e["file"]["release"] == g["release"]])
@@ -1251,6 +1270,7 @@ class BuiltinSeries(Library):
         """The latest uploads of all indexers, held against what is wanted."""
         rows, _ = await self.latest.check(self.browser, "series")
         self.next_news = self.latest.next()
+        self.kept.saw(rows)
         every, cache, good = self.every(), {}, {}
         for n, r in enumerate(rows):
             if n % 20 == 19:

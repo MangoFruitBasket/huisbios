@@ -115,6 +115,8 @@ You change both, and the other torrent limits, under Settings, Torrents.
 What you download by hand is never cleared. You can choose there after how many days such a torrent leaves the list: only the torrent, its files stay.
 
 A release that failed is not chosen again, until someone asks for the title once more.
+What a search found is kept for an hour. When a download fails in that time, or the automatic search is started again from the library, the next
+one from that list is taken without asking the indexers again. When nothing in it is suitable any more there is a new search right away.
 
 A replaced or removed file goes to `.huisbios-recycle` in the series folder and stays there for 30 days.
 Under Settings, `Bin` shows what is in there. You can delete a file from it or empty it at once.

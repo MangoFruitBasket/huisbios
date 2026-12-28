@@ -15,6 +15,7 @@ from .store import Store
 
 KEEP = 50               # per film or episode
 QUARTER, SOONEST = 900, 300          # seconds between two checks of the newest uploads
+KEPT = 3600              # seconds that the results of a search are used again, when a download fails or the search is started again
 PAGES, REMEMBER = 20, 3000           # of one indexer, and how many uploads of it are known again
 # What started a search: Thuisbios itself, you with a button, the list to choose from, or something among the newest uploads
 HOW: ContextVar[str] = ContextVar("how", default="itself")
@@ -28,6 +29,62 @@ async def started_by(how: str, work):
         HOW.reset(before)
 
 
+class Reuse:
+    """Results since this moment may be used again. used says whether that happened."""
+
+    def __init__(self, since: float):
+        self.since, self.used = since, False
+
+
+class Kept:
+    """What the indexers gave in the last hour. Only in memory: after a restart there is simply a new search.
+
+    The rows are kept as they came, so whoever uses them judges them again: by what was refused, is there or was set in the meantime.
+    """
+
+    def __init__(self, browser):
+        self.browser = browser
+        self.asked: dict[tuple, tuple[float, list[dict]]] = {}
+        self.seen: dict[tuple, tuple[float, dict]] = {}             # the newest uploads
+
+    def key(self, query: str, protocol: str) -> tuple:
+        """With other indexers, or other settings of one, it is another search."""
+        return query, protocol, json.dumps([x for x in self.browser.indexers() if x["on"] and x["protocol"] == protocol], sort_keys=True)
+
+    def put(self, query: str, protocol: str, at: float, rows: list[dict]) -> None:
+        self.asked = {k: v for k, v in self.asked.items() if v[0] > time.time() - KEPT} | {self.key(query, protocol): (at, rows)}
+
+    def get(self, query: str, protocol: str, reuse: Reuse | None) -> list[dict] | None:
+        at, rows = self.asked.get(self.key(query, protocol), (0, []))
+        if not reuse or at < reuse.since:
+            return None
+        reuse.used = True
+        note("used the results of an earlier search", protocol=protocol, query=query, results=len(rows), minutes=round((time.time() - at) / 60))
+        return [r | {"kept": at} for r in rows]
+
+    def saw(self, rows: list[dict]) -> None:
+        """The newest uploads, so that what came out since the search isn't passed over."""
+        now = time.time()
+        self.seen = {k: v for k, v in self.seen.items() if v[0] > now - KEPT} | {(r["title"], r.get("source")): (now, r) for r in rows}
+
+    def newest(self, reuse: Reuse | None) -> list[dict]:
+        return [r | {"kept": at} for at, r in self.seen.values() if at >= reuse.since] if reuse else []
+
+
+async def twice(work, again: bool) -> int:
+    """First with the results of the last hour, and with a new search when that gives nothing. work(reuse) says how many were taken."""
+    if not again:
+        return await work(None)
+    start = time.time()
+    got = await work(reuse := Reuse(start - KEPT))
+    # what had to be asked just now isn't asked once more
+    return got if got or not reuse.used else await work(Reuse(start))
+
+
+def found_earlier(row: dict) -> str:
+    return f". Found earlier, {max(1, round((time.time() - row['kept']) / 60))} min ago." if row.get("kept") else ""
+
+
 class Searches:
     """state is taken, trial (would have been taken), unsuitable, nothing, later (couldn't be done, comes back by itself) or shown (only a list for you)."""
 
@@ -38,18 +95,20 @@ class Searches:
   id INTEGER PRIMARY KEY, item INTEGER NOT NULL REFERENCES {parent}(id) ON DELETE CASCADE, created REAL NOT NULL, how TEXT NOT NULL, state TEXT NOT NULL, found INTEGER, fits INTEGER,
   release TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '', why TEXT NOT NULL DEFAULT '[]', errors TEXT NOT NULL DEFAULT '[]', times INTEGER NOT NULL DEFAULT 1);
 CREATE INDEX IF NOT EXISTS {table}_item ON {table}(item, id);""")
+            if "earlier" not in {r[1] for r in store.db.execute(f"PRAGMA table_info({table})")}:
+                store.db.execute(f"ALTER TABLE {table} ADD COLUMN earlier REAL")            # when a release was found, if that was not by a new search
 
     def add(self, item: int, state: str, choices=(), errors=(), row: dict | None = None, how: str = "") -> None:
         """choices are the releases of this film or episode, best first; row is the one it is about."""
         why = Counter(c.why[0] for c in choices if c.why).most_common(4)
         row = row or (choices[0].row if choices else {})
-        values = (time.time(), how or HOW.get(), state, None if state in ("taken", "trial") else len(choices), sum(c.ok for c in choices), row.get("title") or "", row.get("source") or "", json.dumps(why), json.dumps([str(e)[:300] for e in list(errors)[:5]]))
+        values = (time.time(), how or HOW.get(), state, None if state in ("taken", "trial") else len(choices), sum(c.ok for c in choices), row.get("title") or "", row.get("source") or "", json.dumps(why), json.dumps([str(e)[:300] for e in list(errors)[:5]]), row.get("kept") if state in ("taken", "trial") else None)
         last = self.store.one(f"SELECT id, state FROM {self.table} WHERE item=? ORDER BY id DESC LIMIT 1", item)
         if state == "later" and last and last["state"] == "later":          # every hour the same: that would push everything else out
-            self.store.run(f"UPDATE {self.table} SET created=?,how=?,state=?,found=?,fits=?,release=?,source=?,why=?,errors=?,times=times+1 WHERE id=?", *values, last["id"])
+            self.store.run(f"UPDATE {self.table} SET created=?,how=?,state=?,found=?,fits=?,release=?,source=?,why=?,errors=?,earlier=?,times=times+1 WHERE id=?", *values, last["id"])
             return
         # it can have been removed while the search was going
-        self.store.run(f"INSERT INTO {self.table} (created,how,state,found,fits,release,source,why,errors,item) SELECT ?,?,?,?,?,?,?,?,?,id FROM {self.parent} WHERE id=?", *values, item)
+        self.store.run(f"INSERT INTO {self.table} (created,how,state,found,fits,release,source,why,errors,earlier,item) SELECT ?,?,?,?,?,?,?,?,?,?,id FROM {self.parent} WHERE id=?", *values, item)
         self.store.run(f"DELETE FROM {self.table} WHERE item=? AND id NOT IN (SELECT id FROM {self.table} WHERE item=? ORDER BY id DESC LIMIT {KEEP})", item, item)
 
     @staticmethod
