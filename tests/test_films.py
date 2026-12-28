@@ -565,7 +565,11 @@ async def test_what_a_search_came_to(w):
     assert (x["last"]["state"], x["last"]["times"], x["last"]["errors"]) == ("later", 3, ["The indexer isn't answering."]) and len(w.e.past.of(id)) == 3
     assert x["next"]["at"] < time.time() + 3600
     await w.e.news()
-    assert w.e.latest.about()["failed"] and not w.e.latest.about()["at"]
+    about = lambda: w.e.latest.about(w.e.next_news)
+    assert not about()["failed"] and not about()["at"] and not about()["errors"] and about()["next"] == pytest.approx(time.time() + 15, abs=5)          # just started
+    for _ in range(3):
+        await w.e.news()
+    assert about()["failed"] and about()["errors"] and about()["next"] == pytest.approx(time.time() + 120, abs=5)
     w.browser.find = find
     w.browser.rows = [row("Paper.Harbour.2019.1080p.WEB-DL.x264-D", 6)]
     await w.e.news()
@@ -586,3 +590,12 @@ async def test_plan_is_what_happens(w):
         for added in (1, 60):
             w.store.run("UPDATE films SET searched=?, added=? WHERE id=?", time.time() - days * 86400, time.time() - added * 86400, id)
             assert (w.e.looked(id)["next"]["state"] == "soon") == (id in w.e.due()) == (days > (1 if added == 1 else 14))
+
+
+@run
+async def test_retry_of_the_newest_uploads(w):
+    n = w.e.latest
+    assert [n.seen(0, ["off"]) for _ in range(8)] == [15, 30, 60, 120, 240, 480, 900, 900]
+    assert n.seen(5, []) is None and n.seen(0, ["off"]) == 15           # counted from the start again
+    assert n.seen(5, []) is None
+    assert [n.seen(5, ["one is off"]) for _ in range(3)] == [60, None, None]        # part of it came in: once more, and then the usual time

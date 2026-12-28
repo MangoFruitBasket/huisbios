@@ -857,9 +857,9 @@ class BuiltinFilms(Library):
         if not any(f["monitored"] and not choose.finished(f) and choose.started(f) for f in every):
             return
         rows, errors = await self.find("")
-        self.latest.seen(len(rows), errors)
-        if errors and not rows:
-            self.next_news = time.monotonic() + 60          # nobody could be asked
+        if wait := self.latest.seen(len(rows), errors):
+            self.next_news = time.monotonic() + wait
+        if errors and not rows:         # nobody could be asked
             return
         good: dict[int, list[dict]] = {}
         for r in rows:
@@ -903,7 +903,7 @@ class BuiltinFilms(Library):
         if id < FIRST:
             return None
         f = self.one(id)
-        return {"at": f["searched"] or None, "last": self.past.last([id]).get(id), "next": self.plan(f), "news": self.latest.about(), "indexers": any(x["on"] for x in self.browser.indexers())}
+        return {"at": f["searched"] or None, "last": self.past.last([id]).get(id), "next": self.plan(f), "news": self.latest.about(self.next_news), "indexers": any(x["on"] for x in self.browser.indexers())}
 
     def due(self) -> list[int]:
         """Films that get a search of their own now."""

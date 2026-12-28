@@ -63,12 +63,22 @@ class News:
 
     def __init__(self, store: Store, key: str):
         self.store, self.key = store, key
+        self.failed = self.partly = 0           # times in a row
+        self.settled = False            # just after a start failing is normal, and nothing to show
 
-    def seen(self, found: int, errors) -> None:
-        if errors and not found:
+    def seen(self, found: int, errors) -> float | None:
+        """Gives the seconds after which to try again when it didn't work. Right after a start the VPN isn't there yet, so the first times come quickly."""
+        gone = bool(errors and not found)
+        self.failed, self.partly = self.failed + 1 if gone else 0, self.partly + 1 if errors else 0
+        self.settled = self.settled or not errors or self.failed > 3 or not gone and self.partly > 1
+        if gone:
             self.store.put(self.key, self.store.get(self.key, {}) | {"failed": time.time(), "errors": list(errors)[:3]})
         else:
             self.store.put(self.key, {"at": time.time(), "found": found, "failed": None, "errors": list(errors)[:3]})
+        if gone:
+            return min(900, 15 * 2 ** (self.failed - 1))
+        return 60 if self.partly == 1 else None         # one that keeps failing is no reason to ask the others all the time
 
-    def about(self) -> dict:
-        return {"at": None, "found": 0, "failed": None, "errors": []} | self.store.get(self.key, {})
+    def about(self, due: float) -> dict:
+        """due is the moment of the next check on the monotonic clock."""
+        return {"at": None, "found": 0, "failed": None, "errors": []} | self.store.get(self.key, {}) | ({} if self.settled else {"failed": None, "errors": []}) | {"next": time.time() + max(0, due - time.monotonic())}
