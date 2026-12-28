@@ -18,6 +18,7 @@ from ..diary import note, speed
 from ..moving import Mover
 from ..posters import Posters
 from ..searches import Kept, News, Reuse, Searches, found_earlier, started_by, twice
+from ..stats import about_grab, record
 from ..store import Store
 from . import align, choose, files, hints, lines, names, numbering, subs, tracks
 from .guide import Guide, number_scene
@@ -1005,6 +1006,8 @@ class BuiltinSeries(Library):
         now = time.time()
         self.store.run("INSERT INTO grabs (series_id,episodes,release,protocol,job,source,size,quality,state,created,moved,manual) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", s["id"], json.dumps([e["id"] for e in c.episodes]),
                        c.row["title"], c.row["protocol"], job, c.row.get("source") or "", c.row["size"], json.dumps({"quality": q.name, "version": q.version, "real": q.real, "group": c.parsed.group or ""}), state, now, now, int(by_hand))
+        if state != "trial":
+            record(self.store, "grab", "series", s["title"], n=len(c.episodes), size=c.row["size"], source=c.row.get("source"), protocol=c.row["protocol"], release=c.row["title"])
         for e in c.episodes:
             self.past.add(e["id"], "trial" if state == "trial" else "taken", row=c.row, how="list" if by_hand else "")
         self.note(s["title"], f"{'Would download' if state == 'trial' else 'Downloading'} {where}", f"{c.row['title']} from {c.row.get('source')}" + (". You chose this one." if by_hand else found_earlier(c.row)))
@@ -1143,6 +1146,7 @@ class BuiltinSeries(Library):
         self.refuse(g, why)
         self.discard(g)
         self.store.run("DELETE FROM grabs WHERE id=?", g["id"])
+        about_grab(self.store, "failed", "series", self.one(g["series_id"])["title"], g, why)
         self.note(self.one(g["series_id"])["title"], "Download failed" + (", looking for another" if self.mode == "on" else ""), f"{g['release']}: {why}")
         if self.mode == "on":
             self.owe(json.loads(g["episodes"]))
@@ -1169,6 +1173,7 @@ class BuiltinSeries(Library):
                 self.owe(missed)
                 self.later(self.search(s["id"], only=missed, again=True))
         if count:
+            about_grab(self.store, "filed", "series", s["title"], g | {"episodes": json.dumps([0] * count)})
             self.ready("series")
             self.filed("series", [e["id"] for e in self.parts(s["id"]) if e["id"] in meant and e["file"] and e["file"]["release"] == g["release"]])
         self.note(s["title"], f"Filed {count} episode{'s' if count != 1 else ''}" if count else "Not filed: what you have is as good",

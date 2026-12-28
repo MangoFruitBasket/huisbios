@@ -12,6 +12,7 @@ from .connectors import ConnectorError
 from .diary import note
 from .series import choose, files, hints, lines, subs, tracks
 from .series.engine import SHARE_DAYS, STALLED
+from .stats import record
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS subtitle_loans (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, item INTEGER NOT NULL, title INTEGER NOT NULL, label TEXT NOT NULL, release TEXT NOT NULL, protocol TEXT NOT NULL, job TEXT NOT NULL,
@@ -63,6 +64,7 @@ class Borrow:
     async def start(self, want, title: int, row: dict, automatic: bool, more: bool) -> None:
         job, now = await want.engine.download(row), time.time()
         self.store.run("INSERT INTO subtitle_loans (kind,item,title,label,release,protocol,job,size,created,moved,automatic,more) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", want.kind, want.item, title, want.label, row["title"], row["protocol"], job, row["size"], now, now, int(automatic), int(more))
+        record(self.store, "grab", want.kind, want.label, size=row["size"], source=row.get("source"), protocol=row["protocol"], release=row["title"])
         note("subtitles: another release for its subtitles", video=want.label, release=row["title"], source=row.get("source"), size=row["size"], protocol=row["protocol"])
 
     async def follow(self, ended) -> None:

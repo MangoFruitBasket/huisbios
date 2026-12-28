@@ -106,3 +106,21 @@ code.link { display: block; background: var(--night); padding: .75rem; border-ra
 @media (max-width: 52rem) { .choice { bottom: calc(3.75rem + env(safe-area-inset-bottom)); } }
 .picking { margin-top: 1.25rem; } .picking .filters { margin-bottom: .75rem; } .choice .row { margin: 0; }
 section > p + .filters { margin-top: .75rem; }
+
+/* Statistics */
+.range { margin-top: 1rem; } .range label { flex: 0 1 11rem; } .range select, .range input { width: 100%; }
+@media (max-width: 40rem) { .range { display: grid; grid-template-columns: 1fr 1fr; } .range label:first-child { grid-column: 1 / -1; } }
+.stats { transition: opacity .15s; } .stats.old { opacity: .5; } .stats > .note { margin-top: 1rem; }
+.panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1rem; margin-top: 1.5rem; }
+.panel { margin: 0; padding: 1.1rem 1.25rem; background: var(--wall); border-radius: 6px; } .panel > h2 { margin: 0; font-size: 1.05rem; }
+.figure { font: 700 2.5rem/1.15 var(--display); }
+.chart { margin-top: .75rem; --mark: var(--ticket); } .chart.failed { --mark: var(--stop); }
+.top-line { border-bottom: 1px solid var(--seat); line-height: 1.4; }
+.plot { position: relative; display: flex; height: 6rem; border-bottom: 1px solid var(--rail); touch-action: pan-y; cursor: default; }
+.col { flex: 1; min-width: 0; display: flex; align-items: flex-end; justify-content: center; padding: 0 1px; } .col.at { background: var(--seat); }
+.col i { width: 100%; max-width: 1.5rem; background: var(--mark); border-radius: 4px 4px 0 0; }
+.tip { position: absolute; bottom: calc(100% + .3rem); padding: .3rem .6rem; border-radius: 4px; background: var(--screen); color: var(--night); font-size: .875rem; white-space: nowrap; pointer-events: none; z-index: 1; }
+.ends { display: flex; justify-content: space-between; margin-top: .2rem; } .none { margin-top: 1rem; } .total { margin: 1rem 0; }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.wide { overflow-x: auto; } table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; } th, td { padding: .5rem .75rem .5rem 0; border-bottom: 1px solid var(--seat); text-align: right; font-weight: 400; } th:first-child { text-align: left; } thead th { color: var(--dim); font-size: .875rem; }
+.sources > li { flex-wrap: nowrap; } .sources .grow { flex-basis: 0; } .amount { width: 5.5rem; text-align: right; } .amount > * { display: block; }

@@ -22,6 +22,7 @@ from ..series import hints, names, subs, tracks
 from ..series.choose import CHOICES
 from ..series.engine import HALF_DAY, INCOMING, QUARTER, RETRY, SHARE_DAYS, SHARED, STALLED, STRAY, BuiltinSeries
 from ..searches import Kept, News, Reuse, Searches, found_earlier, started_by, twice
+from ..stats import about_grab, record
 from ..store import Store
 from . import choose, files
 from .info import Films
@@ -616,6 +617,8 @@ class BuiltinFilms(Library):
         else:
             job = await self.download(c.row)
         self.begin(f["id"], c.row["title"], c.row["protocol"], job, c.row.get("source") or "", c.row["size"], state, by_hand)
+        if state != "trial":
+            record(self.store, "grab", "film", f["title"], size=c.row["size"], source=c.row.get("source"), protocol=c.row["protocol"], release=c.row["title"])
         self.past.add(f["id"], "trial" if state == "trial" else "taken", row=c.row, how="list" if by_hand else "")
         self.note(f["title"], "Would download it" if state == "trial" else "Downloading the film", f"{c.row['title']} from {c.row.get('source')}" + (". You chose this one." if by_hand else found_earlier(c.row)), state == "trial")
 
@@ -723,6 +726,7 @@ class BuiltinFilms(Library):
         self.discard(g)
         self.store.run("DELETE FROM film_grabs WHERE id=?", g["id"])
         f = self.one(g["film_id"])
+        about_grab(self.store, "failed", "film", f["title"], g, why)
         self.note(f["title"], "Download failed" + (", looking for another" if self.works else ""), f"{g['release']}: {why}")
         if self.works:
             self.store.run("UPDATE films SET retry=? WHERE id=?", time.time() + 60, f["id"])         # also when the search below doesn't get to run
@@ -750,6 +754,7 @@ class BuiltinFilms(Library):
             self.discard(g)
         self.note(f["title"], "Filed the film" if filed else "Not filed: what you have is as good", g["release"])
         if filed:
+            about_grab(self.store, "filed", "film", f["title"], g)
             self.ready("film")
             self.filed("film", [f["id"]])
 

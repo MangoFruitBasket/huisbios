@@ -24,6 +24,7 @@ const SETTINGS = {
   torrents: [T("Torrents"), T("Speed, sharing and cleaning up")],
   usenet: [T("Usenet"), T("Your providers and NZBGeek")],
   connection: [T("Connection"), T("Friends app, calendar link, the address of your home and the VPN")],
+  statistics: [T("Statistics"), T("What was downloaded, from where and what failed")],
   android: [T("Android app"), T("The admin part on your phone and app updates")],
   log: [T("Log"), T("Make a log when something is slow or goes wrong")],
   account: [T("Your account"), T("Language, password and logging out")],
@@ -591,6 +592,26 @@ const parts = {
         s.let_go.length > 0 && h("details", {}, h("summary", {}, T("Taken off the list, files are still there")), h("ul.list", {}, s.let_go.map(x => h("li", {}, h(".grow", {}, h("strong.name", {}, x.name), h("p.dim.small.num", {}, [date(x.at * 1000), size(x.size), x.kept ? T("in your folder for manual downloads") : T`in ${S("Manual downloads")}`].join(", ")))))))),
       h("section", {}, h(".row.apart", {}, h("h2", {}, T("VPN")), h("button", { onclick: () => location.hash = "torrents" }, T("Open"))), h("p.dim", {}, T("You see and change the VPN on the Torrents page.")))];
   },
+  async statistics() {
+    const box = h("div.stats");
+    const pick = h("select", { onchange: () => { range = { preset: pick.value, first: from.value, last: until.value }; fill().catch(lost); } }, Object.entries(RANGE).map(([k, v]) => h("option", { value: k }, v)));
+    const own = () => { if (!from.value || !until.value) return; if (from.value > until.value) [from.value, until.value] = [until.value, from.value]; range = { preset: "own", first: from.value, last: until.value }; fill().catch(lost); };
+    const from = h("input", { type: "date", required: true, onchange: own }), until = h("input", { type: "date", required: true, onchange: own });
+    let asked = 0;
+    const fill = async () => {
+      const mine = ++asked, days = { week: 7, month: 30, year: 365 }[range.preset], back = n => { const d = new Date(); d.setDate(d.getDate() - n); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(x => String(x).padStart(2, "0")).join("-"); };
+      const q = new URLSearchParams(days ? { first: back(days - 1), last: back(0) } : range.preset === "own" ? { first: range.first, last: range.last } : {});
+      box.classList.add("old");
+      try {
+        const s = await api("GET", "statistics?" + q);
+        if (mine !== asked) return;
+        pick.value = range.preset; from.value = s.first; until.value = s.last;
+        box.replaceChildren(...[statistics(s)].flat(9).filter(Boolean));
+      } finally { if (mine === asked) box.classList.remove("old"); }
+    };
+    await fill();
+    return [heading("statistics"), h(".row.filters.range", {}, h("label", {}, T("Period"), pick), h("label", {}, T("From"), from), h("label", {}, T("Until"), until)), box];
+  },
   async usenet() {
     const [news, idx] = await Promise.all([api("GET", "nzb/servers"), api("GET", "indexers")]);
     const geek = idx.rows.find(x => x.host === "api.nzbgeek.info");
@@ -619,6 +640,53 @@ const parts = {
 };
 
 let sources, browser = {};
+// The statistics page. Each chart has one thing in it, so its heading says what the colour is
+const RANGE = { week: T("Last 7 days"), month: T("Last 30 days"), year: T("Last 12 months"), all: T("Everything"), own: T("Own dates") };
+let range = { preset: "month" };
+const onDay = (d, o) => date(d + "T12:00:00", o);
+const span = (c, unit) => unit === "month" ? onDay(c.from, { month: "long", year: "numeric" }) : unit === "year" ? c.from.slice(0, 4) : c.from === c.until ? onDay(c.from) : `${onDay(c.from, { day: "numeric", month: "short" })} – ${onDay(c.until)}`;
+function chart(name, columns, key, unit) {
+  const most = Math.max(...columns.map(c => c[key]));
+  if (!most) return h("p.dim.small.none", {}, T("Nothing in this period."));
+  const tip = h("div.tip", { hidden: true }), bars = columns.map(c => h("span.col", {}, h("i", {}))), plot = h("div.plot", { tabIndex: 0, role: "group", "aria-label": T`${name}: chart. Use the arrow keys for each value.` }, bars, tip);
+  bars.forEach((b, i) => { b.firstChild.style.height = columns[i][key] ? `max(2px, ${100 * columns[i][key] / most}%)` : 0; });
+  const said = h("span.unseen", { role: "status" });
+  let at = -1;
+  const point = (i, aloud) => {
+    bars[at]?.classList.remove("at"); at = i; tip.hidden = i < 0;
+    if (i < 0) return;
+    bars[i].classList.add("at");
+    tip.replaceChildren(h("strong", {}, columns[i][key].toLocaleString(locale)), " ", h("span", {}, span(columns[i], unit)));
+    if (aloud) said.textContent = tip.textContent;
+    const middle = bars[i].offsetLeft + bars[i].offsetWidth / 2;
+    tip.style.left = Math.max(0, Math.min(plot.clientWidth - tip.offsetWidth, middle - tip.offsetWidth / 2)) + "px";
+  };
+  const find = e => { const r = plot.getBoundingClientRect(); point(Math.max(0, Math.min(bars.length - 1, Math.floor((e.clientX - r.left) / r.width * bars.length)))); };
+  plot.addEventListener("pointermove", find); plot.addEventListener("pointerdown", find);
+  plot.addEventListener("pointerleave", e => { if (e.pointerType === "mouse") point(-1); });
+  plot.addEventListener("blur", () => point(-1));
+  plot.addEventListener("keydown", e => { const to = { ArrowLeft: Math.max(0, at - 1), ArrowRight: Math.min(bars.length - 1, at + 1), Home: 0, End: bars.length - 1 }[e.key]; if (to != null) { e.preventDefault(); point(to, true); } });
+  const end = c => unit === "year" ? c.from.slice(0, 4) : onDay(c.from, unit === "month" ? { month: "short", year: "numeric" } : { day: "numeric", month: "short" });
+  return h("div.chart", { class: key }, h("div.top-line.small.dim.num", {}, most.toLocaleString(locale)), plot, h("div.ends.small.dim.num", {}, h("span", {}, end(columns[0])), columns.length > 1 && h("span", {}, end(columns.at(-1)))), said);
+}
+function statistics(s) {
+  const t = s.total, count = n => n.toLocaleString(locale), site = id => ({ opensubtitles: "OpenSubtitles", subdl: "SubDL", release: T("Another release") })[id] ?? id;
+  const panel = (name, key, about) => h("section.panel", {}, h("h2", {}, name), h("p.figure", {}, count(t[key])), h("p.dim.small", {}, about || "\u00a0"), chart(name, s.columns, key, s.unit));
+  const most = Math.max(1, ...s.indexers.map(x => x.grab)), day = { day: "numeric", month: "long", year: "numeric" };
+  return [s.problems.map(p => h("p.note", {}, S(p))),
+    s.reading && h("p.dim.small", {}, T("The history of Sonarr or Radarr is still being read. Open this page again in a minute.")),
+    h("div.panels", {}, panel(T("Films downloaded"), "film"), panel(T("Episodes downloaded"), "series", t.shows > 0 && T`of ${one(t.shows, "different series", "different series")}`),
+      panel(T("Subtitles added"), "subtitle", s.sites.length > 0 && s.sites.map(x => `${site(x.id)} ${count(x.n)}`).join(", ")), panel(T("Failed downloads"), "failed", t.grab > 0 && T`of ${one(t.grab, "started download")}`)),
+    h("p.num.total", {}, T`Together ${size(t.size)} of films and episodes.`),
+    s.columns.length > 1 && h("details", {}, h("summary", {}, T("Numbers in a table")), h("div.wide", {}, h("table", {}, h("thead", {}, h("tr", {}, [T("Period"), T("Films"), T("Episodes"), T("Subtitles"), T("Failed")].map(x => h("th", {}, x)))),
+      h("tbody", {}, s.columns.toReversed().map(c => h("tr", {}, h("th", {}, span(c, s.unit)), ["film", "series", "subtitle", "failed"].map(k => h("td", {}, count(c[k]))))))))),
+    h("section", {}, h("h2", {}, T("Downloads per indexer")), h("p.dim", {}, T("How many downloads were started from each indexer, and how many of those failed. A whole season is one download. What you picked yourself under Indexers counts too.")),
+      s.indexers.length ? h("ul.list.sources", {}, s.indexers.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.name || T("Unknown indexer")), x.protocol && h("span.dim.small", {}, " " + NZB[x.protocol]), h(".bar", { "aria-hidden": "true" }, h("i", { width: 100 * x.grab / most + "%" }))),
+        h("span.num.amount", {}, h("strong", {}, count(x.grab)), h("span.small", { class: x.failed ? "bad" : "dim" }, x.failed ? T`${x.failed} failed` : T("none failed")))))) : h("p.dim", {}, T("Nothing in this period."))),
+    s.failed.length > 0 && h("section", {}, h("h2", {}, T("Latest failed downloads")), h("ul.list", {}, s.failed.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.title || x.release), h("p.small.file", {}, x.release), h("p.small.bad", {}, S(x.why) || T("No reason given.")), h("p.dim.small", {}, [x.source, x.app].filter(Boolean).join(", "))), h("span.dim.small.num", {}, moment(x.at)))))),
+    h("section", {}, h("h2", {}, T("From when this counts")), s.since.length ? h("ul.list", {}, s.since.map(x => h("li", {}, h("strong.grow", {}, x.app), h("span.num", {}, T`from ${date(x.at * 1000, day)}`)))) : h("p.dim", {}, T("Nothing yet.")),
+      h("p.dim.small.under", {}, T("Before this page was there, Thuisbios didn't keep everything, so its first days can be incomplete. Of titles that were removed from Sonarr or Radarr earlier, the history is gone there as well. A better version of something you had counts again.")))];
+}
 const GEEK = "https://api.nzbgeek.info/api";
 const VPN = { on: T("Connected"), connecting: T("Connecting"), waiting: T("Not connected, trying again"), off: T("Turned off"), unavailable: T("Not available") };
 function vpnBox(v) {

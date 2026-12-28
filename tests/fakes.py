@@ -237,8 +237,10 @@ async def s_missing():
 
 
 @sonarr.get("/api/v3/history/since")
-async def s_since(date: datetime, eventType: str):
-    return []
+async def s_since(date: datetime, eventType: str = ""):
+    h = {"seriesId": 1, "sourceTitle": "Lighthouse.North.S01.1080p.WEB-DL-GRP", "downloadId": "ABC"}
+    return [] if eventType else [h | {"id": n, "eventType": "grabbed", "date": iso(days=-9), "data": {"indexer": "Example Indexer (Prowlarr)", "size": "4000", "protocol": "1"}} for n in (1, 2)] + [
+        h | {"id": n, "eventType": "downloadFolderImported", "date": iso(days=-8), "data": {}} for n in (3, 4)]
 
 
 @radarr.get("/api/v3/calendar")
@@ -262,8 +264,8 @@ async def r_collections():
 
 
 @radarr.get("/api/v3/history/since")
-async def r_history():
-    return []
+async def r_history(eventType: str = ""):
+    return [] if eventType else [{"id": 1, "movieId": 1, "sourceTitle": "Copper.Sky.2011.1080p", "downloadId": "X", "eventType": "downloadFailed", "date": iso(days=-3), "data": {"message": "Unpacking failed"}}]
 
 
 prowlarr = make("prowlarr")

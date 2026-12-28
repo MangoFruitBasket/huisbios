@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import time
+from datetime import date
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -25,6 +26,7 @@ from .requests import Requests
 from .series import hints
 from .series.choose import CHOICES, ORDER
 from .series.engine import SHARE_DAYS, STALLED
+from .stats import Stats, record
 from .store import Store, hash_password
 from .subtitles import REASONS as BAD_SUBTITLE
 from .subtitles import LABELS as SUBTITLE_ORDER
@@ -331,7 +333,7 @@ def clean_url(url: str) -> str:
     return url
 
 
-def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser, usenet: Usenet, home: HomeAddress, push: Push, players: Players, subtitles: Subtitles, routine: Routine, week: WeekLink):
+def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser, usenet: Usenet, home: HomeAddress, push: Push, players: Players, subtitles: Subtitles, routine: Routine, week: WeekLink, stats: Stats):
     testing = asyncio.Lock()
     app = base_app("owner")
     door = Door(store, "owner", days=30)
@@ -368,6 +370,10 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         store.run("UPDATE users SET password=? WHERE id=?", hash_password(body.new), user["id"])
         store.run("DELETE FROM sessions WHERE user_id=?", user["id"])      # logs out every other device
         door.enter(request, response, user["id"])
+
+    @app.get("/api/statistics", dependencies=[me])
+    async def statistics(first: date | None = None, last: date | None = None):
+        return await stats.page(first, last)
 
     # home
     @app.get("/api/overview", dependencies=[me])
@@ -561,10 +567,16 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         rows, own = await vpn.ask("GET", "/torrents"), set().union(*(e.torrents() for e in hub.engines()))
         return {"rows": [r | {"own": r["hash"] in own} for r in rows], "status": await vpn.ask("GET", "/status"), "slow_until": routine.slow()["end"] if routine.slow_now() else None}
 
+    def picked(r: dict, protocol: str) -> None:
+        record(store, "grab", "other", r["title"], size=r.get("size"), source=r.get("source"), protocol=protocol, release=r["title"])
+
     @app.post("/api/torrents", dependencies=[me])
     async def add_torrent(body: NewTorrent):
         if body.ticket:
-            return {"hash": await browser.add(body.ticket)}
+            row = browser.result(body.ticket, "torrent")
+            done = {"hash": await browser.add(body.ticket)}
+            picked(row, "torrent")
+            return done
         if not body.magnet and not body.file:
             raise HTTPException(422, "Paste a magnet link or choose a torrent file.")
         return {"hash": await browser.start(body.magnet and body.magnet.strip(), body.file)}
@@ -645,7 +657,11 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     async def nzb_add(body: NewNzb):
         if not usenet.servers():
             raise HTTPException(409, "Add your Usenet provider first.")
-        return await usenet.ask("POST", "/jobs", json=await nzb_file(body) | {"place": "manual"})      # chosen by hand
+        row = body.ticket and browser.result(body.ticket, "usenet")
+        done = await usenet.ask("POST", "/jobs", json=await nzb_file(body) | {"place": "manual"})      # chosen by hand
+        if row:
+            picked(row, "usenet")
+        return done
 
     @app.post("/api/nzb/check", dependencies=[me])
     async def nzb_check(body: NewNzb):

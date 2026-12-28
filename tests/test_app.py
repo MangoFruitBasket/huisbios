@@ -95,6 +95,16 @@ def friend(owner, name, **kw):
     return c
 
 
+def test_statistics(owner):
+    assert client(OWNER).get("/api/statistics").status_code == 401
+    x = owner.get("/api/statistics").json()
+    assert not x["problems"] and {s["app"] for s in x["since"]} >= {"Sonarr", "Radarr"}
+    sonarr = next(i for i in x["indexers"] if i["name"] == "Example Indexer")
+    assert x["total"]["series"] == 2 and sonarr["grab"] == 1 and x["failed"][0]["title"] and x["failed"][0]["why"] == "Unpacking failed"
+    assert owner.get("/api/statistics", params={"first": "2020-01-01", "last": "2020-02-01"}).json()["total"]["grab"] == 0
+    assert owner.get("/api/statistics", params={"first": "nonsense"}).status_code == 422
+
+
 def test_connection_mistakes(owner):
     url = f"http://127.0.0.1:{PORTS['sonarr']}"
     put = lambda **b: owner.put("/api/connections/series", json={"engine": "sonarr"} | b)

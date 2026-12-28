@@ -317,6 +317,7 @@ async def test_failure_takes_the_next(w):
     j["state"] = "done"
     await round_(w)
     assert not w.vpn.jobs and target.exists()
+    assert [(x["what"], x["protocol"], x["title"]) for x in w.store.all("SELECT * FROM events")] == [(x, p, "Paper Harbour") for x, p in (("grab", "usenet"), ("failed", "usenet"), ("grab", "torrent"), ("filed", "torrent"))]
     # both were refused or used; asking again lifts that
     assert w.store.all("SELECT release FROM refused_releases") == [{"release": "Paper.Harbour.2019.1080p.BluRay.x264-ONE"}]
     await w.e.want_all(id)

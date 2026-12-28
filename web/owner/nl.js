@@ -354,10 +354,19 @@ export const PAGE = {
   "Counts again.": "Telt weer mee.", "Not bad after all": "Toch niet slecht", "Put back": "Terugzetten", "Reported as bad: {}.": "Als slecht gemeld: {}.",
   "Subtitle search": "Ondertitels zoeken",
   "You can close this. The search goes on, and Subtitles shows how it is going.": "Je kunt dit sluiten. Het zoeken gaat door, en bij Ondertitels zie je hoe het gaat.",
+  "Statistics": "Statistieken", "What was downloaded, from where and what failed": "Wat er is gedownload, waarvandaan en wat mislukte", "Period": "Periode", "Last 7 days": "Laatste 7 dagen", "Last 30 days": "Laatste 30 dagen",
+  "Last 12 months": "Laatste 12 maanden", "Everything": "Alles", "Own dates": "Eigen datums", "Nothing in this period.": "Niets in deze periode.", "{}: chart. Use the arrow keys for each value.": "{}: grafiek. Met de pijltjestoetsen hoor je elke waarde.",
+  "The history of Sonarr or Radarr is still being read. Open this page again in a minute.": "De geschiedenis van Sonarr of Radarr wordt nog gelezen. Open deze pagina over een minuut opnieuw.",
+  "Films downloaded": "Films gedownload", "Episodes downloaded": "Afleveringen gedownload", "Subtitles added": "Ondertitels toegevoegd", "Failed downloads": "Mislukte downloads", "of {}": "van {}",
+  "different series": "verschillende series", "started download": "gestarte download", "started downloads": "gestarte downloads", "Together {} of films and episodes.": "Samen {} aan films en afleveringen.", "Numbers in a table": "Getallen in een tabel",
+  "Downloads per indexer": "Downloads per indexer", "How many downloads were started from each indexer, and how many of those failed. A whole season is one download. What you picked yourself under Indexers counts too.": "Hoeveel downloads er bij elke indexer zijn gestart, en hoeveel daarvan mislukten. Een heel seizoen is één download. Wat je zelf bij Indexers koos, telt ook mee.",
+  "Unknown indexer": "Onbekende indexer", "{} failed": "{} mislukt", "none failed": "niets mislukt", "Latest failed downloads": "Laatste mislukte downloads", "No reason given.": "Geen reden gegeven.", "From when this counts": "Vanaf wanneer dit telt", "from {}": "vanaf {}",
+  "Before this page was there, Thuisbios didn't keep everything, so its first days can be incomplete. Of titles that were removed from Sonarr or Radarr earlier, the history is gone there as well. A better version of something you had counts again.": "Voordat deze pagina er was, bewaarde Thuisbios niet alles, dus de eerste dagen kunnen onvolledig zijn. Van titels die al eerder uit Sonarr of Radarr zijn gehaald, is ook daar de geschiedenis weg. Een betere versie van iets wat je al had, telt opnieuw mee."
 };
 
 // What the server says, matched in S of words.js. Change a sentence there and this one has to follow; tests/test_language.py finds what is missing.
 export const SERVER = {
+  "{w} gave an answer that Thuisbios can't read.": "{} gaf een antwoord dat Thuisbios niet kan lezen.",
   // moving titles one by one
   "The list from {} is still being copied. Wait until that is done.": "De lijst uit {} wordt nog gekopieerd. Wacht tot dat klaar is.",
   "Not out at home yet. Thuisbios starts looking on {}.": "Nog niet thuis te zien. Thuisbios begint met zoeken op {}.", "It has no release date yet, so Thuisbios doesn't look for it yet.": "Heeft nog geen releasedatum, dus Thuisbios zoekt er nog niet naar.",

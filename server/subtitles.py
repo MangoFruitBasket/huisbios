@@ -29,6 +29,7 @@ from .borrow import Borrow
 from .connectors import ConnectorError
 from .diary import note
 from .series import align, files, lines, match, names, tracks
+from .stats import record
 from .store import Store
 
 OPEN = os.environ.get("OPENSUBTITLES_URL", "https://api.opensubtitles.com")
@@ -1190,6 +1191,8 @@ class Subtitles:
             except (files.ImportProblem, OSError) as e:
                 raise ConnectorError(f"The subtitle can't be placed: {e}") from None
         self.remember(self.where(want), f, file)
+        if file:
+            record(self.store, "subtitle", want.kind, want.label, source=f.site, release=f.language)
         want.placed.append(f"{LABELS[f.site]}: {f.names[0] if f.names else f.id}")
         await self.tell_all(want)
         step(f"Placed beside the video: {Path(file).name}" if file else "The same subtitle was there already.")
