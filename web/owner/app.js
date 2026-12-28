@@ -183,7 +183,8 @@ const views = {
     const block = (k, label, row) => h("section", {}, h("h2", {}, label), !m[k].ok ? h("p.note", {}, S(m[k].error)) : !m[k].data ? h("p.dim", {}, T("Bazarr is not connected yet.")) : [
       h("p.dim.small", {}, m[k].data.total > m[k].data.items.length ? T`${m[k].data.total} in total, showing ${m[k].data.items.length}.` : T`${m[k].data.total} in total.`),
       m[k].data.items.length > 0 && h("ul.list", {}, m[k].data.items.map(row))]);
-    const video = i => h("li", {}, h(".grow", {}, h("strong", {}, i.title), h("p.dim.small", {}, i.detail, i.date && `, ${date(i.date)}`)),
+    const video = i => h("li", {}, h(".grow", {}, h("strong", {}, i.title), h("p.dim.small", {}, i.detail, i.date && `, ${date(i.date)}`),
+        i.looked && h("p.dim.small", {}, h("button.plain.others", { onclick: () => searches(i.kind, i.title_id, i.episode_id, `${i.title} ${i.detail}`) }, lastSearch(i.looked)))),
       h("button", { onclick: () => releases(i.kind, i.title_id, i.episode_id ? { episode: i.episode_id } : {}, `${i.title} ${i.detail}`) }, T("Manual search")));
     return [h("h1", {}, T("Missing")), block("series", T("Episodes"), video), block("film", T("Films"), video),
       block("subtitles", T("Subtitles"), i => h("li", {}, h(".grow", {}, h("strong", {}, i.title), i.detail && h("p.dim.small", {}, i.detail)),
@@ -862,6 +863,38 @@ async function previewSeason(id, season, name) {
       r.known.length ? h("details", {}, h("summary", {}, T("All releases with something known about subtitles")), h("ul.list", {}, r.known.map(release))) : "");
   } catch (e) { box.replaceChildren(h("p.note", {}, e.message)); }
 }
+// When something was last searched for, what that came to, and what comes next
+const moment = t => date(t * 1000, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", ...(new Date(t * 1000).getFullYear() !== new Date().getFullYear() && { year: "numeric" }) });
+const HOW = { itself: T("By itself"), asked: T("By hand"), list: T("Manual search"), news: T("From the newest uploads") };
+const outcome = r => r.state === "taken" ? T`Chosen: ${r.release}` : r.state === "trial" ? T`Would have been chosen: ${r.release}` : !r.found ? r.errors.length ? T("The indexers couldn't be asked.") : T("No releases found.")
+  : r.state === "later" ? T("A suitable release was found, but the downloader didn't take it.") : r.fits ? T`${one(r.found, "release")} found, ${r.fits} suitable.` : T`${one(r.found, "release")} found, none suitable.`;
+const lastSearch = l => l.last ? T`Last searched ${moment(l.last.created)}. ${outcome(l.last)}` : l.at ? T`Last searched ${moment(l.at)}` : T("Not searched for yet");
+const reasons = r => r.state === "taken" || r.state === "trial" ? "" : [r.state === "unsuitable" && h("p.small.file", {}, T`Best: ${r.release}`), r.why.length > 0 && h("ul.steps.reasons.small", {}, r.why.map(([w, n]) => h("li", {}, `${n}× `, S(w)))), ...errors(r.errors)];
+const NEXT = { now: () => T("Is being searched for now."), busy: () => T("Is being downloaded, so no search is needed."), unwatched: () => T("Isn't followed, so Thuisbios doesn't search for it by itself."),
+  done: kind => kind === "film" ? T("You have what you asked for, so the searching has stopped.") : T("Is in your library. It is only replaced when something better is among the newest uploads."),
+  waiting: (kind, at) => at ? T`Isn't out yet. Thuisbios starts looking on ${date(at * 1000)}.` : T("Has no release date yet, so Thuisbios doesn't search for it yet."),
+  planned: (kind, at) => T`Next search: from ${moment(at)}.`, soon: () => T("Next search: within about half an hour, or a little later when many titles are waiting."),
+  news: () => T("Came out too long ago for a search of its own every day. Thuisbios still checks the newest uploads for it, and you can start a search yourself.") };
+function searchInfo(kind, id, episode, l, news, indexers) {
+  const box = h("div"), next = l.next.state;
+  const checks = ["now", "planned", "soon", "news"].includes(next) || next === "done" && kind === "series";
+  return h(".stack", {}, h("div", {}, h("p", {}, lastSearch(l)), l.last && reasons(l.last)), h("p.small", {}, NEXT[next](kind, l.next.at)),
+    checks && h("p.small.dim", {}, T("Besides these searches, Thuisbios checks the newest uploads of all indexers every 15 minutes."), " ", news.at && T`Last time: ${moment(news.at)}, ${one(news.found, "upload")}.`, news.failed && ` ${T`The check of ${moment(news.failed)} failed.`}`),
+    !indexers && h("p.note", {}, T("No indexer is switched on, so nothing can be found.")),
+    h("details", { ontoggle: async e => {
+      if (!e.target.open || box.childNodes.length) return;
+      try {
+        const rows = await api("GET", `library/${kind}/${id}/searches${episode ? "?episode=" + episode : ""}`);
+        box.replaceChildren(rows.length ? h("ul.list", {}, rows.map(r => h("li", {}, h(".grow", {}, h("p.small.dim.num", {}, [moment(r.created), HOW[r.how], r.times > 1 && T`tried ${r.times} times`].filter(Boolean).join(", ")), h("p.small.file", {}, outcome(r)), reasons(r))))) : h("p.dim.small", {}, T("Nothing saved yet. Results are kept from this version on.")));
+      } catch (x) { lost(x); }
+    } }, h("summary", {}, T("Search history")), box));
+}
+async function searches(kind, id, episode, name) {
+  let l; try { l = (await api("GET", `library/${kind}/${id}`)).looked; } catch (e) { return lost(e); }
+  const mine = episode ? l?.items[episode] : l;
+  if (!mine) return;
+  const d = modal(h(".stack", {}, h("h2", {}, name), searchInfo(kind, id, episode, mine, l.news, l.indexers), h(".row", {}, h("button", { onclick: () => d.close() }, T("Close")))));
+}
 async function title(kind, id) {
   let t; try { t = await api("GET", `library/${kind}/${id}`); } catch (e) { return lost(e); }
   const files = h("input", { type: "checkbox" });
@@ -887,7 +920,9 @@ async function title(kind, id) {
         t.own && s.have > 0 && h("button", { onclick: () => findSubtitles(kind, id, { season: s.number }, T`${t.title} season ${s.number}`, again) }, T("Subtitle search"))),
       h("ul.eps", {}, eps.map(e => h("li", {}, h("span.num.dim", {}, e.number), h("span", {}, e.title, h("span.small", { class: e.have ? "good" : "dim" }, e.have ? T("  In library") : e.date ? `  ${date(e.date)}` : "")),
         h(".acts", {}, h("button.plain", { onclick: () => releases(kind, id, { episode: e.id }, `${t.title} S${s.number}E${e.number}`) }, T("Manual search")),
-          t.own && e.have && h("button.plain", { onclick: () => findSubtitles(kind, id, { episode: e.id }, `${t.title} S${s.number}E${e.number}`, again) }, T("Subtitle search"))), subs.get(e.id)))));
+          t.own && e.have && h("button.plain", { onclick: () => findSubtitles(kind, id, { episode: e.id }, `${t.title} S${s.number}E${e.number}`, again) }, T("Subtitle search"))),
+        (x => x && (x.last || x.at || x.next.state !== "waiting" && x.next.state !== "done" && x.next.state !== "unwatched") && h("div.last.small.dim", {}, h("button.plain.others", { onclick: () => searches(kind, id, e.id, `${t.title} S${s.number}E${e.number}`) }, lastSearch(x))))(t.looked?.items[e.id]),
+        subs.get(e.id)))));
   };
   // reading the file can wake up a disk, so the rest doesn't wait for it
   const mine = h("div.subs.small.dim"), search = h("button", { hidden: true, onclick: () => findSubtitles(kind, id, {}, t.title, fill) }, T("Subtitle search"));
@@ -913,6 +948,7 @@ async function title(kind, id) {
   const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.year, size(t.size)].filter(Boolean).join(", ")), stateOf(t.busy ? "downloading" : t.state), mine, dates(t))), live, h("p", {}, t.overview),
     h(".row", {}, h("button.main", { onclick: act(() => api("POST", `library/${kind}/${id}/search`, {}), T("Search started.")) }, kind === "film" ? T("Search now") : T("Search all missing")),
       (kind === "film" || t.own) && h("button", { onclick: () => releases(kind, id, {}, t.title) }, T("Manual search")), search, h("button", { onclick: () => d.close() }, T("Close"))),
+    kind === "film" && t.looked && searchInfo(kind, id, null, t.looked, t.looked.news, t.looked.indexers),
     t.own?.warning && h("p.note", {}, S(t.own.warning)),
     kind === "film" && t.own?.file && h("p.small", {}, T`You have: ${[t.own.file.quality, ...(t.own.file.editions ?? []).map(e => EDITION[e] ?? e)].filter(Boolean).join(", ")}`),
     t.own && h("label", {}, T("Quality"), choice(t.own.profiles.map(p => [p.id, p.name]), t.own.profile, v => ({ profile: +v }), T("Quality saved."))),

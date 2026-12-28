@@ -538,3 +538,51 @@ async def test_players(w):
     assert [x[:2] for x in seen] == [("GET", "/library/sections"), ("GET", "/library/sections/1/refresh"), ("GET", "/Library/VirtualFolders"), ("POST", "/Items/a/Refresh")]
     p.forget("plex")
     assert [x["on"] for x in p.public()] == [False, True]
+
+
+@run
+async def test_what_a_search_came_to(w):
+    w.browser.rows = [row("Paper.Harbour.2019.480p.WEB-DL.x264-A", 1), row("Paper.Harbour.2019.1080p.WEB-DL.x264-B", 6, "torrent", 0), row("Paper.Plane.2019.1080p.WEB-DL.x264-C", 6)]
+    id = await add(w, 10)
+    x = w.e.looked(id)
+    assert (x["last"]["state"], x["last"]["how"], x["last"]["found"], x["last"]["fits"]) == ("unsuitable", "itself", 2, 0)
+    assert ["Nobody is sharing it.", 1] in x["last"]["why"] and x["last"]["release"].startswith("Paper.Harbour")
+    assert x["next"]["state"] == "planned" and x["next"]["at"] == pytest.approx(time.time() + 86400, abs=60)
+    assert (await w.e.missing())["items"][0]["looked"]["last"]["state"] == "unsuitable"
+    w.browser.rows = []
+    await w.e.search_now(id)
+    await settle(w.e)
+    assert [(r["state"], r["how"]) for r in w.e.past.of(id)] == [("nothing", "asked"), ("unsuitable", "itself")]
+    # nobody can be asked: one line, however often that is
+    find = w.browser.find
+
+    async def broken(*a):
+        return [], ["The indexer isn't answering."]
+    w.browser.find = broken
+    for _ in range(3):
+        await w.e.search(id)
+    x = w.e.looked(id)
+    assert (x["last"]["state"], x["last"]["times"], x["last"]["errors"]) == ("later", 3, ["The indexer isn't answering."]) and len(w.e.past.of(id)) == 3
+    assert x["next"]["at"] < time.time() + 3600
+    await w.e.news()
+    assert w.e.latest.about()["failed"] and not w.e.latest.about()["at"]
+    w.browser.find = find
+    w.browser.rows = [row("Paper.Harbour.2019.1080p.WEB-DL.x264-D", 6)]
+    await w.e.news()
+    again = BuiltinFilms(w.store, w.browser, w.vpn, w.nzb, lambda: w.radarr, str(w.root), w.told.append)            # after a restart
+    x = again.looked(id)
+    assert (x["last"]["state"], x["last"]["how"], x["last"]["release"]) == ("taken", "news", "Paper.Harbour.2019.1080p.WEB-DL.x264-D")
+    assert x["next"]["state"] == "busy" and x["news"]["found"] == 1 and not x["news"]["failed"]
+    await w.e.remove(id, False)
+    assert w.e.past.of(id) == []
+    w.e.past.add(id, "nothing")             # removed while a search was going
+    assert w.e.past.of(id) == []
+
+
+@run
+async def test_plan_is_what_happens(w):
+    id = await add(w, 10)
+    for days, file in ((0.9, False), (1.1, False), (13, False), (15, False)):
+        for added in (1, 60):
+            w.store.run("UPDATE films SET searched=?, added=? WHERE id=?", time.time() - days * 86400, time.time() - added * 86400, id)
+            assert (w.e.looked(id)["next"]["state"] == "soon") == (id in w.e.due()) == (days > (1 if added == 1 else 14))

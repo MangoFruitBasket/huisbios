@@ -20,6 +20,7 @@ from ..series import files as shared
 from ..series import hints, names, subs, tracks
 from ..series.choose import CHOICES
 from ..series.engine import HALF_DAY, INCOMING, QUARTER, RETRY, SHARE_DAYS, SHARED, STALLED, STRAY, BuiltinSeries
+from ..searches import News, Searches, started_by
 from ..store import Store
 from . import choose, files
 from .info import Films
@@ -58,6 +59,7 @@ class BuiltinFilms(Library):
         self.copying: dict | None = None
         with store.lock:
             store.db.executescript(SCHEMA)
+        self.past, self.latest = Searches(store, "film_searches", "films"), News(store, "films_news")
         self.disk, self.tidying, self.sweeping, self.comparing, self.tasks = asyncio.Lock(), asyncio.Lock(), asyncio.Lock(), asyncio.Lock(), set()
         self.searching: set[int] = set()
         self.stopped: set[int] = set()
@@ -315,7 +317,7 @@ class BuiltinFilms(Library):
         if r := self.at_radarr(id):
             return await r.search_now(id)
         self.one(id)
-        self.later(self.search(id))
+        self.later(started_by("asked", self.search(id)))
 
     async def releases(self, id, season=None, episode_id=None) -> list[dict]:
         return (await self.by_hand(id))[0]
@@ -326,6 +328,7 @@ class BuiltinFilms(Library):
             return [x | {"subs": hints.read({"title": x["title"]})} for x in await r.releases(id)], []
         f = self.one(id)
         choices, errors = await self.look(f, by_hand=True)
+        self.past.add(id, "shown", [c for c in choices if choose.tail_for(c.row["title"], f) is not None], errors, how="list")
         there = [await asyncio.to_thread(tracks.look, self.root / f["file"]["path"])] if f["file"] and any(hints.read(c.row)["points"] > 1 for c in choices) else []
         rows = []
         for c in choices:
@@ -418,7 +421,9 @@ class BuiltinFilms(Library):
         return {"kind": "film", "title_id": f["id"], "title": f["title"], "detail": detail, "date": when, "have": bool(f["file"])}
 
     async def missing(self, limit=50) -> dict:
-        mine = [self._row(f, str(f["year"] or ""), f["digital"] or f["disc"]) for f in self.every(mine=True) if f["monitored"] and not f["file"] and choose.started(f)]
+        gone = [f for f in self.every(mine=True) if f["monitored"] and not f["file"] and choose.started(f)]
+        last = self.past.last(f["id"] for f in gone)
+        mine = [self._row(f, str(f["year"] or ""), f["digital"] or f["disc"]) | {"looked": {"at": f["searched"] or None, "last": last.get(f["id"])}} for f in gone]
         theirs = await r.missing(limit) if (r := self.theirs()) else {"total": 0, "items": []}
         return {"total": len(mine) + theirs["total"], "items": (mine + theirs["items"])[:limit]}
 
@@ -560,8 +565,11 @@ class BuiltinFilms(Library):
             if not got and (errors and not choices or any(c.ok for c in choices)):         # nobody could be asked, or a downloader is still starting
                 if not f["tries"]:
                     self.note(f["title"], "The search is tried again later", " ".join(errors) or "The downloader didn't take it.", bool(f["keeper"]))
+                self.past.add(id, "later", choices, errors)
                 return False
             self.store.run("UPDATE films SET retry=NULL, tries=0, searched=? WHERE id=?", time.time(), id)
+            if not got:
+                self.past.add(id, "unsuitable" if choices else "nothing", choices, errors)
             if not got and not f["file"]:
                 why = choices[0].why[0] if choices and choices[0].why else "Nothing was found."
                 self.note(f["title"], "Nothing suitable yet", " ".join([f"{len(choices)} results. Best: {choices[0].row['title']}. {why}" if choices else why, *errors]), bool(f["keeper"]))
@@ -588,6 +596,7 @@ class BuiltinFilms(Library):
         else:
             job = await self.download(c.row)
         self.begin(f["id"], c.row["title"], c.row["protocol"], job, c.row.get("source") or "", c.row["size"], state, by_hand)
+        self.past.add(f["id"], "trial" if state == "trial" else "taken", row=c.row, how="list" if by_hand else "")
         self.note(f["title"], "Would download it" if state == "trial" else "Downloading the film", f"{c.row['title']} from {c.row.get('source')}" + (". You chose this one." if by_hand else ""), state == "trial")
 
     def begin(self, film: int, release: str, protocol: str, job: str, source: str, size: int, state: str = "downloading", manual: bool = False) -> None:
@@ -848,6 +857,7 @@ class BuiltinFilms(Library):
         if not any(f["monitored"] and not choose.finished(f) and choose.started(f) for f in every):
             return
         rows, errors = await self.find("")
+        self.latest.seen(len(rows), errors)
         if errors and not rows:
             self.next_news = time.monotonic() + 60          # nobody could be asked
             return
@@ -857,23 +867,51 @@ class BuiltinFilms(Library):
             if c.ok:
                 good.setdefault(c.film["id"], []).append(r)
         for id, found in good.items():          # there may be a better one that isn't among the latest
-            await self.search(id, more=found)
+            await started_by("news", self.search(id, more=found))
 
     async def search_owed(self) -> None:
         for f in self.store.all("SELECT id FROM films WHERE retry IS NOT NULL AND retry <= ? LIMIT 5", time.time()):
             await self.search(f["id"])
 
+    @staticmethod
+    def own_search(f: dict) -> float:
+        """From when a film that is out gets a search of its own again: right when it comes out, then every day for a month, and after that now and then."""
+        since = choose.starts(f).timestamp()
+        if f["searched"] < since and since > f["added"]:
+            return since
+        wait = DAY if time.time() - max(since, f["added"]) < 30 * DAY else 14 * DAY
+        return f["searched"] + (30 * DAY if f["file"] else wait)
+
+    def plan(self, f: dict) -> dict:
+        """What happens next for a film, and from when."""
+        if f["id"] in self.searching:
+            return {"state": "now", "at": None}
+        if not f["monitored"]:
+            return {"state": "unwatched", "at": None}
+        if choose.finished(f):
+            return {"state": "done", "at": None}
+        if self.busy(f):
+            return {"state": "busy", "at": None}
+        if not choose.started(f):
+            when = choose.starts(f)
+            return {"state": "waiting", "at": when and when.timestamp()}
+        at = f["retry"] if f["retry"] is not None else self.own_search(f)
+        return {"state": "planned" if at > time.time() else "soon", "at": at}
+
+    def looked(self, id: int) -> dict | None:
+        """When this film was last searched for, what that came to, and what comes next."""
+        if id < FIRST:
+            return None
+        f = self.one(id)
+        return {"at": f["searched"] or None, "last": self.past.last([id]).get(id), "next": self.plan(f), "news": self.latest.about(), "indexers": any(x["on"] for x in self.browser.indexers())}
+
     def due(self) -> list[int]:
-        """Films that get a search of their own: right when they come out, then every day for a month, and after that now and then."""
+        """Films that get a search of their own now."""
         out, now = [], time.time()
         for f in self.every():
             if not f["monitored"] or choose.finished(f) or not choose.started(f) or f["retry"] is not None:
                 continue
-            since = choose.starts(f).timestamp()
-            wait = DAY if now - max(since, f["added"]) < 30 * DAY else 14 * DAY
-            if f["file"]:
-                wait = 30 * DAY
-            if f["searched"] < since and since > f["added"] or now - f["searched"] > wait:
+            if self.own_search(f) < now:
                 out.append((f["searched"], f["id"]))
         return [id for _, id in sorted(out)]
 
