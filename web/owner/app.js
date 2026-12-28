@@ -150,17 +150,25 @@ const views = {
     const name = h("input", { type: "search", placeholder: T("Filter by title"), "aria-label": T("Filter by title"), oninput: draw });
     const state = h("select", { "aria-label": T("Status"), onchange: draw }, h("option", { value: "" }, T("Any status")), ["available", "partial", "wanted", "unreleased"].map(s => h("option", { value: s }, STATE[s])));
     const sort = h("select", { "aria-label": T("Order"), onchange: draw }, h("option", { value: "title" }, T("By title")), h("option", { value: "added" }, T("Newest first")), h("option", { value: "size" }, T("Largest first")));
-    const grid = h("div"); let limit = 120;
+    const grid = h("div"), labels = new Map(), shown = libKind; let limit = 120, now = { busy: {}, have: {} };
+    // on the poster: the subtitles that are there, and that Thuisbios looks for them. Only these labels change, so the page stays where it was
+    const mark = () => labels.forEach((x, id) => x.replaceChildren(now.busy[id] ? h("span.seeking", {}, SEEKING[now.busy[id]]) : "",
+      ...(now.have[id] ?? []).map(l => h("span.lang", { role: "img", "aria-label": LANGS[l][1], title: LANGS[l][1] }, LANGS[l][0]))));
+    const marked = t => { const p = poster(t), x = h("span.marks"); labels.set(t.id, x); p.append(x); return p; };
+    const ask = async () => { try { now = await api("GET", "subtitles/posters/" + shown); mark(); } catch { /* the next time then */ } };
     function draw(e) {
       if (e) limit = 120;
+      labels.clear();
       const q = name.value.toLowerCase();
       const rows = all.filter(t => t.title.toLowerCase().includes(q) && (!state.value || t.state === state.value))
         .sort(sort.value === "size" ? (a, b) => b.size - a.size : sort.value === "added" ? (a, b) => (b.added ?? "").localeCompare(a.added ?? "") : (a, b) => a.title.localeCompare(b.title));
-      grid.replaceChildren(rows.length ? h(".posters", {}, rows.slice(0, limit).map(t => h("button.film", { onclick: () => title(t.kind, t.id) }, poster(t), h("span.title", {}, t.title),
+      grid.replaceChildren(rows.length ? h(".posters", {}, rows.slice(0, limit).map(t => h("button.film", { onclick: () => title(t.kind, t.id) }, marked(t), h("span.title", {}, t.title),
         stateOf(t.busy ? "downloading" : t.state), t.kind === "series" && t.total > 0 && h("span.dim.small.num", {}, ` ${t.have}/${t.total}`)))) : h("p.dim", {}, all.length ? T("No titles match these filters.") : T("Nothing here yet. Search above to add something.")),
         rows.length > limit ? h("p", {}, h("button", { onclick: () => { limit += 240; draw(); } }, T`Show more (${rows.length - limit} left)`)) : "");
+      mark();
     }
     draw();
+    (async () => { await ask(); do { await new Promise(r => setTimeout(r, 4000)); if (!document.hidden && grid.isConnected) await ask(); } while (grid.isConnected); })();
     return [h(".row.apart.kinds", {}, h("h1", {}, T("Library")), h(".row", {}, Object.entries(KIND).map(([k, v]) => h("button", { class: k === libKind ? "chosen" : "", "aria-pressed": String(k === libKind), onclick: () => { libKind = k; location.hash === "#library" ? show() : location.hash = "library"; } }, v)))),
       h("section", {}, h(".row.filters", {}, name, state, sort)), h("section", {}, grid)];
   },
@@ -397,7 +405,7 @@ const parts = {
       s.bad.length > 0 && h("section", {}, h("h2", {}, T("Bad subtitles")), h("ul.list", {}, s.bad.map(x => h("li", {}, h(".grow", {}, h("strong", {}, `${x.label}, ${x.language ? LANGUAGE.of(x.language) : T("unknown language")}`), h("p.small", {}, REASON[x.reason]),
         h("p.dim.small.file", {}, x.built_in ? T("Built into the video") : [x.site || T("Not found by Thuisbios"), x.name || x.file.split("/").pop()].join(": ")), h("p.dim.small.file", {}, T`Video: ${x.release}`), h("p.small.file", {}, x.instead ? T`Replaced by ${x.instead}` : x.result ? S(x.result) : T("Nothing in its place yet.")),
         h("p.dim.small.num", {}, date(x.created * 1000, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))), h("button", { onclick: act(async () => { await api("DELETE", "subtitles/bad/" + x.id); show(); }, T("Counts again.")) }, x.built_in ? T("Not bad after all") : T("Put back")))))),
-      s.jobs.length > 0 && h("section", {}, h("h2", {}, T("What happened")), s.jobs.map(hunt))];
+      s.jobs.length > 0 && h("section", {}, h("h2", {}, T("What happened")), s.jobs.map(hunt), older(s.jobs.at(-1).number))];
   },
   async torrents() {
     const s = await api("GET", "torrents/settings"), l = s.limits;
@@ -775,6 +783,8 @@ function subtitles({ built_in, separate }) {
   if (built_in && !built_in.length && !separate.length) return [h("p", {}, T("No subtitles"))];
   return [!built_in ? h("p", {}, T("Built-in subtitles can't be read from this file.")) : built_in.length > 0 && line(T("Built in: "), built_in), separate.length > 0 && line(T("Separate file: "), separate)].filter(Boolean);
 }
+const SEEKING = { search: T("Searching subtitles"), wait: T("Subtitles: in line"), loan: T("Downloading for subtitles") };
+const LANGS = { nl: ["NL", T("Dutch subtitles")], en: ["ENG", T("English subtitles")] };
 const REASON = { timing: T("The timing is wrong"), translation: T("Bad translation"), other: T("Belongs to another film or episode"), part: T("Not complete"), else: T("Something else") };
 const nameOf = x => [x.language ? LANGUAGE.of(x.language) : T("unknown language"), x.hi && T("SDH"), x.forced && T("forced")].filter(Boolean).join(", ");
 // Which one is bad, and why. It goes to the bin, and the search for another one shows in its place
@@ -884,10 +894,23 @@ async function title(kind, id) {
   const fill = async () => {
     if (kind !== "film" || !t.have) return;
     if (!mine.childNodes.length) mine.replaceChildren(T("Looking for subtitles"));
-    try { const { files: f, jobs } = await api("GET", `library/film/${id}/subtitles?files=true`), busy = jobs.find(j => j.running); search.hidden = !f; mine.replaceChildren(...f ? [h("strong", {}, T("Subtitles")), ...subtitles(f), badButton(kind, id, null, t.title, f, fill) || ""] : [], busy ? hunt(busy) : ""); } catch { mine.replaceChildren(); }
+    try { const { files: f } = await api("GET", `library/film/${id}/subtitles?files=true`); search.hidden = !f; mine.replaceChildren(...f ? [h("strong", {}, T("Subtitles")), ...subtitles(f), badButton(kind, id, null, t.title, f, fill) || ""] : []); } catch { mine.replaceChildren(); }
   };
   fill();
-  const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.year, size(t.size)].filter(Boolean).join(", ")), stateOf(t.busy ? "downloading" : t.state), mine, dates(t))), h("p", {}, t.overview),
+  // what is being looked for right now, for a series with the episode
+  const live = h("div", { "aria-live": "polite" });
+  const follow = async () => {
+    for (let last = ""; ;) {
+      let j;
+      try { j = (await api("GET", `library/${kind}/${id}/subtitles`)).jobs.find(j => j.running); } catch { return; }
+      const text = j ? JSON.stringify(j) : "";
+      if (text !== last) { live.replaceChildren(j ? hunt(j) : ""); if (last && !j) fill(); last = text; }
+      await new Promise(r => setTimeout(r, j ? 1500 : 5000));
+      if (!d.isConnected || !d.open) return;
+    }
+  };
+  if (kind === "film" || t.own) setTimeout(follow);
+  const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.year, size(t.size)].filter(Boolean).join(", ")), stateOf(t.busy ? "downloading" : t.state), mine, dates(t))), live, h("p", {}, t.overview),
     h(".row", {}, h("button.main", { onclick: act(() => api("POST", `library/${kind}/${id}/search`, {}), T("Search started.")) }, kind === "film" ? T("Search now") : T("Search all missing")),
       (kind === "film" || t.own) && h("button", { onclick: () => releases(kind, id, {}, t.title) }, T("Manual search")), search, h("button", { onclick: () => d.close() }, T("Close"))),
     t.own?.warning && h("p.note", {}, S(t.own.warning)),
@@ -1033,6 +1056,20 @@ function hunt(j) {
   const steps = r => h("ol.steps.small", {}, r.steps.map(x => h("li", {}, S(x))));
   return h(".hunt", {}, h(".row.apart", {}, h("strong", {}, j.label), h("span.dim.small.num", {}, [j.automatic ? T("By itself") : T("By hand"), when].join(", "))),
     h("ul.list", {}, j.rows.map(r => h("li", {}, h(".grow", {}, j.of > 1 && h("strong.small", {}, r.label), r.state === "running" ? steps(r) : [h("p.small", { class: r.state }, S(r.result)), h("details.small", {}, h("summary", {}, T("Show each step")), steps(r))])))));
+}
+// Further back in the history, fifty at a time
+function older(before) {
+  const box = h("div"), more = h("button", { onclick: async () => {
+    more.disabled = true;
+    try {
+      const rows = await api("GET", "subtitles/history?before=" + before);
+      box.append(...rows.map(hunt));
+      if (rows.length) before = rows.at(-1).number;
+      if (rows.length < 50) more.replaceWith(h("p.dim.small", {}, T("There is nothing older.")));
+    } catch (x) { lost(x); }
+    more.disabled = false;
+  } }, T("Show older searches"));
+  return h("div", {}, box, h(".row", {}, more));
 }
 // Looks for subtitles while you watch. It goes on when you close this
 async function findSubtitles(kind, id, body, name, done, bad = "") {

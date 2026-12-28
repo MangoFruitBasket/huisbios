@@ -968,6 +968,14 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     async def subtitle_setup():
         return subtitles.public()
 
+    @app.get("/api/subtitles/history", dependencies=[me])
+    async def subtitle_history(before: int):
+        return subtitles.history(before)
+
+    @app.get("/api/subtitles/posters/{kind}", dependencies=[me])
+    async def subtitle_posters(kind: Kind):
+        return {"busy": subtitles.busy(kind), "have": subtitles.have(kind)} if hub.built_in(kind) else {"busy": {}, "have": {}}
+
     @app.put("/api/subtitles/sites/{site}", dependencies=[me])
     async def save_subtitle_site(site: Literal["opensubtitles", "subdl"], body: SubtitleSite):
         await subtitles.sites.save(site, body.model_dump())

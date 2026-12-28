@@ -157,6 +157,10 @@ a torrent after sharing. This needs an English subtitle, or another one built in
 `Bad subtitle` puts one in the bin, never takes it again for that video and looks for the next. One that is built in stays in the video, but no longer
 counts. The page `Subtitles` under Settings keeps the list, with the reason and what came in its place, and can put it back.
 
+That page also keeps the last 2,000 searches with each step. A search by hand that a restart cuts off starts again by itself. In the library a poster
+shows that subtitles are being searched, and NL and ENG for the ones that are there (for a series only when every downloaded episode has them).
+Files you already had are looked into a few at a time, and again after a week.
+
 Release names are read with the rules of Sonarr (`tools/import_sonarr.py` renews them). Episodes come from
 [TVmaze](https://www.tvmaze.com) (CC BY-SA 4.0), scene numbering from [TheXEM](https://thexem.info).
 

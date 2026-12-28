@@ -38,6 +38,9 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS subtitle_hunts (kind TEXT NOT NULL, item INTEGER NOT NULL, video TEXT NOT NULL, since REAL NOT NULL, next REAL NOT NULL, tries INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (kind, item));
 CREATE TABLE IF NOT EXISTS subtitle_seen (video TEXT NOT NULL, found TEXT NOT NULL, file TEXT NOT NULL DEFAULT '', created REAL NOT NULL, PRIMARY KEY (video, found));
 CREATE TABLE IF NOT EXISTS subtitle_counts (site TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (site, day));
+CREATE TABLE IF NOT EXISTS subtitle_jobs (id INTEGER PRIMARY KEY, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS subtitle_have (kind TEXT NOT NULL, item INTEGER NOT NULL, file TEXT NOT NULL, nl INTEGER NOT NULL, en INTEGER NOT NULL, created REAL NOT NULL, PRIMARY KEY (kind, item));
+CREATE TABLE IF NOT EXISTS subtitle_lines (video TEXT PRIMARY KEY, state TEXT NOT NULL, language TEXT NOT NULL, said TEXT NOT NULL, created REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS subtitle_bad (id INTEGER PRIMARY KEY, created REAL NOT NULL, kind TEXT NOT NULL, item INTEGER NOT NULL, label TEXT NOT NULL, video TEXT NOT NULL, size INTEGER NOT NULL, release TEXT NOT NULL, track INTEGER, file TEXT NOT NULL,
   bin TEXT NOT NULL, language TEXT NOT NULL, found TEXT NOT NULL, name TEXT NOT NULL, words TEXT NOT NULL, reason TEXT NOT NULL, instead TEXT NOT NULL DEFAULT '', result TEXT NOT NULL DEFAULT '');
 """         # found is the site and its number; file is empty for one that didn't fit
@@ -46,7 +49,13 @@ NEVER = 1e12                # as the next time: it was tried often enough
 AGAIN = [6 * HOUR, 24 * HOUR, 3 * 24 * HOUR, 7 * 24 * HOUR, 14 * 24 * HOUR, 30 * 24 * HOUR]        # a translation often comes some days after the episode
 MOST = 5_000_000            # bytes of one download
 TRIES = 5                   # subtitles that are downloaded for one language: there is a limit per day
+SHOWN = 20                  # searches at hand, with those that are running
+KEPT = 2000                 # and in the history
+FILE = "json_extract(file,'$.path') || '|' || COALESCE(json_extract(file,'$.size'),'')"         # another file is there when this changes
+TABLE = {"film": "films", "series": "episodes"}
+SLOW = 20                   # seconds of reading a video after which its lines are kept
 LONG = 15 * 60              # seconds to read one video
+PAUSE = .5                  # seconds between two videos that are only looked into
 LEAST = 20                  # lines
 USUAL = {"nl": {"de", "het", "een", "ik", "je", "niet", "en", "van", "dat", "is", "wat"}, "en": {"the", "you", "and", "to", "of", "it", "that", "what", "i", "is"}}
 LANGUAGE = {"nl": "Dutch", "en": "English"}
@@ -107,6 +116,9 @@ class Job:
     only: str = ""
     loan: dict | None = None
     bad: int = 0                # the report of a bad subtitle that this is for
+    more: bool = False          # also when there are Dutch ones
+    again: int = 0              # how often a restart cut it off
+    number: int = 0             # where it is kept
 
 
 # ---- does a subtitle belong to this release
@@ -415,10 +427,14 @@ class Subtitles:
             if "name" not in {c[1] for c in store.db.execute("PRAGMA table_info(subtitle_seen)")}:
                 store.db.execute("ALTER TABLE subtitle_seen ADD COLUMN name TEXT NOT NULL DEFAULT ''")
         self.borrow = Borrow(store, lambda kind: self.series if kind == "series" else self.films)
-        self.jobs: list[Job] = []
+        self.jobs = [Job(**json.loads(r["body"]) | {"number": r["id"]}) for r in store.all("SELECT * FROM (SELECT * FROM subtitle_jobs ORDER BY id DESC LIMIT ?) UNION SELECT * FROM subtitle_jobs WHERE json_extract(body,'$.running') ORDER BY id", SHOWN)]
+        self.cut = [j for j in self.jobs if j.running]         # by the last restart
+        for j in self.cut:
+            j.running, j.ended = False, time.time()
         self.lock = asyncio.Lock()              # one at a time: reading a video keeps the disk busy
         self.tasks: set[asyncio.Task] = set()
         self.imdb: dict[int, str] = {}
+        self.absent: set[tuple] = set()         # files that weren't there when the posters asked for them
 
     # ---- settings
     def automatic(self) -> dict[str, bool]:
@@ -445,7 +461,19 @@ class Subtitles:
     # ---- what is being done
     def now(self, kind: str | None = None, id: int | None = None) -> dict:
         jobs = [j for j in self.jobs if kind is None or (j.kind, j.id) == (kind, id)]
-        return {"jobs": [{"kind": j.kind, "id": j.id, "label": j.label, "automatic": j.automatic, "running": j.running, "ended": j.ended, "of": len(j.items), "rows": j.rows} for j in reversed(jobs)]}
+        return {"jobs": [self.shown(j) for j in reversed(jobs)]}
+
+    @staticmethod
+    def shown(j: Job) -> dict:
+        return {"number": j.number, "kind": j.kind, "id": j.id, "label": j.label, "automatic": j.automatic, "running": j.running, "ended": j.ended, "of": len(j.items), "rows": j.rows}
+
+    def history(self, before: int) -> list[dict]:
+        """The searches before this one, the newest first."""
+        return [self.shown(Job(**json.loads(r["body"]) | {"number": r["id"]})) for r in self.store.all("SELECT * FROM subtitle_jobs WHERE id<? ORDER BY id DESC LIMIT 50", before)]
+
+    def busy(self, kind: str) -> dict[int, str]:
+        """For which films or series something goes on now, and what."""
+        return {x["title"]: "loan" for x in self.store.all("SELECT title FROM subtitle_loans WHERE kind=? AND state!='sharing'", kind)} | {j.id: "search" if j.rows else "wait" for j in self.jobs if j.running and j.kind == kind}
 
     def begin(self, kind: str, id: int, label: str, items: list[int], automatic: bool, more: bool = False, **why) -> Job:
         for j in self.jobs:
@@ -453,12 +481,42 @@ class Subtitles:
                 if automatic:
                     return j
                 raise ConnectorError("Thuisbios is already looking for these subtitles.")
-        job = Job(kind, id, label, automatic, items, **why)
-        self.jobs = [j for j in self.jobs if j.running] + [j for j in self.jobs if not j.running][-20:] + [job]
+        job = Job(kind, id, label, automatic, items, more=more, **why)
+        self.jobs = sorted([j for j in self.jobs if j.running] + [j for j in self.jobs if not j.running][-SHOWN + 1:], key=lambda j: j.number) + [job]
+        self.save(job)
+        self.store.run("DELETE FROM subtitle_jobs WHERE id<=?", job.number - KEPT)
         task = asyncio.create_task(self._run(job, more))
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
         return job
+
+    def save(self, job: Job) -> None:
+        """So that a restart doesn't lose what was done."""
+        body = json.dumps({k: v for k, v in vars(job).items() if k != "number"})
+        if job.number:
+            self.store.run("UPDATE subtitle_jobs SET body=? WHERE id=?", body, job.number)
+        else:
+            job.number = self.store.run("INSERT INTO subtitle_jobs (body) VALUES (?)", body).lastrowid
+
+    def go_on(self) -> None:
+        """After a restart: says what was cut off, and starts again what you asked for. The rest is on its own list already."""
+        cut, self.cut = self.cut, []
+        for j in cut:
+            for row in j.rows:
+                if row["state"] == "running":
+                    row |= {"state": "bad", "result": CUT}
+            left = [i for i in j.items if i not in {r["item"] for r in j.rows if r["state"] != "bad" or r["result"] != CUT}]
+            again = bool(left) and not j.automatic and not j.loan and j.again < 3 and bool(self.sites.saved())
+            note("subtitles: cut off by a restart", video=j.label, automatic=j.automatic, left=len(left), again=again)
+            self.save(j)
+            if again:
+                if not j.rows:              # it was only waiting for its turn, so this is the same one
+                    self.jobs.remove(j)
+                    self.store.run("DELETE FROM subtitle_jobs WHERE id=?", j.number)
+                try:
+                    self.begin(j.kind, j.id, j.label, left, automatic=False, more=j.more, only=j.only, bad=j.bad, again=j.again + 1)
+                except ConnectorError:      # you were faster
+                    pass
 
     async def _run(self, job: Job, more: bool) -> None:
         try:
@@ -466,14 +524,25 @@ class Subtitles:
                 for item in job.items:
                     row = {"item": item, "label": job.label, "steps": [], "state": "running"}
                     job.rows.append(row)
+                    self.save(job)
                     await self._one(job, item, row, more)
-        finally:
-            job.running, job.ended = False, time.time()
+        except asyncio.CancelledError:      # the app stops: what is kept still says that it was busy
+            raise
+        except BaseException:
+            self.over(job)
+            raise
+        self.over(job)
+
+    def over(self, job: Job) -> None:
+        job.running, job.ended = False, time.time()
+        self.save(job)
 
     async def _one(self, job: Job, item: int, row: dict, more: bool) -> None:
         def step(text: str, instead: bool = False) -> None:
             """Instead changes the last one, for how far it is."""
             row["steps"][len(row["steps"]) - instead:] = [text]
+            if not instead:
+                self.save(job)
         engine = self.series if job.kind == "series" else self.films
         good, final, want = False, False, None
         try:
@@ -557,10 +626,12 @@ class Subtitles:
         return {"today": r["today"], "total": r["total"]}
 
     async def keep(self) -> None:
+        self.go_on()
         while True:
             try:
                 await self.borrow.follow(self.ended)
                 self.look()
+                await self.read_more()
             except Exception as e:              # this loop must never end
                 note.failed("subtitles, unexpected", e)
             await asyncio.sleep(60)
@@ -601,7 +672,37 @@ class Subtitles:
     def mark(self, kind: str, item: int, video: Path, there: dict) -> dict:
         """Says of the built-in ones which you called bad. They stay in the video, but don't count any more."""
         bad = {x["track"] for x in self.store.all("SELECT track, size FROM subtitle_bad WHERE kind=? AND item=? AND track IS NOT NULL", kind, item) if video.is_file() and x["size"] == video.stat().st_size}
-        return there | {"built_in": [x | {"bad": True} if i in bad else x for i, x in enumerate(there["built_in"])]} if bad and there["built_in"] else there
+        if bad and there["built_in"]:
+            there = there | {"built_in": [x | {"bad": True} if i in bad else x for i, x in enumerate(there["built_in"])]}
+        if video.is_file():
+            have = {x["language"].split("-")[0] for x in [*(there["built_in"] or []), *there["separate"]] if not x["image"] and not x["forced"] and not x.get("bad")}
+            self.store.run(f"INSERT OR REPLACE INTO subtitle_have (kind,item,file,nl,en,created) SELECT ?,id,{FILE},?,?,? FROM {TABLE[kind]} WHERE id=? AND file IS NOT NULL", kind, "nl" in have, "en" in have, time.time(), item)
+        return there
+
+    # ---- on the posters
+    def have(self, kind: str) -> dict[int, list[str]]:
+        """The languages with text for each film, and for a series only when every episode that is here has it."""
+        rows = self.store.all(f"SELECT {'series_id' if kind == 'series' else 'v.id'} id, MIN(COALESCE(h.nl,0)) nl, MIN(COALESCE(h.en,0)) en FROM {TABLE[kind]} v LEFT JOIN subtitle_have h ON h.kind=? AND h.item=v.id AND h.file={FILE.replace('(file', '(v.file')} WHERE v.file IS NOT NULL GROUP BY 1", kind)
+        return {r["id"]: [x for x in ("nl", "en") if r[x]] for r in rows if r["nl"] or r["en"]}
+
+    async def read_more(self, most: int = 30) -> None:
+        """Looks into some videos that weren't looked into yet, and after a week again. A few at a time, for the disk."""
+        for kind, engine in (("film", self.films), ("series", self.series)):
+            if not engine:
+                continue
+            for r in self.store.all(f"SELECT v.id, json_extract(v.file,'$.path') path FROM {TABLE[kind]} v LEFT JOIN subtitle_have h ON h.kind=? AND h.item=v.id AND h.file={FILE.replace('(file', '(v.file')} WHERE v.file IS NOT NULL AND COALESCE(h.created,0)<? ORDER BY COALESCE(h.created,0), v.id DESC", kind, time.time() - 7 * 24 * HOUR):
+                if most <= 0 or engine.disk.locked() or any(j.running for j in self.jobs):
+                    return
+                if (kind, r["id"], r["path"]) in self.absent:
+                    continue
+                video = engine.root / r["path"]
+                most -= 1
+                there = await asyncio.to_thread(lambda: tracks.look(video) if video.is_file() else None)
+                if there:
+                    self.mark(kind, r["id"], video, there)
+                else:
+                    self.absent.add((kind, r["id"], r["path"]))
+                await asyncio.sleep(PAUSE)
 
     def reported(self) -> list[dict]:
         rows = self.store.all("SELECT * FROM subtitle_bad ORDER BY id DESC LIMIT 200")
@@ -801,7 +902,17 @@ class Subtitles:
         try:
             there = self.mark(want.kind, want.item, want.video, await asyncio.to_thread(tracks.look, want.video))
             skip = frozenset(i for i, x in enumerate(there["built_in"] or []) if x.get("bad"))
+            # what took long is kept, for as long as nothing changes
+            at = want.video.stat()
+            state = json.dumps([at.st_size, at.st_mtime, sorted(skip), sorted((x.name, x.stat().st_mtime) for x in files.beside(want.video))])
+            if kept := self.store.one("SELECT language, said FROM subtitle_lines WHERE video=? AND state=?", self.where(want), state):
+                good = [tuple(x) for x in json.loads(kept["said"])]
+                step(f"This video was read before: {len(good)} lines ({kept['language'].upper()}).")
+                return good
             language, good = await asyncio.to_thread(lines.for_timing, want.video, LEAST, skip, going)
+            if time.monotonic() - started > SLOW and good:
+                self.store.run("INSERT OR REPLACE INTO subtitle_lines VALUES (?,?,?,?,?)", self.where(want), state, language, json.dumps(good), time.time())
+                self.store.run("DELETE FROM subtitle_lines WHERE created<?", time.time() - 60 * 24 * HOUR)
         except tracks.Unreadable:
             return []
         except lines.TooLong:
@@ -964,5 +1075,6 @@ class Subtitles:
 
 
 BORROWING = "Downloading another release for its Dutch subtitles. Goes on by itself when it is there."
+CUT = "Stopped by a restart of Thuisbios."
 ALREADY = "There are Dutch subtitles already."
 LAST = "No Dutch subtitles found, also not after the last try."

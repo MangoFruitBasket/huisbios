@@ -13,7 +13,7 @@ import pytest
 from server.connectors import ConnectorError
 from server.series import align, lines
 from server.series.engine import BuiltinSeries
-from server.subtitles import AGAIN, ALREADY, LAST, NEVER, Subtitles, Wanted, fingerprint, fits
+from server.subtitles import AGAIN, ALREADY, CUT, LAST, NEVER, Subtitles, Wanted, fingerprint, fits
 from tests.test_films import add as add_film
 from tests.test_films import round_ as film_round
 from tests.test_films import row as film_row
@@ -182,6 +182,76 @@ async def test_reading_takes_too_long(w):
 
 
 @run
+async def test_after_a_restart(w):
+    id, path = await film(w, eng=text(ENGLISH, "en"))
+    w.net.open = [("nl", RELEASE, srt(DUTCH, "nl"), {})]
+
+    def restart():
+        new = Subtitles(w.store, httpx.MockTransport(w.net))
+        new.films, new.series = w.s.films, w.s.series
+        w.s = new
+    await hand(w, id)
+    before = w.s.now()
+    restart()
+    w.s.go_on()
+    assert w.s.now() == before and before["jobs"][0]["rows"][0]["steps"] and not w.s.tasks
+    # one that is busy, and one that waits for it
+    path.with_suffix(".nl.srt").unlink()
+    w.store.run("DELETE FROM subtitle_seen")
+    held = asyncio.Event()
+    real = w.s.hunt
+
+    async def hunt(want, step, *a):
+        step("Looking for Dutch subtitles.")
+        await held.wait()
+    w.s.hunt = hunt
+    await w.s.by_hand("film", id)
+    w.s.begin("film", 5, "Waiting", [5], automatic=False)
+    for _ in range(5):
+        await asyncio.sleep(0)
+    old = w.s
+    for t in [*w.s.tasks]:
+        t.cancel()
+    await asyncio.gather(*old.tasks, return_exceptions=True)
+    assert real
+    restart()
+    assert not any(j["running"] for j in w.s.now()["jobs"])
+    w.s.go_on()
+    assert w.s.busy("film") == {id: "wait", 5: "wait"} and w.s.busy("series") == {}
+    await asyncio.gather(*w.s.tasks)
+    jobs = w.s.now()["jobs"]
+    assert [j["label"] for j in jobs] == ["Waiting", "Paper Harbour", "Paper Harbour", "Paper Harbour"] and jobs[2]["rows"][0] == {"item": id, "label": "Paper Harbour (2019)", "steps": ["Looking for Dutch subtitles."], "state": "bad", "result": CUT}
+    assert jobs[1]["rows"][0]["state"] == "good" and path.with_suffix(".nl.srt").exists()
+    # not over and over, and one that goes by itself is on the other list already
+    for more in ({"again": 3}, {"automatic": True}):
+        w.store.run("INSERT INTO subtitle_jobs (body) VALUES (?)", json.dumps({"kind": "film", "id": id, "label": "x", "automatic": False, "items": [id], "running": True} | more))
+    restart()
+    w.s.go_on()
+    assert not w.s.tasks and not any(j["running"] for j in w.s.now()["jobs"]) and w.s.busy("film") == {}
+    # the page has the newest ones, and the history goes further back
+    for _ in range(30):
+        w.s.begin("film", 5, "Gone", [5], automatic=False)
+        await asyncio.gather(*w.s.tasks)
+    restart()
+    shown = w.s.now()["jobs"]
+    old_ones = w.s.history(shown[-1]["number"])
+    assert len(shown) == 20 and len(old_ones) == 16 and old_ones[-1] == before["jobs"][0] and old_ones[-1]["ended"] > 1e9
+
+
+@run
+async def test_what_took_long_is_read_once(w):
+    id, path = await film(w, eng=text(ENGLISH, "en"))
+    w.net.open = [("nl", RELEASE, srt(DUTCH, "nl"), {}), ("nl", "Paper.Harbour.2019.WEB-OTHER", srt(DUTCH, "nl", 5), {})]
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr("server.subtitles.SLOW", -1)
+        await hand(w, id)
+    path.with_suffix(".nl.srt").unlink()
+    row = await hand(w, id)
+    assert f"This video was read before: {len(ENGLISH)} lines (EN)." in row["steps"] and row["state"] == "good" and off(path.with_suffix(".nl.srt"), DUTCH) < .15
+    assert not any("read before" in x for x in (await hand(w, id))["steps"])          # there is another file beside it now
+
+
+@run
 async def test_what_counts_as_dutch(w):
     id, path = await film(w, dut=None, eng=text(ENGLISH, "en"))          # as pictures
     w.net.open = [("nl", RELEASE, srt(DUTCH, "nl"), {"hearing_impaired": True, "moviehash_match": True}), ("nl", "Other.WEB-A", srt(DUTCH, "nl"), {})]
@@ -328,7 +398,7 @@ async def test_out_of_another_release(w):
     row = await hand(w, id)
     assert row["state"] == "dim" and "Goes on by itself" in row["result"] and [j["name"] for j in w.nzb] == [name.format("1080p", "LISTED")] and "Other releases with Dutch subtitles, not too large: 2." in row["steps"]
     assert [x["label"] for x in w.s.public()["loans"]] == ["Paper Harbour (2019)"]
-    assert "Goes on by itself" in (await hand(w, id))["result"] and len(w.nzb.jobs) == 1         # not a second one
+    assert w.s.busy("film") == {id: "loan"} and "Goes on by itself" in (await hand(w, id))["result"] and len(w.nzb.jobs) == 1         # not a second one
     # it is nobody's lost download, and nothing of it is filed
     w.e.strays = {("usenet", "job0"): -1e9}
     await w.e.find_strays()
@@ -452,3 +522,43 @@ def test_fingerprint(tmp_path):
     p = tmp_path / "x"
     p.write_bytes((1).to_bytes(8, "little") * 20000)
     assert fingerprint(p) == f"{160000 + 16384:016x}"
+
+
+@run
+async def test_languages_on_the_posters(w):
+    id, video = await film(w, eng=text(ENGLISH, "en"))
+    assert w.s.have("film") == {}
+    await w.s.read_more()
+    assert w.s.have("film") == {id: ["en"]}
+    # a separate file counts too, once the title is looked at; a forced one or a picture doesn't
+    video.with_suffix(".nl.forced.srt").write_text("1\n00:00:01,000 --> 00:00:02,000\nHoi\n")
+    video.with_suffix(".nl.sup").write_bytes(b"PG")
+    await w.s.look_at(id)
+    assert w.s.have("film") == {id: ["en"]}
+    video.with_suffix(".nl.srt").write_text("1\n00:00:01,000 --> 00:00:02,000\nHoi\n")
+    await w.s.read_more()               # not again so soon
+    assert w.s.have("film") == {id: ["en"]}
+    await w.s.look_at(id)
+    assert w.s.have("film") == {id: ["nl", "en"]}
+    # another file: nothing is known of that one yet
+    w.store.run("UPDATE films SET file=json_set(file,'$.size',5) WHERE id=?", id)
+    assert w.s.have("film") == {}
+
+
+@run
+async def test_a_series_has_a_language_when_every_episode_has(w):
+    s = 7
+    w.store.run("PRAGMA foreign_keys=OFF")
+    cols = {c["name"]: c for c in w.store.all("PRAGMA table_info(episodes)")}
+    for n, said in ((1, dict(eng=text(ENGLISH, "en"), dut=text(ENGLISH, "nl"))), (2, dict(eng=text(ENGLISH, "en"))), (3, None)):
+        path = f"Harbour/Season 1/Harbour - S01E0{n}.mkv"
+        if said:
+            mkv(w.root / path, **said)
+        row = {k: (0 if "INT" in c["type"] or "REAL" in c["type"] else "") for k, c in cols.items() if c["notnull"] and c["dflt_value"] is None} | {"id": 100 + n, "series_id": s, "season": 1, "number": n, "file": json.dumps({"path": path}) if said else None}
+        w.store.run(f"INSERT INTO episodes ({','.join(row)}) VALUES ({','.join('?' * len(row))})", *row.values())
+    await w.s.read_more()
+    assert w.s.have("series") == {s: ["en"]}
+    (w.root / "Harbour/Season 1/Harbour - S01E02.nl.srt").write_text("1\n00:00:01,000 --> 00:00:02,000\nHoi\n")
+    w.store.run("UPDATE subtitle_have SET created=1 WHERE item=102")
+    await w.s.read_more()
+    assert w.s.have("series") == {s: ["nl", "en"]}

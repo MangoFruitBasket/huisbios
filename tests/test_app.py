@@ -787,6 +787,8 @@ def test_subtitles(owner, world):
         time.sleep(.1)
     assert job["rows"][0]["result"] == "English subtitles added. Dutch subtitles added." and len(owner.get(at + "?files=true").json()["files"]["separate"]) == 2
     assert {x["id"]: (x["today"], x["total"]) for x in state()["sites"]} == {"subdl": (1, 1), "opensubtitles": (1, 1), "release": (0, 0)}
+    number = owner.get(at).json()["jobs"][0]["number"]
+    assert owner.get(f"/api/subtitles/history?before={number + 1}").json()[0]["number"] == number and owner.get("/api/subtitles/posters/film").json()["busy"] == {} and client(OWNER).get("/api/subtitles/history?before=9").status_code == 401
     bad = dict(reason="timing", file=video.with_suffix(".nl.srt").name)
     assert client(OWNER).post(at + "/bad", json=bad).status_code == 401 and owner.post(at + "/bad", json=bad | {"reason": "x"}).status_code == 422
     assert owner.post(at + "/bad", json=bad).json() == {"searching": True}
