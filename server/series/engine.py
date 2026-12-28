@@ -224,7 +224,7 @@ class BuiltinSeries(Library):
 
     @staticmethod
     def found(s: dict) -> Title:
-        return Title("series", f"tvdb:{s['tvdb']}", s["title"], s["year"], s["overview"], s["poster"])
+        return Title("series", f"tvdb:{s['tvdb']}", s["title"], s["year"], s["overview"], s["poster"], known=s.get("known", 0))
 
     async def preview(self, ref: str) -> tuple[Title | None, list[dict]]:
         shows = await self.guide.search(ref)

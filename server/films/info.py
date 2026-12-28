@@ -12,7 +12,7 @@ import time
 import httpx
 
 from ..connectors import ConnectorError
-from ..connectors.base import best_known
+from ..connectors.base import exact, fame
 from ..store import Store
 
 TMDB = os.environ.get("TMDB_URL", "https://api.themoviedb.org/3")
@@ -91,8 +91,8 @@ class Films:
         # "Title 2019" finds nothing as one text
         if not rows and (m := re.fullmatch(r"(.+?)\s*\(?((?:19|20)\d\d)\)?", term)):
             rows, title = await self.listed(query=m[1], year=m[2]), m[1]
-        rows = [x for x in rows if not x.get("adult")]
-        return [self.brief(x) for x in best_known(rows, title, lambda x: (x.get("title"), x.get("original_title")), lambda x: x.get("vote_count"), lambda x: x.get("popularity"))]
+        found = [self.brief(x) | {"known": fame(x.get("vote_count"), x.get("popularity")) + exact(title, x.get("title"), x.get("original_title"))} for x in rows if not x.get("adult")]
+        return sorted(found, key=lambda x: x["known"], reverse=True)
 
     async def listed(self, **ask) -> list[dict]:
         """The first three pages: TMDB puts titles that look most like the words first, so a well-known film can be further down."""

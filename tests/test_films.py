@@ -934,3 +934,11 @@ async def test_radarr_also_puts_the_best_known_first(w):
     rows = [{"tmdbId": 1, "title": "Lantern", "ratings": {"tmdb": {"votes": 3}}, "popularity": 1}, {"tmdbId": 2, "title": "Red Lantern", "ratings": {"tmdb": {"votes": 7000}}, "popularity": 9}, {"tmdbId": 3, "title": "Lantern"}]
     radarr = Radarr({"url": "http://radarr", "api_key": "x"}, transport=httpx.MockTransport(lambda r: httpx.Response(200, json=rows)))
     assert [t.ref for t in await radarr.lookup("Lantern")] == ["tmdb:2", "tmdb:1", "tmdb:3"]
+
+
+@run
+async def test_films_and_series_can_be_compared(w):
+    from server.connectors.base import exact, fame
+    pages(w, [hit(1, "Lantern", 20000, 20), hit(2, "Lantern Cop", 20, 1)])
+    known, obscure = [t.known for t in await w.e.lookup("Lantern")]
+    assert known > 95 + exact("lantern", "Lantern") > 100 > 60 > obscure and fame(None, None) == 0        # a series is near 100 when nearly everybody knows it

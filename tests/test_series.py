@@ -1406,3 +1406,11 @@ async def test_the_newest_uploads_took_one_in_between(w):
     fail(w, a)
     await round_(w)
     assert sorted(g["release"] for g in w.store.all("SELECT * FROM grabs")) == [b, "Signal.Box.S01E02.1080p.WEB-DL.H264-D"] and w.browser.asked[news:] == []
+
+
+@run
+async def test_best_known_series_comes_first(w):
+    rows = [show(1, 11, "Lantern", weight=4), show(2, 12, "Lantern Street", weight=93), show(3, 0, "Lantern Nowhere", weight=99), show(4, 14, "The Lantern", weight=85), show(5, 15, "Lanterns", weight=None)]
+    w.e.guide.web = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=[{"show": s} for s in rows])))
+    found = await w.e.lookup("lantern")
+    assert [t.ref for t in found] == ["tvdb:14", "tvdb:12", "tvdb:11", "tvdb:15"] and found[1].known == 93

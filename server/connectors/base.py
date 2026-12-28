@@ -7,6 +7,7 @@ in ENGINES (see __init__.py). The interface, accounts and requests stay the same
 from __future__ import annotations
 
 import abc
+import math
 import re
 import unicodedata
 from dataclasses import asdict, dataclass, field
@@ -28,16 +29,19 @@ def _bare(title: str | None) -> str:
     return re.sub(r"^(the|an?|de|het|een) (?=.)", "", " ".join(re.sub(r"[^\w\s]", "", letters).split()))
 
 
-def best_known(rows: list, term: str, names, votes, popularity) -> list:
-    """Found films with the best known first, also when another title looks more like what was typed.
+def exact(term: str, *titles: str | None) -> float:
+    """What the title that was typed is worth: enough to put a known title above a somewhat better known one with that word
+    in it, and not enough for a title hardly anyone knows."""
+    return 10.0 if _bare(term) in map(_bare, titles) else 0.0
+
+
+def fame(votes: float | None, popularity: float | None = 0) -> float:
+    """How well known a title is, from 0 to about 100, so films can stand between series: TVmaze gives those such a number itself.
 
     How often something is downloaded isn't known anywhere. The number of votes on TMDB comes close, and its popularity
-    of this moment lifts new films that few people could vote on yet. The exact title counts three times: enough to put
-    a known film above a somewhat better known one with that word in it, and not enough for a film hardly anyone knows.
+    of this moment lifts new films that few people could vote on yet.
     """
-    def score(row):
-        return ((votes(row) or 0) + 50 * (popularity(row) or 0)) * (3 if _bare(term) in map(_bare, names(row)) else 1)
-    return sorted(rows, key=score, reverse=True)
+    return 100 * math.log1p((votes or 0) + 50 * (popularity or 0)) / math.log1p(30000)
 
 
 @dataclass
@@ -57,6 +61,7 @@ class Title:
     added: str | None = None
     seasons: list[dict] = field(default_factory=list)
     dates: dict[str, str] = field(default_factory=dict)        # of a film: cinema, digital and disc
+    known: float = 0               # in search results: how well known it is, the best known comes first
 
     def dict(self) -> dict:
         return asdict(self)

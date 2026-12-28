@@ -14,6 +14,7 @@ import time
 import httpx
 
 from ..connectors import ConnectorError
+from ..connectors.base import exact
 from ..store import Store
 
 MAZE, XEM = os.environ.get("TVMAZE_URL", "https://api.tvmaze.com"), os.environ.get("XEM_URL", "https://thexem.info/map")
@@ -65,7 +66,9 @@ class Guide:
         if m := re.fullmatch(r"tvdb:(\d+)", term.strip()):
             found = await self.maze("/lookup/shows", thetvdb=m[1])
             return [self.show(found)] if found else []
-        return [x for x in (self.show(r["show"]) for r in await self.maze("/search/shows", q=term) or []) if x["tvdb"]]
+        rows = [r["show"] for r in await self.maze("/search/shows", q=term) or []]
+        found = [self.show(s) | {"known": (s.get("weight") or 0) + exact(term, s["name"])} for s in rows]          # the weight is from 0 to 100
+        return sorted((x for x in found if x["tvdb"]), key=lambda x: x["known"], reverse=True)
 
     async def details(self, maze: int) -> tuple[dict, list[dict], list[str]]:
         """The show, its episodes (specials in season 0), and its other names."""

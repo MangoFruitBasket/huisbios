@@ -3,6 +3,7 @@ import { T, S } from "./words.js";
 
 const root = $("#root");
 const KIND = { series: T("Series"), film: T("Films") };
+const kindOn = (box, kind) => { box.append(h("span.kind", {}, kind === "film" ? T("Film") : T("Series|one"))); return box; };
 const STATE = { available: T("Complete"), partial: T("Partly there"), downloading: T("Downloading"), wanted: T("Missing"), unreleased: T("Not released yet"),
   pending: T("Waiting for you"), approved: T("Approved"), declined: T("Declined"), removed: T("Removed from library") };
 const SCOPE = { all: T("All seasons"), first: T("First season"), last: T("Latest season"), future: T("Only new episodes") };
@@ -190,9 +191,11 @@ const views = {
   },
   async find(q) {
     const r = await api("GET", "search?q=" + encodeURIComponent(q));
-    return [h("h1", {}, T`Results for “${q}”`), Object.entries(KIND).map(([k, label]) => h("section", {}, h("h2", {}, label),
-      !r[k].ok ? h("p.note", {}, S(r[k].error)) : r[k].data.length ? h(".posters", {}, r[k].data.map(t => h("button.film", { onclick: () => t.id ? title(k, t.id) : t.app ? there(t) : add(t) }, poster(t), h("span.title", {}, t.title),
-        h("span.dim.small", {}, `${t.year ?? ""} `), t.app ? h("span.state", {}, T`Already in ${t.app}`) : t.state && stateOf(t.busy ? "downloading" : t.state)))) : h("p.dim", {}, T("Nothing found."))))];
+    // one list, the best known first; what a part of the search couldn't find stands above it
+    const all = Object.keys(KIND).flatMap(k => r[k].ok ? r[k].data : []).sort((a, b) => b.known - a.known), failed = Object.entries(KIND).filter(([k]) => !r[k].ok);
+    return [h("h1", {}, T`Results for “${q}”`), h("section", {}, failed.map(([k, label]) => h("p.note", {}, h("strong", {}, label + ": "), S(r[k].error))),
+      all.length ? h(".posters", {}, all.map(t => h("button.film", { onclick: () => t.id ? title(t.kind, t.id) : t.app ? there(t) : add(t) }, kindOn(poster(t), t.kind), h("span.title", {}, t.title),
+        h("span.dim.small", {}, `${t.year ?? ""} `), t.app ? h("span.state", {}, T`Already in ${t.app}`) : t.state && stateOf(t.busy ? "downloading" : t.state)))) : failed.length < 2 && h("p.dim", {}, T("Nothing found.")))];
   },
   async missing() {
     const m = await api("GET", "missing");

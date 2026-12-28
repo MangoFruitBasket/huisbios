@@ -226,7 +226,7 @@ class BuiltinFilms(Library):
         return Title("film", f"tmdb:{f['tmdb']}", f["title"], f["year"], f["overview"], f["poster"], dates={k: f[k] for k in ("cinema", "digital", "disc") if f.get(k)}, **more)
 
     async def lookup(self, term: str) -> list[Title]:
-        return [self.found(f) for f in await self.info.search(term)]
+        return [self.found(f, known=f.get("known", 0)) for f in await self.info.search(term)]
 
     async def options(self) -> dict:
         free = None

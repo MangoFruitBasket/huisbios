@@ -162,6 +162,8 @@ def test_friend_request_flow(owner):
     found = anna.get("/api/search", params={"q": "tid"}).json()["items"]
     assert {f["title"] for f in found} >= {"Tidewater Kitchen", "Tide and Tin", "The Tide Tables"}
     assert "id" not in found[0] and "size" not in found[0]
+    both = owner.get("/api/search", params={"q": "tid"}).json()
+    assert [f["ref"] for f in found] == [t["ref"] for t in sorted(both["series"]["data"] + both["film"]["data"], key=lambda t: -t["known"])]        # one list, best known first
     ask = lambda c, kind, ref, **k: c.post("/api/requests", json={"kind": kind, "ref": ref} | k)
     assert ask(anna, "film", "tmdb:501").json()["code"] == "already_there"
     assert ask(anna, "film", "tvdb:2001").status_code == 422

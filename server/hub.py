@@ -183,7 +183,7 @@ class Hub:
             busy = await self.busy(kind)
             out = []
             for t in found[:20]:
-                t = known.get(t.ref, t)
+                t = replace(known.get(t.ref, t), known=t.known)
                 there = outside.get(t.ref)
                 out.append(t.dict() | {"busy": t.id in busy if t.id else False, "app": self.connected(kind).label if there else None} | ({"state": there.state} if there else {}))
             return out

@@ -141,9 +141,7 @@ def build(store: Store, hub: Hub, requests: Requests, push: Push, week: WeekLink
         found = await hub.search(q)
         asked = {r["ref"] for r in store.all("SELECT ref FROM requests r JOIN request_people p ON p.request_id=r.id "
                                              "WHERE p.user_id=? AND r.status='pending'", user["id"])}
-        # one of each in turn, so films don't disappear below twenty series
-        lists = [found[k].get("data", []) for k in KINDS]
-        mixed = [x[i] for i in range(max(map(len, lists), default=0)) for x in lists if i < len(x)]
+        mixed = sorted((t for k in KINDS for t in found[k].get("data", [])), key=lambda t: t["known"], reverse=True)
         return {"items": [public(t) | {"asked": t["ref"] in asked} for t in mixed],
                 "failed": any(not found[k]["ok"] and found[k]["connected"] for k in KINDS)}
 

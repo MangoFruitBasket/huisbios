@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import asyncio
 import re
+from dataclasses import replace
 from datetime import datetime, timezone
 
-from .base import ConnectorError, Library, QueueItem, Title, best_known, own_days
+from .base import ConnectorError, Library, QueueItem, Title, exact, fame, own_days
 from .http import Api
 
 
@@ -60,11 +61,15 @@ class Arr(Library):
         return [self.to_title(i) for i in await self.get(self.path)]
 
     async def lookup(self, term: str) -> list[Title]:
-        found = [self.to_title(i) for i in self.ranked(await self.get(f"{self.path}/lookup", term=term, timeout=30), term)]
-        return [t for t in found if not t.ref.endswith(":0")]
+        rows = await self.get(f"{self.path}/lookup", term=term, timeout=30)
+        named = re.sub(r"\s*\(?(19|20)\d\d\)?$", "", term) or term
+        found = [replace(self.to_title(i), known=self.fame(i) + exact(named, i["title"], i.get("originalTitle"))) for i in rows]
+        return sorted((t for t in found if not t.ref.endswith(":0")), key=lambda t: t.known, reverse=True)
 
-    def ranked(self, found: list[dict], term: str) -> list[dict]:
-        return found
+    @staticmethod
+    def fame(item: dict) -> float:
+        ratings = item.get("ratings") or {}
+        return fame((ratings.get("tmdb") or ratings).get("votes"), item.get("popularity"))
 
     async def options(self) -> dict:
         profiles, folders = await asyncio.gather(self.get("qualityprofile"), self.get("rootfolder"))
@@ -252,10 +257,6 @@ class Sonarr(Arr):
 class Radarr(Arr):
     label, kind, path, prefix = "Radarr", "film", "movie", "tmdb"
     queue_args = {"includeMovie": "true"}
-
-    def ranked(self, found: list[dict], term: str) -> list[dict]:
-        return best_known(found, re.sub(r"\s*\(?(19|20)\d\d\)?$", "", term) or term, lambda m: (m.get("title"), m.get("originalTitle")),
-                          lambda m: ((m.get("ratings") or {}).get("tmdb") or {}).get("votes"), lambda m: m.get("popularity"))
 
     def to_title(self, m: dict) -> Title:
         have = bool(m.get("hasFile"))
