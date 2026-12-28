@@ -52,7 +52,7 @@ class MainActivity : Activity() {
     private lateinit var problem: View
     private lateinit var missing: TextView      // for an admin: why this is the friends part
     private lateinit var update: TextView       // there is a new version of the app
-    private lateinit var top: LinearLayout      // the header and those two
+    private lateinit var heading: LinearLayout  // the header and those two
     private val covered = HashSet<WebView>()    // pages with something open that goes over the header
     private var problems = emptyList<Pair<String, Int>>()
     private var admin: WebView? = null
@@ -263,7 +263,7 @@ class MainActivity : Activity() {
 
     private fun fitHeader() {
         val page = if (onAdmin) admin else friends
-        top.visibility = if (page in covered && failed[page] != true) View.GONE else View.VISIBLE
+        heading.visibility = if (page in covered && failed[page] != true) View.GONE else View.VISIBLE
     }
 
     private fun offer() {
@@ -323,7 +323,7 @@ class MainActivity : Activity() {
             addView(ImageView(context).apply { setImageResource(R.drawable.logo); contentDescription = getString(R.string.app_name) },
                 FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER_VERTICAL or Gravity.START).apply { marginStart = dp(16) })
         }
-        top = LinearLayout(this).apply {
+        heading = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(header, LinearLayout.LayoutParams(MATCH_PARENT, dp(60)))
             addView(update, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
@@ -332,7 +332,7 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(getColor(R.color.night))
-            addView(top, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(heading, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(pages, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         }
         if (Build.VERSION.SDK_INT >= 30) {
