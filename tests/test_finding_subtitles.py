@@ -13,6 +13,7 @@ import pytest
 from server.connectors import ConnectorError
 from server.series import align, lines
 from server.series.engine import BuiltinSeries
+from server.series.files import RECYCLE
 from server.subtitles import AGAIN, ALREADY, CUT, LAST, NEVER, Subtitles, Wanted, fingerprint, fits
 from tests.test_films import add as add_film
 from tests.test_films import round_ as film_round
@@ -562,3 +563,31 @@ async def test_a_series_has_a_language_when_every_episode_has(w):
     w.store.run("UPDATE subtitle_have SET created=1 WHERE item=102")
     await w.s.read_more()
     assert w.s.have("series") == {s: ["nl", "en"]}
+
+
+@run
+async def test_aligning_again(w):
+    id, path = await film(w, eng=text(ENGLISH, "en"))
+    w.store.put("subtitle_sites", {})           # needs no site
+    file = path.with_suffix(".nl.srt")
+    file.write_bytes(srt(DUTCH, "nl", 2.5))
+    before, binned = file.read_bytes(), lambda: [p.read_bytes() for p in (w.root / RECYCLE).rglob("*.srt")]
+
+    async def again():
+        await w.s.by_hand("film", id, timing=True)
+        await asyncio.gather(*w.s.tasks)
+        return w.s.now("film", id)["jobs"][0]["rows"][0]
+    row = await again()
+    assert row["state"] == "good" and off(file, DUTCH) < .3 and binned() == [before] and {p.name for p in path.parent.iterdir()} == {path.name, file.name}
+    # the report has all that is needed to do it over: what came in, what it was compared with and what became of it
+    r = json.loads(w.s.reports("film", id))
+    assert r["used"] and len(r["original"]) == len(r["lines"]) == len(DUTCH) and len(r["reference"]) == len(ENGLISH) and r["lines"][5]["now"] and r["lines"][5]["likely"][0][1] > .5
+    # the second time it starts from what came in, and not from what was made of it
+    made = file.read_bytes()
+    assert (await again())["state"] == "good" and file.read_bytes() == made and binned() == [before]
+    assert [json.loads(x)["original"] for x in w.s.reports().splitlines()] == [r["original"]] * 2
+    # one of something else stays as it is, and has a report too
+    file.write_bytes(other := srt(align.invented(77)[1], "nl"))
+    assert (await again())["state"] == "bad" and file.read_bytes() == other and not json.loads(w.s.reports(most=1))["used"]
+    file.unlink()
+    assert (await again())["result"] == "There is no Dutch srt file beside this video."

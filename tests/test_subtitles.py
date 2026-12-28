@@ -147,6 +147,7 @@ def test_a_subtitle_from_elsewhere():
     known = [(a, b, words(i)) for i, (a, b) in enumerate(dutch)]
     moved = align.DAMAGE["cut"]([(a * align.PAL / align.FILM + 6, b * align.PAL / align.FILM + 6) for a, b in dutch])
     theirs = [(x[0] + (n := dice.gauss(0, .1)), x[1] + n, words(i if dice.random() < .4 else i + 5000)) for i, x in enumerate(moved) if x]
+    english = [(a, b, words(i + 20000)) for i, (a, b) in enumerate(english)]
     r = align.outside(theirs, english, known)
     assert r["sure"] and r["compared"] > 100 and r["before"] > 10 and r["after"] < .2 and r["good"] >= 95, r
     # nothing to compare with, and another episode
@@ -193,3 +194,68 @@ def test_stops_reading(tmp_path):
         raise lines.TooLong
     with pytest.raises(lines.TooLong):
         lines.for_timing(p, going=stop)
+
+
+# ---- the second step: each line its own place
+SAYS = ["the dog is in the house;de hond is in het huis", "where is my mother?;waar is mijn moeder?", "give me the money;geef me het geld", "we have two minutes;we hebben twee minuten", "tomorrow is a good day;morgen is een goede dag",
+        "he killed the doctor;hij heeft de dokter vermoord", "what is your name?;wat is je naam?", "I hear nothing;ik hoor niets", "she knows the truth;ze kent de waarheid", "call the police;bel de politie", "that was my idea;dat was mijn idee", "wait for your brother;wacht op je broer"]
+
+
+def spoken(seed):
+    """Lines with words that belong together. Dutch by someone else, so with other moments."""
+    dice, t, en, nl = random.Random(seed), 20.0, [], []
+    for i in range(500):
+        a, b = dice.choice(SAYS).split(";")
+        t += dice.choice((.1, .1, .4, 1, 6))
+        long = dice.uniform(1, 3.5)
+        en.append((t, t + long, f"{a} {'Miller' if i % 9 == 0 else ''}"))
+        nl.append((t + dice.gauss(0, .12), t + long + .2, f"{b} {'Miller' if i % 9 == 0 else ''}"))
+        t += long
+    return en, nl
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_lines_that_are_off_here_and_there(seed):
+    en, nl = spoken(seed)
+    dice, bad, i = random.Random(seed), [], 0
+    while i < len(nl):
+        n, by = dice.choice((1, 2, 4)), dice.choice((-1, 1)) * dice.uniform(1, 3) if dice.random() < .1 else 0
+        bad += [(a + 5 + by, b + 5 + by, x) for a, b, x in nl[i:i + n]]
+        i += n
+    wrong = lambda now: sum(abs(x[0] - y[0]) > .7 for x, y in zip(now, nl))
+    fit, placed = align.repair(bad, en)
+    assert fit.sure and placed.fits and wrong(fit.apply([x[:2] for x in bad])) > 30 and wrong(placed.times) <= 10 and placed.own > 20 and placed.sure > .85
+    # what is right stays as it is, also when the words say nothing
+    for said in (nl, [(a, b, "x" * len(x)) for a, b, x in nl]):
+        _, placed = align.repair(said, en)
+        assert placed.fits and wrong(placed.times) <= 5
+
+
+def test_half_of_it_belongs_to_something_else():
+    en, nl = spoken(1)
+    other = nl[:250] + [(a, b, x) for (a, b, _), (_, _, x) in zip(nl[250:], nl[330:] + nl[250:330])]
+    assert align.repair(nl, en)[1].weakest - align.repair(other, en)[1].weakest > .3
+
+
+def test_the_answer_waits_until_it_is_said():
+    en, nl = spoken(2)
+    k = next(k for k in range(50, 400) if en[k][0] - en[k - 1][1] > 5 and en[k + 1][0] - en[k][0] > 2 and en[k + 2][0] - en[k + 1][1] > .3)
+    both = [*nl[:k], (nl[k][0], nl[k + 1][1], f"- {nl[k][2].strip()}.\n- {nl[k + 1][2].strip().capitalize()}."), *nl[k + 2:]]
+    _, placed = align.repair(both, en)
+    said = [x for x in placed.lines if both[k][0] - .5 < x[0] < both[k][1]]
+    assert placed.split == 1 and [x[2] for x in said] == [nl[k][2].strip() + ".", nl[k + 1][2].strip().capitalize() + "."]
+    assert abs(said[1][0] - en[k + 1][0]) < .1 and said[0][1] <= said[1][0]
+
+
+def test_sentences():
+    from server.series.match import _sentences
+    assert _sentences("Kreeg je haar terug?\n-Nee.") == ["Kreeg je haar terug?", "-Nee."]
+    assert _sentences("Dit is Mr. Bean. Ja...\nen dan") == ["Dit is Mr. Bean.", "Ja...\nen dan"]
+    assert _sentences("<i>Eén. Twee.</i>") == ["<i>Eén. Twee.</i>"] and _sentences("'Ga.' Nu 20.00 uur") == ["'Ga.'", "Nu 20.00 uur"]
+
+
+def test_a_moved_line_makes_room():
+    from server.series import match
+    said = [(1.0, 3.0, "a"), (6.0, 8.0, "b"), (8.0, 9.0, "c")]
+    assert match._apart(said, [(1.0, 3.0), (2.0, 4.0), (8.0, 9.0)]) == [(1.0, 1.96), (2.0, 4.0), (8.0, 9.0)]
+    assert match.place([(1, 2, "a")], []).lines == [(1, 2, "a")]

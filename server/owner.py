@@ -289,6 +289,7 @@ class SubtitleOrder(BaseModel):
 class SubtitleSearch(BaseModel):
     season: int | None = Field(None, ge=0)
     episode: int | None = Field(None, ge=1)
+    timing: bool = False        # only aligns the Dutch ones that are there again
 
 
 class SubtitleRelease(BaseModel):
@@ -1007,13 +1008,20 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     async def find_subtitles(kind: Kind, id: int, body: SubtitleSearch):
         if kind == "series" and not hub.built_in("series"):         # only then the files are here
             raise HTTPException(404, "This title is no longer in the library.")
-        await subtitles.by_hand(kind, id, body.season, body.episode)
+        await subtitles.by_hand(kind, id, body.season, body.episode, body.timing)
 
     @app.post("/api/library/{kind}/{id}/subtitles/bad", dependencies=[me])
     async def bad_subtitle(kind: Kind, id: int, body: BadSubtitle):
         if kind == "series" and not hub.built_in("series"):
             raise HTTPException(404, "This title is no longer in the library.")
         return {"searching": await subtitles.bad(kind, id, body.episode, body.reason, body.file, body.track)}
+
+    @app.get("/api/subtitles/reports", dependencies=[me])
+    async def timing_reports(kind: Kind | None = None, id: int | None = None):
+        """How the last subtitles were aligned, line by line. Of everything, or of one title."""
+        if kind and (id is None or kind == "series" and not hub.built_in("series")):
+            raise HTTPException(404, "This title is no longer in the library.")
+        return Response(await asyncio.to_thread(subtitles.reports, kind, id), media_type="text/plain; charset=utf-8", headers={"Content-Disposition": "attachment; filename=thuisbios-timing.txt"})
 
     @app.delete("/api/subtitles/bad/{id}", dependencies=[me])
     async def not_bad_subtitle(id: int):

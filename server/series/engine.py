@@ -348,7 +348,7 @@ class BuiltinSeries(Library):
             found = {"dutch": dutch, "english": english, "lines": [len(mine), len(good)], "seconds": round(read)}
             if other is None:
                 return found | {"rows": align.trial(times(mine), times(good))}
-            return found | {"theirs": len(theirs), "other": align.outside(theirs, times(good), mine)}
+            return found | {"theirs": len(theirs), "other": align.outside(theirs, good, mine)}
         async with self.aligning:
             try:
                 found = await asyncio.to_thread(work)

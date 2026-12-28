@@ -16,6 +16,8 @@ from collections import Counter
 from dataclasses import dataclass
 from statistics import median
 
+from . import match
+
 Lines = list[tuple[float, float]]           # start and end in seconds
 
 FILM, PAL, WHOLE = 24000 / 1001, 25.0, 24.0
@@ -24,6 +26,7 @@ FAR = 120                   # seconds that a subtitle can be off
 NEAR = .4                   # what still counts as the same moment
 PART, STEP = 50, 25         # lines that are looked at together
 SWITCH = 6                  # another shift halfway has to explain this many lines better
+AROUND = 15                 # lines on both sides of a jump that can belong to the other side
 ENOUGH = 20                 # lines with the same words, to say something about the result
 SURE = .3                   # below this the two don't belong together
 
@@ -174,6 +177,19 @@ def trial(lines: Lines, good: Lines) -> list[dict]:
     return out
 
 
+def repair(said: match.Said, good: match.Said, dutch: bool = True) -> tuple[Fit | None, match.Placed | None]:
+    """First the shift for whole stretches, then each line by itself. Without the second there is no timing to trust."""
+    fit = align([x[:2] for x in said], [x[:2] for x in good])
+    if not fit or not fit.sure:
+        return fit, None
+    # where one shift changes into the next is only known roughly
+    also = {}
+    for (_, before), (i, after) in zip(fit.parts, fit.parts[1:]):
+        also |= {k: after - before for k in range(max(0, i - AROUND), i)} | {k: before - after for k in range(i, min(len(said), i + AROUND))}
+    placed = match.place([(*t, x[2]) for t, x in zip(fit.apply([x[:2] for x in said]), said)], good, dutch, also)
+    return fit, placed
+
+
 def _words(text: str) -> frozenset[str]:
     text = re.sub(r"<[^>]*>|\{[^}]*\}|\\[Nnh]|\[[^]]*\]", " ", text)
     return frozenset(re.findall(r"\w+", text.lower()))
@@ -199,15 +215,15 @@ def same_lines(mine, known) -> list[tuple[int, int]]:
     return [(i, j) for i, words in enumerate(a) if len(words) >= 3 and (j := best(words, b, where)) is not None and best(b[j], a, back) == i]
 
 
-def outside(mine, good: Lines, known) -> dict:
+def outside(mine, good, known) -> dict:
     """A subtitle from elsewhere, repaired, and compared with one in the same language that is known to be right."""
     times = [x[:2] for x in mine]
-    fit = align(times, good)
-    fixed = fit.apply(times) if fit else times
+    fit, placed = repair(mine, good)
+    fixed = placed.times if placed else fit.apply(times) if fit else times
     pairs = same_lines(mine, known)
     off = lambda now: sorted(abs(now[i][0] - known[j][0]) for i, j in pairs)
     before, after = off(times), off(fixed)
-    return {"sure": bool(fit and fit.sure), "score": round(fit.score, 2) if fit else 0, "speed": round(fit.speed, 4) if fit else 1, "parts": [[round(times[i][0]), round(s, 2)] for i, s in fit.parts] if fit else [],
+    return {"sure": bool(placed and placed.fits), "score": round(fit.score, 2) if fit else 0, "certain": round(placed.sure, 2) if placed else 0, "own": placed.own + placed.along if placed else 0, "speed": round(fit.speed, 4) if fit else 1, "parts": [[round(times[i][0]), round(s, 2)] for i, s in fit.parts] if fit else [],
             "compared": len(pairs), **({"before": round(median(before), 2), "after": round(median(after), 2), "good": round(100 * sum(x <= .5 for x in after) / len(after))} if len(pairs) >= ENOUGH else {})}
 
 
