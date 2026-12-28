@@ -903,7 +903,7 @@ class Subtitles:
         good = await self.lines_of(want, step)
         if not good:
             return False, "There is nothing in the video to compare the timing with."
-        done = 0
+        done = same = 0
         for name in mine:
             path = want.video.parent / name
             step(f"Aligning again: {name}")
@@ -921,6 +921,8 @@ class Subtitles:
             done += 1
             text = lines.to_srt(placed.lines).encode()
             if text == data:
+                step("The same result as what was there, so nothing has changed.")
+                same += 1
                 continue
 
             def work() -> str:
@@ -940,7 +942,7 @@ class Subtitles:
                 except OSError as e:
                     raise ConnectorError(f"The subtitle can't be placed: {e.strerror or e}") from None
             note("subtitles: aligned again", file=str(path.relative_to(want.root)), bin=gone)
-        return (True, "Dutch subtitles aligned again.") if done else (False, "Not aligned: too little of it surely fits this video.")
+        return (True, "Aligned again, with the same result. Nothing has changed.") if done and done == same else (True, "Dutch subtitles aligned again.") if done else (False, "Not aligned: too little of it surely fits this video.")
 
     def report(self, want: Wanted, f: Found, said: lines.Said, good: lines.Said, fit: align.Fit | None, placed: match.Placed | None) -> None:
         """Everything about one alignment, also one that was refused, to find out afterwards why a line is where it is."""
@@ -974,9 +976,9 @@ class Subtitles:
         try:
             there = self.mark(want.kind, want.item, want.video, await asyncio.to_thread(tracks.look, want.video))
             skip = frozenset(i for i, x in enumerate(there["built_in"] or []) if x.get("bad"))
-            # what took long is kept, for as long as nothing changes
-            at = want.video.stat()
-            state = json.dumps([at.st_size, at.st_mtime, sorted(skip), sorted((x.name, x.stat().st_mtime) for x in files.beside(want.video))])
+            # what took long is kept, for as long as nothing changes that is read here: beside the video that is only English
+            at, english = want.video.stat(), {x["file"] for x in there["separate"] if x["language"].startswith("en")}
+            state = json.dumps([at.st_size, at.st_mtime, sorted(skip), sorted((x.name, x.stat().st_mtime) for x in files.beside(want.video) if x.name in english)])
             if kept := self.store.one("SELECT language, said FROM subtitle_lines WHERE video=? AND state=?", self.where(want), state):
                 good = [tuple(x) for x in json.loads(kept["said"])]
                 step(f"This video was read before: {len(good)} lines ({kept['language'].upper()}).")
