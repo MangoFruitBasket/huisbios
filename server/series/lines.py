@@ -1,7 +1,7 @@
 """The lines of a subtitle with their times, out of a video or a file beside it. Only reads.
 
-In a Matroska video the lines are spread over the whole file, so this passes all of it: the film itself is
-skipped, but a big file on a hard disk still takes a while. An MP4 has a list of where each line is.
+In a Matroska video the lines are spread over the whole file. Most have an index that says where each line is, and
+then only those are read. Without it this passes the whole file, which takes a while. An MP4 always has a list.
 """
 from __future__ import annotations
 
@@ -17,8 +17,15 @@ from .tracks import CLUSTER, Unreadable, _boxes, _content, _elements, _entries, 
 TIME = r"(?:(\d+):)?(\d\d?):(\d\d)[.,](\d{1,3})"
 ARROW = re.compile(TIME + r"[ \t]*-->[ \t]*" + TIME + r"[^\n]*\n(.*?)(?=\n[ \t]*\n|\Z)", re.S)
 DIALOGUE = re.compile(r"^Dialogue:[^,]*,\s*" + TIME + r"\s*,\s*" + TIME + r"\s*,(.*)$", re.M)
+CUES = 0x1C53BB6B
 MOST = 5_000_000            # bytes of one subtitle file
 WITH_TEXT = {".srt", ".vtt", ".ass", ".ssa"}
+
+
+class TooLong(Exception):
+    """To stop reading with, from the function that is told how far it is."""
+
+
 Said = list[tuple[float, float, str]]       # start, end and the words
 
 
@@ -79,48 +86,113 @@ def _unpack(packing: bytes):
     return zlibbed
 
 
-def of_video(video: Path, numbers: set[int]) -> dict[int, Said]:
-    """The lines of several tracks at once, because the way through the file is what takes time."""
+def of_video(video: Path, numbers: set[int], going=lambda part: None, quick: bool = False) -> dict[int, Said]:
+    """The lines of several tracks at once, because the way through the file is what takes time. Going is told now and then
+    how far it is, from 0 to 1, and can stop it with an exception. Quick only gives what the index knows."""
     if video.suffix.lower() in tracks.MP4:
         return _of_mp4(video, numbers)
     out: dict[int, list] = {n: [] for n in numbers}
+
+    def group(f, end: int, now: int) -> None:
+        """One line with its length, in the group that starts here."""
+        block, long = b"", None
+        for kk, _, m in _elements(f, end):
+            if kk == 0xA1:
+                block = f.read(min(m, 12))
+                if (block[0] & 0x7F if block and block[0] & 0x80 else int.from_bytes(block[:2]) & 0x3FFF) in known:
+                    block += f.read(min(m, 50_000) - len(block))
+            elif kk == 0x9B:
+                long = int.from_bytes(_content(f, m))
+        number, skip = (block[0] & 0x7F, 1) if block and block[0] & 0x80 else (int.from_bytes(block[:2]) & 0x3FFF, 2)
+        if number in known and long:
+            a = now + int.from_bytes(block[skip:skip + 2], signed=True)
+            unpack, ass = known[number]
+            said = unpack(block[skip + 3:]).decode("utf-8", "replace")
+            if ass:
+                said = (said.split(",", 8) + [""] * 9)[8]
+            out[number].append((a * scale / 1e9, (a + long) * scale / 1e9, said.strip("\0 \r\n")))
     try:
-        with video.open("rb") as f:
+        # there are hundreds of thousands of small pieces in a film: with a small buffer each would be a trip to the disk
+        with video.open("rb", buffering=65536) as f:
             (base, end), *place = find_tracks(f, os.fstat(f.fileno()).st_size)
             known = {n: (_unpack(got.get(0x6D80, b"")), got.get(0x86, b"").startswith((b"S_TEXT/ASS", b"S_TEXT/SSA"))) for n, _, got in _entries(f, *place) if n in numbers}
+            scale, places = _index(f, base, end, numbers)
+            if places and (quick or numbers <= {n for n, _, _ in places}):
+                for cluster, inside_ in sorted({(c, i) for _, c, i in places}):
+                    f.seek(base + cluster)
+                    id, start, size = next(_elements(f, end), (0, 0, 0))
+                    if id != CLUSTER or size < 0:
+                        raise Unreadable
+                    now = next((int.from_bytes(_content(f, n)) for k, _, n in _elements(f, start + size) if k == 0xE7), 0)
+                    f.seek(start + inside_)
+                    id, at, n = next(_elements(f, start + size), (0, 0, 0))
+                    if id == 0xA0:
+                        f.seek(at)
+                        group(f, at + n, now)
+                return {n: sorted(x) for n, x in out.items()}
+            if quick:
+                return {}
+        with video.open("rb", buffering=1024 * 1024) as f:
             f.seek(base)
-            scale = 1_000_000           # nanoseconds in one tick
             for id, start, size in _elements(f, end, 10_000_000):
-                if id == 0x1549A966:
-                    scale = next((int.from_bytes(_content(f, n)) for k, _, n in _elements(f, start + size) if k == 0x2AD7B1), scale)
                 if id != CLUSTER:
                     continue
                 if size < 0:
                     raise Unreadable        # a recording that was never finished
+                going((start - base) / max(1, end - base))
                 now = 0
                 for k, at, n in _elements(f, start + size, 10_000_000):
                     if k == 0xE7:
                         now = int.from_bytes(_content(f, n))
                     elif k == 0xA0:         # a line always has a length, and only a group can say that
-                        block, long = b"", None
-                        for kk, _, m in _elements(f, at + n):
-                            if kk == 0xA1:
-                                block = f.read(min(m, 12))
-                                if (block[0] & 0x7F if block and block[0] & 0x80 else int.from_bytes(block[:2]) & 0x3FFF) in known:
-                                    block += f.read(min(m, 50_000) - len(block))
-                            elif kk == 0x9B:
-                                long = int.from_bytes(_content(f, m))
-                        number, skip = (block[0] & 0x7F, 1) if block and block[0] & 0x80 else (int.from_bytes(block[:2]) & 0x3FFF, 2)
-                        if number in known and long:
-                            a = now + int.from_bytes(block[skip:skip + 2], signed=True)
-                            unpack, ass = known[number]
-                            said = unpack(block[skip + 3:]).decode("utf-8", "replace")
-                            if ass:
-                                said = (said.split(",", 8) + [""] * 9)[8]
-                            out[number].append((a * scale / 1e9, (a + long) * scale / 1e9, said.strip("\0 \r\n")))
+                        group(f, at + n, now)
     except OSError:
         raise Unreadable from None
     return {n: sorted(x) for n, x in out.items()}
+
+
+def _index(f, base: int, end: int, numbers: set[int]) -> tuple[int, set[tuple[int, int, int]]]:
+    """How many nanoseconds a tick is, and of each line the track, its cluster and its place in there, when the file has an index of them."""
+    scale, at, places = 1_000_000, None, set()
+    f.seek(base)
+    for id, start, size in _elements(f, end, 10_000):
+        if id == 0x1549A966:
+            scale = next((int.from_bytes(_content(f, n)) for k, _, n in _elements(f, start + size) if k == 0x2AD7B1), scale)
+        elif id == tracks.SEEK_HEAD:
+            for kind, a, n in _elements(f, start + size):
+                f.seek(a)
+                seek = {k: int.from_bytes(_content(f, m)) for k, _, m in _elements(f, a + n) if k in (0x53AB, 0x53AC)} if kind == tracks.SEEK else {}
+                if seek.get(0x53AB) == CUES:
+                    at = base + seek.get(0x53AC, 0)
+        elif id == CUES:
+            data = (start, size)
+            break
+        elif id == CLUSTER:
+            data = None
+            break
+    else:
+        data = None
+    if data is None and at is not None and at < end:
+        f.seek(at)
+        id, start, size = next(_elements(f, end), (0, 0, 0))
+        data = (start, size) if id == CUES else None
+    if not data or not 0 <= data[1] <= 50_000_000:
+        return scale, places
+    f.seek(data[0])
+    cues = io.BytesIO(f.read(data[1]))          # in one go, because these are many small numbers
+    for id, start, size in _elements(cues, data[1], 1_000_000):
+        if id != 0xBB:
+            continue
+        cues.seek(start)
+        for k, a, n in _elements(cues, start + size):
+            if k == 0xB7:
+                cues.seek(a)
+                got = {kk: int.from_bytes(_content(cues, m)) for kk, _, m in _elements(cues, a + n) if kk in (0xF7, 0xF1, 0xF0)}
+                if got.get(0xF7) in numbers:
+                    if 0xF0 not in got:         # an index that only tells the cluster doesn't help
+                        return scale, set()
+                    places.add((got[0xF7], got.get(0xF1, 0), got[0xF0]))
+    return scale, places
 
 
 def _of_mp4(video: Path, numbers: set[int]) -> dict[int, Said]:
@@ -208,7 +280,7 @@ def to_srt(said: Said) -> str:
     return "".join(f"{i}\n{clock(a)} --> {clock(b)}\n{words(x)}\n\n" for i, (a, b, x) in enumerate((x for x in said if x[1] > 0 and words(x[2])), 1))
 
 
-def for_timing(video: Path, least: int = 20, skip: frozenset[int] = frozenset()) -> tuple[str, Said]:
+def for_timing(video: Path, least: int = 20, skip: frozenset[int] = frozenset(), going=lambda part: None) -> tuple[str, Said]:
     """A full subtitle with text that runs along with this video, to time another one with: English when there is one,
     and otherwise whatever is built in. Gives its language and lines, or nothing. Skips the built-in ones at these places."""
     full = lambda t: not t["forced"] and not t["image"]
@@ -216,13 +288,14 @@ def for_timing(video: Path, least: int = 20, skip: frozenset[int] = frozenset())
     found += [(False, t["hi"], 1, i, video.parent / t["file"], t["language"]) for i, t in enumerate(tracks.separate(video)) if full(t) and t["language"].startswith("en") and Path(t["file"]).suffix.lower() in WITH_TEXT]
     found.sort(key=lambda x: x[:4])
     numbers = {x[4] for x in found[:4] if not x[2]}
-    read_ = {}
-    for other, _, beside, _, at, language in found[:4]:
-        if not beside and not read_:
-            read_ = of_video(video, numbers)
-        said = of_file(at) if beside else read_.get(at, [])
-        if len(said) >= least:
-            return language, said
+    for quick in (True, False):         # one that is read in seconds is as good as a better one that takes minutes
+        read_ = None
+        for other, _, beside, _, at, language in found[:4]:
+            if not beside and read_ is None:
+                read_ = of_video(video, numbers, going, quick)
+            said = of_file(at) if beside else read_.get(at, [])
+            if len(said) >= least:
+                return language, said
     return "", []
 
 

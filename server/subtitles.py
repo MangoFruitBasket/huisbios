@@ -46,6 +46,7 @@ NEVER = 1e12                # as the next time: it was tried often enough
 AGAIN = [6 * HOUR, 24 * HOUR, 3 * 24 * HOUR, 7 * 24 * HOUR, 14 * 24 * HOUR, 30 * 24 * HOUR]        # a translation often comes some days after the episode
 MOST = 5_000_000            # bytes of one download
 TRIES = 5                   # subtitles that are downloaded for one language: there is a limit per day
+LONG = 15 * 60              # seconds to read one video
 LEAST = 20                  # lines
 USUAL = {"nl": {"de", "het", "een", "ik", "je", "niet", "en", "van", "dat", "is", "wat"}, "en": {"the", "you", "and", "to", "of", "it", "that", "what", "i", "is"}}
 LANGUAGE = {"nl": "Dutch", "en": "English"}
@@ -470,8 +471,9 @@ class Subtitles:
             job.running, job.ended = False, time.time()
 
     async def _one(self, job: Job, item: int, row: dict, more: bool) -> None:
-        def step(text: str) -> None:
-            row["steps"].append(text)
+        def step(text: str, instead: bool = False) -> None:
+            """Instead changes the last one, for how far it is."""
+            row["steps"][len(row["steps"]) - instead:] = [text]
         engine = self.series if job.kind == "series" else self.films
         good, final, want = False, False, None
         try:
@@ -786,12 +788,27 @@ class Subtitles:
 
     async def lines_of(self, want: Wanted, step) -> lines.Said:
         step("Reading the subtitles in the video.")
+        started = shown = time.monotonic()
+
+        def going(part: float) -> None:
+            nonlocal shown
+            now = time.monotonic()
+            if now - started > LONG:
+                raise lines.TooLong
+            if now - shown > 2:
+                shown = now
+                step(f"Reading the subtitles in the video, all of it because it has no index of them: {part:.0%}.", True)
         try:
             there = self.mark(want.kind, want.item, want.video, await asyncio.to_thread(tracks.look, want.video))
             skip = frozenset(i for i, x in enumerate(there["built_in"] or []) if x.get("bad"))
-            language, good = await asyncio.to_thread(lines.for_timing, want.video, LEAST, skip)
+            language, good = await asyncio.to_thread(lines.for_timing, want.video, LEAST, skip, going)
         except tracks.Unreadable:
             return []
+        except lines.TooLong:
+            note("subtitles: reading the video took too long", video=want.video.name, size=want.video.stat().st_size)
+            step(f"Stopped reading after {LONG // 60} minutes. Only subtitles made for this release can be used now.")
+            return []
+        note("subtitles: read the video", video=want.video.name, size=want.video.stat().st_size, seconds=round(time.monotonic() - started, 1), lines=len(good))
         if good:
             step(f"Took the text out of the video: {len(good)} lines ({language.upper()}).")
         return good

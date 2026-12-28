@@ -172,6 +172,16 @@ async def test_nothing_is_better_than_wrong(w):
 
 
 @run
+async def test_reading_takes_too_long(w):
+    id, path = await film(w, eng=text(ENGLISH, "en"))
+    w.net.open = [("nl", "Paper.Harbour.2019.WEB-OTHER", srt(DUTCH, "nl"), {}), ("nl", RELEASE, srt(DUTCH, "nl"), {})]
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr("server.subtitles.LONG", -1)
+        row = await hand(w, id)
+    assert row["state"] == "good" and any(x.startswith("Stopped reading") for x in row["steps"]) and w.net.fetched() == 1
+
+
+@run
 async def test_what_counts_as_dutch(w):
     id, path = await film(w, dut=None, eng=text(ENGLISH, "en"))          # as pictures
     w.net.open = [("nl", RELEASE, srt(DUTCH, "nl"), {"hearing_impaired": True, "moviehash_match": True}), ("nl", "Other.WEB-A", srt(DUTCH, "nl"), {})]

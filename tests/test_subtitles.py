@@ -153,3 +153,43 @@ def test_a_subtitle_from_elsewhere():
     assert "good" not in align.outside([(a, b, words(i + 5000)) for i, (a, b, _) in enumerate(theirs)], english, known)
     other = align.outside([(a, b, words(i + 9000)) for i, (a, b) in enumerate(align.invented(77)[1])], english, known)
     assert not other["sure"] and other["compared"] < align.ENOUGH
+
+
+def test_index_of_the_lines(tmp_path):
+    """With an index only the lines are read, and it gives the same as going through all of it."""
+    n = lambda x: x.to_bytes(4)
+    line = lambda track, at, text: el("a0", el("a1", bytes([0x80 | track]) + at.to_bytes(2) + b"\0" + text), el("9b", n(900)))
+    entries = el("1654ae6b", *(el("ae", el("d7", bytes([i])), el("83", b"\x11"), el("86", b"S_TEXT/UTF8")) for i in (1, 2)))
+    clusters, cues, at = [], [], 0
+    for c in range(30):
+        head, film = el("e7", n(c * 10_000)), el("a3", b"\x83\0\0\0" + b"x" * 9000)
+        parts = [head, film, line(1, 500, b"one %d" % c), film, line(2, 1500, b"two %d" % c)]
+        starts = [sum(map(len, parts[:i])) for i in (2, 4)]
+        clusters.append(el("1f43b675", *parts))
+        cues.append((c, at, starts))
+        at += len(clusters[-1])
+    info = el("1549a966", el("2ad7b1", n(1_000_000)))
+
+    def make(place=True, tracks_=(1, 2)):
+        seek = lambda where: el("114d9b74", el("4dbb", el("53ab", bytes.fromhex("1c53bb6b")), el("53ac", n(where))))
+        first = len(seek(0)) + len(info) + len(entries)
+        index = el("1c53bb6b", *(el("bb", el("b3", n(c * 10_000)), *(el("b7", el("f7", bytes([t])), el("f1", n(first + a)), *([el("f0", n(starts[t - 1]))] if place else [])) for t in tracks_)) for c, a, starts in cues))
+        return mkv(tmp_path, seek(first + at), info, entries, *clusters, index)
+    good = {1: [(c * 10 + .5, c * 10 + 1.4, f"one {c}") for c in range(30)], 2: [(c * 10 + 1.5, c * 10 + 2.4, f"two {c}") for c in range(30)]}
+    parts = []
+    assert lines.of_video(make(), {1, 2}, parts.append) == good and not parts
+    # an index of only the clusters, or of only one of the two
+    assert lines.of_video(make(place=False), {1, 2}, parts.append) == good and len(parts) == 30 and 0 < parts[0] < parts[-1] < 1
+    p = make(tracks_=(2,))
+    assert lines.of_video(p, {1, 2}) == good and lines.of_video(p, {1, 2}, quick=True) == {1: [], 2: good[2]}
+    parts.clear()
+    assert lines.for_timing(p, 20, going=parts.append) == ("en", [x for x in good[2]]) and not parts
+
+
+def test_stops_reading(tmp_path):
+    p = mkv(tmp_path, el("1654ae6b", el("ae", el("d7", b"\1"), el("83", b"\x11"), el("86", b"S_TEXT/UTF8"))), el("1f43b675", el("e7", b"\0")))
+
+    def stop(part):
+        raise lines.TooLong
+    with pytest.raises(lines.TooLong):
+        lines.for_timing(p, going=stop)
