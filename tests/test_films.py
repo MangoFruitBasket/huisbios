@@ -213,6 +213,7 @@ def test_dates():
     at = lambda f: (s := choose.starts(f)) and s.strftime("%Y-%m-%d")
     assert at(film(10)) == "2019-06-01" and at(film(10, start="cinema")) == "2019-03-01" and at(film(12)) == "2011-09-01"
     assert at(film(11)) == day(60) and not choose.started(film(11)) and choose.started(film(11, start="cinema")) and choose.started(film(11, start="now"))
+    assert at(film(11, wait=120)) == day(90) and at(film(11, wait=400)) == day(370) and at(film(10, wait=400)) == "2019-06-01"
     assert at(film(17)) == "1983-06-01"          # long ago: not only from the day of a new disc
     assert at(film(10, digital=None, disc=None, cinema=None)) is None
 

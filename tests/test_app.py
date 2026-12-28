@@ -715,6 +715,7 @@ def test_films_without_radarr(owner, world):
     # nothing starts without a key, and only a key that works is kept
     assert "TMDB key" in put(mode="trial").json()["detail"] and "TMDB key" in owner.post("/api/films/copy").json()["detail"]
     assert "doesn't accept this key" in put(tmdb_key="wrong" * 6).json()["detail"] and not state()["key"]
+    assert state()["wait"] == 90 and put(wait=0).status_code == 422 and put(wait=120).status_code == 200 and state()["wait"] == 120
     assert put(tmdb_key=TMDB_KEY).status_code == 200 and state()["key"] and TMDB_KEY not in owner.get("/api/films").text
     before = owner.get("/api/library/film").json()
     assert "another folder" in owner.post("/api/films/copy").json()["detail"]

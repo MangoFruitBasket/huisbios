@@ -273,6 +273,7 @@ class FilmSetup(BaseModel):
     mode: Literal["off", "trial", "on"] | None = None
     profile: Literal[*film_choose.PROFILES] | None = None
     order: list[Literal[*film_choose.ORDER]] | None = Field(None, min_length=len(film_choose.ORDER), max_length=len(film_choose.ORDER))
+    wait: int | None = Field(None, ge=1, le=730)         # days after the cinema release
     sizes: dict[Literal[*film_choose.LARGEST], Annotated[float, Field(ge=.2, le=200)]] | None = None         # GB per hour
     tmdb_key: str | None = Field(None, min_length=20, max_length=500, pattern=r"^[A-Za-z0-9._-]+$")
 
@@ -944,7 +945,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         rows = {r["keeper"]: r["n"] for r in store.all("SELECT keeper, COUNT(*) n FROM films GROUP BY keeper")}
         return {"mode": s.mode, "folder": s.root.is_dir() and os.access(s.root, os.W_OK | os.X_OK), "key": bool(s.info.key), "radarr": app_["ok"], "radarr_known": bool(hub.config("film")), "both": await hub.in_both("film") if s.mode == "on" else [], "indexers": any(x["on"] for x in browser.indexers()),
                 "own": rows.get("", 0), "copied": rows.get("radarr", 0), "copying": s.copying, "profile": store.get("film_profile", film_choose.STANDARD), "profiles": s.profiles(), "order": s.order(), "standard_order": film_choose.ORDER,
-                "sizes": s.largest(), "standard_sizes": film_choose.LARGEST,
+                "sizes": s.largest(), "standard_sizes": film_choose.LARGEST, "wait": s.wait(), "standard_wait": film_choose.WAIT,
                 "compared": {"same": count.get("Same choice as Radarr", 0), "other": count.get("Another choice than Radarr", 0), "only": count.get("Only Radarr took this", 0)},
                 "warnings": store.all("SELECT title, warning FROM films WHERE warning != '' ORDER BY title"),
                 "stuck": store.all("SELECT g.id, g.release, g.problem, f.title FROM film_grabs g JOIN films f ON f.id=g.film_id WHERE g.state='attention'"), "log": s.log()}
@@ -955,7 +956,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
             raise HTTPException(422, "The order must hold every preference once.")
         if body.tmdb_key is not None:
             await hub.own_films.info.save_key(body.tmdb_key)
-        for key, value in (("film_profile", body.profile), ("film_order", body.order), ("film_sizes", body.sizes and hub.own_films.largest() | body.sizes)):
+        for key, value in (("film_profile", body.profile), ("film_order", body.order), ("film_wait", body.wait), ("film_sizes", body.sizes and hub.own_films.largest() | body.sizes)):
             if value is not None:
                 store.put(key, value)
         if body.mode is not None:

@@ -190,7 +190,8 @@ running for its own. What is in Radarr is not added or requested again. Move tho
 or all at once. That works as for series.
 
 For each film you choose the quality, the language, the edition and from when to look for it: the digital release (or the disc,
-whichever is first), the cinema release or right away. A film without a digital or disc date is looked for 90 days after the cinema.
+whichever is first), the cinema release or right away. A film without a digital or disc date is looked for 90 days after the
+cinema, or another number of days that you set on the same page.
 Recordings from the cinema and 3D are never picked. A better release replaces what you have until the quality you chose is there,
 so a film in 4K can come in 1080p first.
 

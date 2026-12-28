@@ -130,6 +130,10 @@ class BuiltinFilms(Library):
     def largest(self) -> dict:
         return choose.LARGEST | self.store.get("film_sizes", {})
 
+    def wait(self) -> int:
+        """Days after the cinema release before a film without another date is looked for."""
+        return self.store.get("film_wait", choose.WAIT)
+
     def order(self) -> list[str]:
         kept = self.store.get("film_order", choose.ORDER)
         return kept if sorted(kept) == sorted(choose.ORDER) else choose.ORDER
@@ -156,9 +160,8 @@ class BuiltinFilms(Library):
         t.add_done_callback(self.tasks.discard)
 
     # ---- reading
-    @staticmethod
-    def _film(r: dict) -> dict:
-        f = r | {"names": json.loads(r["names"]), "years": json.loads(r["years"]), "file": json.loads(r["file"]) if r["file"] else None}
+    def _film(self, r: dict) -> dict:
+        f = r | {"wait": self.wait(), "names": json.loads(r["names"]), "years": json.loads(r["years"]), "file": json.loads(r["file"]) if r["file"] else None}
         return f | {"clean": choose.known_as(f)}
 
     def every(self, mine: bool = False) -> list[dict]:

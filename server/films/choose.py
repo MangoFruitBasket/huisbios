@@ -125,6 +125,9 @@ def parse(name: str, tail: str) -> names.Parsed:
     return names.Parsed(release_title=tail, title=name, quality=names.quality(tail), languages=names.languages(tail), group=names.release_group(name))
 
 
+WAIT = 90          # days after the cinema release, while nothing is known about a release at home
+
+
 def starts(film: dict) -> datetime | None:
     """From when a film is looked for, or nothing while that isn't known."""
     at = lambda d, days=0: datetime.fromisoformat(d).replace(tzinfo=timezone.utc) + timedelta(days=days) if d else None
@@ -133,8 +136,9 @@ def starts(film: dict) -> datetime | None:
     home = min((at(d) for d in (film["digital"], film["disc"]) if d), default=None)
     if film["start"] == "cinema":
         return min((d for d in (at(film["cinema"]), home) if d), default=None)
+    wait = film.get("wait", WAIT)
     # a film from long ago can have nothing but the date of a new disc
-    return min((d for d in (home or at(film["cinema"], 90), at(film["cinema"], 365)) if d), default=None)
+    return min((d for d in (home or at(film["cinema"], wait), at(film["cinema"], max(wait, 365))) if d), default=None)
 
 
 def started(film: dict) -> bool:
