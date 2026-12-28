@@ -344,7 +344,7 @@ def run(folder):
         assert "Tap to update" not in screen()
 
     # one choice of language for both parts, the app itself and its notifications
-    js(28700, "location.hash = 'settings'")
+    js(28700, "location.hash = 'settings/account'")
     choice = "document.querySelector('select:has(option[value=nl])')"
     until("the language can be chosen", lambda: js(28700, f"!!{choice}"))
     js(28700, f"(() => {{ const s = {choice}; s.value = 'nl'; s.dispatchEvent(new Event('change')); }})()")
