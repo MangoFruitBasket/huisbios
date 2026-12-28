@@ -799,6 +799,17 @@ def test_subtitles(owner, world):
     report = state()["bad"][0]
     assert report["reason"] == "timing" and not video.with_suffix(".nl.srt").exists() and owner.delete(f"/api/subtitles/bad/{report['id']}").status_code == 200 and state()["bad"] == []
     assert video.with_suffix(".nl.srt").exists() and owner.get("/api/log").text.count("open-key") == 0
+    # aligning it again by hand, and the report about it
+    assert owner.post(at, json={"timing": True}).is_success
+    for _ in range(200):
+        job = owner.get(at).json()["jobs"][0]
+        if not job["running"]:
+            break
+        time.sleep(.1)
+    assert job["rows"][0]["result"] == "Dutch subtitles aligned again.", job
+    rows = [json.loads(x) for x in owner.get("/api/subtitles/reports?kind=film&id=1999999999").text.splitlines()]
+    assert rows[0]["used"] and rows[0]["found"].startswith("file:") and len(owner.get("/api/subtitles/reports").text.splitlines()) == len(rows)
+    assert owner.get("/api/subtitles/reports?kind=film").status_code == 404 and client(OWNER).get("/api/subtitles/reports").status_code == 401
     with closing(sqlite3.connect(Path(world["CONFIG_DIR"]) / "huisbios.db")) as db, db:
         db.execute("DELETE FROM films WHERE id=1999999999")
     assert owner.put("/api/films", json={"mode": "off"}).status_code == 200

@@ -304,7 +304,7 @@ def place(said: Said, good: Said, dutch: bool = True, also: dict[int, float] | N
             by = by if abs(by) >= SMALL else 0.0
             result.along += by != 0
         out.append(by)
-        result.why.append({"what": "stays, not certain" if not by and i not in sure else "right already" if not by else "own place" if i in sure else "with its neighbours", "by": round(by, 2), "likely": []})
+        result.why.append({"what": "unsure" if not by and i not in sure else "right" if not by else "own" if i in sure else "along", "by": round(by, 2), "likely": []})
     result.most = max(map(abs, out), default=0.0)
     result.times = _apart(said, [(x[0] + by, x[1] + by) for x, by in zip(said, out)])
     size = max(30, -(-len(said) // 6))
