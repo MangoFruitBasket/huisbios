@@ -816,7 +816,7 @@ class BuiltinSeries(Library):
         """When each episode was last searched for, what that came to, and what comes next."""
         s, eps = self.one(id), self.parts(id)
         last, plans = self.past.last(e["id"] for e in eps), self.plans(s, eps)
-        return {"items": {e["id"]: {"at": e["searched"] or None, "last": last.get(e["id"]), "next": plans[e["id"]]} for e in eps}, "news": self.latest.about(), "indexers": any(x["on"] for x in self.browser.indexers())}
+        return {"items": {e["id"]: {"at": e["searched"] or None, "last": last.get(e["id"]), "next": plans[e["id"]]} for e in eps}, "news": self.latest.about(self.next_news), "indexers": any(x["on"] for x in self.browser.indexers())}
 
     async def search_owed(self) -> None:
         owed = self.store.get("series_owed", {})
@@ -1246,9 +1246,9 @@ class BuiltinSeries(Library):
     async def _news(self) -> None:
         """The latest uploads of all indexers, held against what is wanted."""
         rows, errors = await self.find("")
-        self.latest.seen(len(rows), errors)
-        if errors and not rows:
-            self.next_news = time.monotonic() + 60          # nobody could be asked
+        if wait := self.latest.seen(len(rows), errors):
+            self.next_news = time.monotonic() + wait
+        if errors and not rows:         # nobody could be asked
             return
         every, cache, good = self.every(), {}, {}
         for r in rows:

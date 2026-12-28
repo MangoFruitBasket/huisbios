@@ -879,7 +879,8 @@ function searchInfo(kind, id, episode, l, news, indexers) {
   const box = h("div"), next = l.next.state;
   const checks = ["now", "planned", "soon", "news"].includes(next) || next === "done" && kind === "series";
   return h(".stack", {}, h("div", {}, h("p", {}, lastSearch(l)), l.last && reasons(l.last)), h("p.small", {}, NEXT[next](kind, l.next.at)),
-    checks && h("p.small.dim", {}, T("Besides these searches, Thuisbios checks the newest uploads of all indexers every 15 minutes."), " ", news.at && T`Last time: ${moment(news.at)}, ${one(news.found, "upload")}.`, news.failed && ` ${T`The check of ${moment(news.failed)} failed.`}`),
+    checks && h("p.small.dim", {}, T("Besides these searches, Thuisbios checks the newest uploads of all indexers every 15 minutes."), " ", news.at && T`Last time: ${moment(news.at)}, ${one(news.found, "upload")}.`, news.failed && ` ${T`The check of ${moment(news.failed)} failed.`} ${news.next * 1000 - Date.now() < 60000 ? T("The next try is within a minute.") : T`The next try is at ${moment(news.next)}.`}`),
+    checks && news.errors.length > 0 && h("div.small", {}, h("p.dim", {}, news.failed ? T("Why it failed:") : T("Didn't answer at the last check:")), h("ul.steps.reasons", {}, news.errors.map(e => h("li", {}, S(e))))),
     !indexers && h("p.note", {}, T("No indexer is switched on, so nothing can be found.")),
     h("details", { ontoggle: async e => {
       if (!e.target.open || box.childNodes.length) return;
