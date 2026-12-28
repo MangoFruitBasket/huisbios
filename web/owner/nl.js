@@ -1,15 +1,24 @@
 // Dutch for the admin part. Words everyone knows from these apps stay English: Downloads, Torrents, NZB, Indexers, seeds and so on.
 export const PAGE = {
   // moving titles one by one
+  "What isn't in {} isn't listed here, and stays in Thuisbios.": "Wat niet in {} staat, zie je hier niet en blijft in Thuisbios.",
+  "Keeping in Thuisbios": "In Thuisbios houden", "Taking off the list": "Van de lijst halen", "Take off the list": "Van de lijst halen", "Take off the list here": "Hier van de lijst halen", "Keep in Thuisbios": "In Thuisbios houden",
+  "Take {} off the list in Thuisbios?": "{} van de lijst in Thuisbios halen?", "{} goes on with them. Your files stay, and nothing changes in {}. Downloads that Thuisbios started for them are stopped.": "{} gaat ermee door. Je bestanden blijven, en in {} verandert niets. Downloads die Thuisbios ervoor was begonnen, stoppen.",
+  "{} kept in Thuisbios. {} no longer looks for them.": "{} in Thuisbios gehouden. {} zoekt er niet meer naar.", "{} taken off the list. {} goes on with them.": "{} van de lijst gehaald. {} gaat ermee door.", "{} not done:": "{} niet gedaan:",
+  "In both Thuisbios and {}": "In Thuisbios én {}", "Choose all that were copied": "Alles kiezen wat is gekopieerd", "Not from the copy: added here on {}": "Niet uit de kopie: hier toegevoegd op {}", "Thuisbios is downloading for it": "Thuisbios is hiervoor aan het downloaden",
+  "These came along when the whole list was copied, or were added here by hand. As long as they are in both, both can download them. Choose who does what.": "Deze kwamen mee toen de hele lijst werd gekopieerd, of zijn hier met de hand toegevoegd. Zolang ze in allebei staan, kunnen allebei ze downloaden. Kies wie wat doet.",
+  "These came along when the whole list was copied, or were added here by hand. {} does them now.": "Deze kwamen mee toen de hele lijst werd gekopieerd, of zijn hier met de hand toegevoegd. {} doet ze nu.",
+  "Moving works once you have switched to Thuisbios. Until then {} does everything.": "Overzetten kan zodra je bent overgestapt op Thuisbios. Tot dan doet {} alles.", "Nothing is only in {}.": "Er staat niets alleen in {}.",
+  "Take copied series off the list": "Gekopieerde series van de lijst halen", "Take copied films off the list": "Gekopieerde films van de lijst halen",
   "Move series from Sonarr": "Series uit Sonarr overzetten", "Move films from Radarr": "Films uit Radarr overzetten",
   "Series that are only in Sonarr aren't shown in your library. Choose which ones Thuisbios takes over.": "Series die alleen in Sonarr staan, zie je niet in je bibliotheek. Kies welke Thuisbios overneemt.",
   "Films that are only in Radarr aren't shown in your library. Choose which ones Thuisbios takes over.": "Films die alleen in Radarr staan, zie je niet in je bibliotheek. Kies welke Thuisbios overneemt.",
-  "This works once you have switched to Thuisbios. Until then {} does everything.": "Dit kan zodra je bent overgestapt op Thuisbios. Tot dan doet {} alles.", "Open that page": "Die pagina openen",
+  
   "{} of {}: {}": "{} van {}: {}", "Moving back to {}": "Terugzetten naar {}", "Moving to Thuisbios": "Overzetten naar Thuisbios", "You can leave this page.": "Je kunt deze pagina verlaten.",
   "Move to Thuisbios": "Overzetten naar Thuisbios", "{} chosen": "{} gekozen", "Nothing chosen yet": "Nog niets gekozen", "{} of {} episodes": "{} van {} afleveringen", "Film is there": "Film is er", "Film is missing": "Film ontbreekt",
   "Not followed in {}": "Niet gevolgd in {}", "{} is downloading it. You can move it when that is done.": "{} is deze aan het downloaden. Daarna kun je hem overzetten.",
   "Move back to {}?": "Terugzetten naar {}?", "{} looks for it again, just as before, and it leaves your library here. The files stay where they are.": "{} zoekt er weer naar, net als eerst, en hier verdwijnt het uit je bibliotheek. De bestanden blijven staan.",
-  "Move back": "Terugzetten", "Move all back": "Alles terugzetten", "Choose all": "Alles kiezen", "Last time": "Laatste keer", "Only in {}": "Alleen in {}", "Moved from {}": "Overgezet uit {}", "Everything from {} is in Thuisbios.": "Alles uit {} staat in Thuisbios.",
+  "Move back": "Terugzetten", "Move all back": "Alles terugzetten", "Choose all": "Alles kiezen", "Last time": "Laatste keer", "Only in {}": "Alleen in {}", "Moved from {}": "Overgezet uit {}", 
   "Thuisbios keeps the folder, the episodes you have and which seasons you follow. Nothing you have is downloaded again. From then on Thuisbios looks for new episodes, and Sonarr stops doing that for this series.": "Thuisbios houdt de map, de afleveringen die je hebt en de seizoenen die je volgt. Wat je hebt, wordt niet opnieuw gedownload. Vanaf dan zoekt Thuisbios naar nieuwe afleveringen, en Sonarr doet dat niet meer voor deze serie.",
   "Thuisbios keeps the folder, the file you have and the quality you want. Nothing you have is downloaded again. From then on Thuisbios looks for the film if it is missing, and Radarr stops doing that.": "Thuisbios houdt de map, het bestand dat je hebt en de kwaliteit die je wilt. Wat je hebt, wordt niet opnieuw gedownload. Vanaf dan zoekt Thuisbios naar de film als die ontbreekt, en Radarr doet dat niet meer.",
   "Nothing is deleted, also not in {}. Keep {} running for what you leave there.": "Er wordt niets verwijderd, ook niet in {}. Laat {} draaien voor wat je daar laat staan.",
@@ -348,6 +357,11 @@ export const PAGE = {
 // What the server says, matched in S of words.js. Change a sentence there and this one has to follow; tests/test_language.py finds what is missing.
 export const SERVER = {
   // moving titles one by one
+  "The list from {} is still being copied. Wait until that is done.": "De lijst uit {} wordt nog gekopieerd. Wacht tot dat klaar is.",
+  "Stays in Thuisbios, and {} stops looking for it": "Blijft in Thuisbios, en {} zoekt er niet meer naar", "Taken off the list, and {} goes on with it": "Van de lijst gehaald, en {} gaat ermee door", "Left as it was": "Gelaten zoals het was",
+  "It isn't in both Thuisbios and {}.": "Staat niet in Thuisbios én {}.", "Thuisbios is filing a download of it. Try again in a minute.": "Thuisbios is een download hiervan aan het opbergen. Probeer het over een minuut opnieuw.",
+  "Thuisbios is still busy with a download of it. Try again when that is done.": "Thuisbios is hier nog mee bezig met een download. Probeer het opnieuw als dat klaar is.",
+  "Downloads that were stopped: {}.": "Downloads die zijn gestopt: {}.", "{} couldn't be asked to look at the folder again.": "{} kon niet worden gevraagd opnieuw in de map te kijken.",
   "Titles are still being moved. Wait until that is done.": "Er worden nog titels overgezet. Wacht tot dat klaar is.",
   "First move back what you moved from {}: {}. Otherwise nothing looks for those any more.": "Zet eerst terug wat je uit {} hebt overgezet: {}. Anders zoekt niets daar nog naar.",
   "Switch to Thuisbios first.": "Stap eerst over op Thuisbios.",

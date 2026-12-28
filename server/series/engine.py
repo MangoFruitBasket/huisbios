@@ -1465,8 +1465,10 @@ class BuiltinSeries(Library):
             if e["file"] and e["file"].pop("content", None):
                 self.store.run("UPDATE episodes SET file=? WHERE id=?", json.dumps(e["file"]), e["id"])
 
-    def working_on(self, id: int) -> bool:
-        return self.store.one("SELECT 1 FROM grabs WHERE series_id=? AND state IN ('downloading','importing','attention')", id) is not None
+    async def settle_copy(self, sonarr, id: int, x: dict, profiles: dict) -> None:
+        """A series that was copied with the whole list stays here."""
+        theirs = await sonarr.get("episode", seriesId=x["id"])
+        await self.leave_content(sonarr, id, theirs, (profiles.get(x.get("qualityProfileId")) or {}).get("upgradeAllowed"), x["id"])
 
     async def compare_choices(self) -> None:
         """In the trial: what did Sonarr take, and what would we have taken?"""

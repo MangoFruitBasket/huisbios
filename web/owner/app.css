@@ -104,3 +104,5 @@ code.link { display: block; background: var(--night); padding: .75rem; border-ra
 .choice { position: sticky; bottom: 0; background: var(--night); padding: .75rem 0; }
 .filters .tick input { width: 1.25rem; }
 @media (max-width: 52rem) { .choice { bottom: calc(3.75rem + env(safe-area-inset-bottom)); } }
+.picking { margin-top: 1.25rem; } .picking .filters { margin-bottom: .75rem; } .choice .row { margin: 0; }
+section > p + .filters { margin-top: .75rem; }

@@ -109,6 +109,8 @@ not added or requested again. When Sonarr doesn't answer, its last known list co
 To move series over one by one, open `Move series from Sonarr` on that page and tick them. Until then they aren't in your library. Huisbios keeps
 the folder, the episodes and what you follow, and turns monitoring off for those series in Sonarr. A series that doesn't fit stays with Sonarr, with
 the reason. You can move each one back. Nothing is deleted. Moving doesn't search for subtitles.
+Did you copy the whole list while Sonarr runs? That page then shows what is in both. You choose per series: off the list here, or keep it here and
+stop Sonarr for it. Files stay as they are.
 
 Huisbios takes the original version of a series. You can choose another language per series, or any. A release that
 names no language counts as the original.

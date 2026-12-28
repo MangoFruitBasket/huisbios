@@ -79,7 +79,7 @@ class Add(BaseModel):
 
 class Move(BaseModel):
     refs: list[Annotated[str, Field(pattern=r"^(tvdb|tmdb):[1-9]\d{0,9}$")]] = Field(min_length=1, max_length=10_000)
-    back: bool = False
+    action: Literal["over", "back", "keep", "drop"] = "over"
 
 
 class SearchNow(BaseModel):
@@ -989,7 +989,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     @app.get("/api/move/{kind}", dependencies=[me])
     async def to_move(kind: Kind):
         own = hub.own(kind)
-        rows = await outcome(own.mover.listed) if own.mode == "on" else {"ok": True, "data": []}
+        rows = await outcome(own.mover.listed) if own.mode != "trial" else {"ok": True, "data": {"rows": [], "both": []}}
         return {"mode": own.mode, "rows": rows, "moved": own.mover.here(), "job": own.mover.job}
 
     @app.get("/api/move/{kind}/job", dependencies=[me])
@@ -998,7 +998,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
 
     @app.post("/api/move/{kind}", dependencies=[me])
     async def move(kind: Kind, body: Move):
-        await hub.own(kind).mover.start(body.refs, body.back)
+        await hub.own(kind).mover.start(body.refs, body.action)
 
     # Plex and Jellyfin
     @app.get("/api/players", dependencies=[me])

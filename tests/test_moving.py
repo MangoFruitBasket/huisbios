@@ -57,8 +57,8 @@ def sonarr(w, upgrades=True):
     w.file = test_series.video(w.root / "Signal Box/Season 1", "Signal Box - S01E01 - Part 1 WEBDL-1080p.mkv")
 
 
-async def move(w, *refs, back=False):
-    await w.e.mover.start(list(refs), back)
+async def move(w, *refs, action="over"):
+    await w.e.mover.start(list(refs), action)
     await settle(w.e)
     return w.e.mover.job
 
@@ -69,7 +69,7 @@ async def test_series_over_and_back(w):
     w.browser.rows = [row("Signal.Box.S01E01.1080p.BluRay-GRP"), row("Signal.Box.S01E02.1080p.WEB-DL-GRP"), row("Signal.Box.S01E03.1080p.WEB-DL-GRP")]
     filed = []
     w.e.filed = lambda *a: filed.append(a)
-    assert [x["title"] for x in await w.e.mover.listed()] == ["Harbor", "Lighthouse North", "Signal Box", "Unknown One"] and not w.e.every()
+    assert [x["title"] for x in (await w.e.mover.listed())["rows"]] == ["Harbor", "Lighthouse North", "Signal Box", "Unknown One"] and not w.e.every()
     job = await move(w, "tvdb:1006")
     assert [x["title"] for x in job["done"]] == ["Signal Box"] and not job["left"] and job["ended"]
     box, = w.e.every()
@@ -78,16 +78,16 @@ async def test_series_over_and_back(w):
     # only monitoring of this one went off there; nothing was searched for, and no subtitles
     assert followed(w.a) == {"Signal Box": False, "Lighthouse North": True, "Harbor": True, "Unknown One": True}
     assert [x[:2] for x in w.a.sent] == [("PUT", "series/1")] and not grabbed(w) and not w.browser.asked and not filed
-    assert [x["title"] for x in await w.e.mover.listed()] == ["Harbor", "Lighthouse North", "Unknown One"] and w.e.mover.here() == [{"ref": "tvdb:1006", "title": "Signal Box"}]
+    assert [x["title"] for x in (await w.e.mover.listed())["rows"]] == ["Harbor", "Lighthouse North", "Unknown One"] and w.e.mover.here() == [{"ref": "tvdb:1006", "title": "Signal Box"}]
     # what Sonarr was content with stays, what is missing comes, and what wasn't followed doesn't
     await w.e.news()
     assert grabbed(w) == ["Signal.Box.S01E02.1080p.WEB-DL-GRP"]
-    job = await move(w, "tvdb:1006", back=True)
+    job = await move(w, "tvdb:1006", action="back")
     assert "busy with a download" in job["left"][0]["why"] and len(w.e.every()) == 1
     w.store.run("UPDATE grabs SET state='cleared'")
     with pytest.raises(ConnectorError, match="First move back"):
         await w.e.switch("off")
-    job = await move(w, "tvdb:1006", back=True)
+    job = await move(w, "tvdb:1006", action="back")
     assert len(job["done"]) == 1 and not w.e.every() and followed(w.a)["Signal Box"] and w.file.exists() and not w.e.mover.moved
     assert [x[:2] for x in w.a.sent[1:]] == [("POST", "command"), ("PUT", "series/1")] and w.a.sent[1][2] == {"name": "RescanSeries", "seriesId": 1}
     await w.e.switch("off")
@@ -117,7 +117,7 @@ async def test_sonarr_busy_or_refusing(w):
     w.a.stubborn = False
     await move(w, "tvdb:1006")
     w.a.stubborn = True             # and on the way back it stays with Thuisbios
-    assert (await move(w, "tvdb:1006", back=True))["left"] and w.e.every()[0]["monitored"] and w.e.mover.moved and not w.store.get("series_moving")
+    assert (await move(w, "tvdb:1006", action="back"))["left"] and w.e.every()[0]["monitored"] and w.e.mover.moved and not w.store.get("series_moving")
 
 
 @run
@@ -191,5 +191,55 @@ async def films_over_and_back(w):
     assert test_films.taken(w) == ["Harbor.2049.2017.1080p.BluRay-GRP"]
     with pytest.raises(ConnectorError, match="First move back"):
         await w.e.switch("off")
-    assert (await move(w, "tmdb:12", back=True))["done"] and followed(a)["Copper Sky"] and [f["title"] for f in w.e.every()] == ["Harbor 2049"]
+    assert (await move(w, "tmdb:12", action="back"))["done"] and followed(a)["Copper Sky"] and [f["title"] for f in w.e.every()] == ["Harbor 2049"]
     assert ("POST", "command", {"name": "RescanMovie", "movieId": 1}) in a.sent
+
+
+@run
+async def test_undoing_a_copy_of_everything(w):
+    """The whole list was copied by accident. Your own series stay, and nothing on disk or in Sonarr changes."""
+    sonarr(w)
+    own = await test_series.add(w, 1005)
+    also = await test_series.add(w, 1001)                # added by hand, and in Sonarr as well
+    w.store.run("UPDATE series SET added=added-86400")
+    w.browser.rows = [row("Signal.Box.S01E02.1080p.WEB-DL-GRP")]
+    await w.e.copy_from(w.e.mover.app())
+    await settle(w.e)
+    await w.e.news()
+    assert grabbed(w) == ["Signal.Box.S01E02.1080p.WEB-DL-GRP"]
+    both = {x["title"]: x for x in (await w.e.mover.listed())["both"]}
+    assert {k: v["copied"] for k, v in both.items()} == {"Harbor": True, "Lighthouse North": False, "Signal Box": True} and both["Signal Box"]["loads"] == 1
+    w.store.put("series_mode", "off")                   # the brake: this works then too, and moving doesn't
+    with pytest.raises(ConnectorError, match="Switch to"):
+        await w.e.mover.start(["tvdb:1006"], "keep")
+    w.store.run("UPDATE grabs SET state='importing'")
+    assert "filing" in (await move(w, "tvdb:1006", action="drop"))["left"][0]["why"]
+    w.store.run("UPDATE grabs SET state='downloading'")
+    job = await move(w, "tvdb:1006", "tvdb:1003", "tvdb:1005", action="drop")
+    assert [x["title"] for x in job["done"]] == ["Signal Box", "Harbor"] and "stopped: 1" in job["done"][0]["why"] and "no longer in Sonarr" in job["left"][0]["why"]
+    assert {s["id"] for s in w.e.every()} == {own, also} and w.file.exists() and not w.a.sent
+    await w.e.clear_up()
+    assert not grabbed(w)                               # the download that had started is gone as well
+
+
+@run
+async def test_keeping_what_was_copied(w):
+    sonarr(w)
+    await w.e.copy_from(w.e.mover.app())
+    await settle(w.e)
+    job = await move(w, "tvdb:1006", "tvdb:1003", action="keep")
+    assert [x["title"] for x in job["done"]] == ["Signal Box"] and job["left"][0]["why"].startswith("Folder not found")
+    assert [k for k, v in followed(w.a).items() if not v] == ["Signal Box"]
+    box = w.e.mover.mine("tvdb:1006")
+    assert box["monitored"] and have(w, box["id"])[1, 1]["content"]
+    assert (await move(w, "tvdb:1006", action="back"))["done"] and followed(w.a)["Signal Box"]
+
+
+@run
+async def test_files_from_after_the_copy_are_told_to_sonarr(w):
+    sonarr(w)
+    await w.e.copy_from(w.e.mover.app())
+    await settle(w.e)
+    id = w.e.mover.mine("tvdb:1006")["id"]
+    w.store.run("INSERT INTO grabs (series_id,episodes,release,protocol,job,quality,state,created,moved) VALUES (?,'[]','x','usenet','','{}','done',0,0)", id)
+    assert (await move(w, "tvdb:1006", action="drop"))["done"] and w.a.sent == [("POST", "command", {"name": "RescanSeries", "seriesId": 1})]

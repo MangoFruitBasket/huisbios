@@ -1056,8 +1056,8 @@ class BuiltinFilms(Library):
             raise ConnectorError(f"Radarr has a file of this film in {m.get('path')}, and Thuisbios can't find it in the films folder.")
         return id, ""
 
-    def working_on(self, id: int) -> bool:
-        return self.store.one(f"SELECT 1 FROM film_grabs WHERE film_id=? AND state IN {ACTIVE}", id) is not None
+    async def settle_copy(self, radarr, id: int, m: dict, profiles: dict) -> None:
+        """Copying took everything over already."""
 
     async def names_like(self, radarr) -> None:
         form = await radarr.get("config/naming")
