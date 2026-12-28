@@ -52,6 +52,8 @@ class MainActivity : Activity() {
     private lateinit var problem: View
     private lateinit var missing: TextView      // for an admin: why this is the friends part
     private lateinit var update: TextView       // there is a new version of the app
+    private lateinit var heading: LinearLayout  // the header and those two
+    private val covered = HashSet<WebView>()    // pages with something open that goes over the header
     private var problems = emptyList<Pair<String, Int>>()
     private var admin: WebView? = null
     @Volatile private var adminLoaded: String? = null
@@ -255,7 +257,13 @@ class MainActivity : Activity() {
         }
         admin?.visibility = if (onAdmin) View.VISIBLE else View.GONE
         friends.visibility = if (onAdmin) View.GONE else View.VISIBLE
+        fitHeader()
         problem.visibility = if (failed[if (onAdmin) admin else friends] == true) View.VISIBLE else View.GONE
+    }
+
+    private fun fitHeader() {
+        val page = if (onAdmin) admin else friends
+        heading.visibility = if (page in covered && failed[page] != true) View.GONE else View.VISIBLE
     }
 
     private fun offer() {
@@ -315,12 +323,16 @@ class MainActivity : Activity() {
             addView(ImageView(context).apply { setImageResource(R.drawable.logo); contentDescription = getString(R.string.app_name) },
                 FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER_VERTICAL or Gravity.START).apply { marginStart = dp(16) })
         }
-        val root = LinearLayout(this).apply {
+        heading = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(getColor(R.color.night))
             addView(header, LinearLayout.LayoutParams(MATCH_PARENT, dp(60)))
             addView(update, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(missing, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(getColor(R.color.night))
+            addView(heading, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(pages, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         }
         if (Build.VERSION.SDK_INT >= 30) {
@@ -375,7 +387,7 @@ class MainActivity : Activity() {
                 return WebResourceResponse("text/plain", "utf-8", 503, "Not at home", emptyMap(), "".byteInputStream())
             }
 
-            override fun onPageStarted(v: WebView, url: String, icon: Bitmap?) { broken = false }
+            override fun onPageStarted(v: WebView, url: String, icon: Bitmap?) { broken = false; covered.remove(v); fitHeader() }
             override fun onReceivedError(v: WebView, r: WebResourceRequest, e: WebResourceError) { if (r.isForMainFrame) broken = true }
             override fun onReceivedHttpError(v: WebView, r: WebResourceRequest, e: WebResourceResponse) { if (r.isForMainFrame && e.statusCode >= 500) broken = true }
             override fun onPageFinished(v: WebView, url: String) {
@@ -407,6 +419,16 @@ class MainActivity : Activity() {
             if (code !in listOf("", "en", "nl") || code == lang()) return
             Home.choose(applicationContext, code, forAdmin)
             main.post { recreate() }
+        }
+
+        /** Something opened that needs the whole screen, such as searching, or it closed again. */
+        @JavascriptInterface
+        fun cover(open: Boolean) {
+            main.post {
+                val page = (if (forAdmin) admin else friends) ?: return@post
+                if (open) covered.add(page) else covered.remove(page)
+                fitHeader()
+            }
         }
 
         /** What was chosen in the other part and this account doesn't have yet. */

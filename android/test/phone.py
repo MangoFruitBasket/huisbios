@@ -236,6 +236,18 @@ def run(folder):
     until("it opens the requests in the admin part", lambda: js(28700, "location.hash === '#requests'") and on_admin())
     shot("5-requests")
 
+    # searching goes over the header, and back closes it
+    header = lambda: 'content-desc="Thuisbios"' in screen()
+    until("the admin part has the header", header)
+    js(28700, "document.querySelector('.top input').click()")
+    until("the search covers the header", lambda: js(28700, "!!document.querySelector('.finder[open]')") and not header())
+    js(28700, "(() => { const i = document.querySelector('.finder input'); i.value = 'tid'; i.dispatchEvent(new Event('input')); })()")
+    until("results while typing", lambda: js(28700, "document.querySelectorAll('.finder .film').length") > 1)
+    shot("5-search")
+    # the first time it can also be the keyboard that closes
+    until("back closes the search", lambda: js(28700, "!document.querySelector('.finder')") or shell("input keyevent BACK"))
+    until("the header is there again", header)
+
     # what was added in the admin part, by the login without a phone
     with other:
         for kind, ref in (("series", next(t["ref"] for t in ok(owner.get("/api/library/series")) if t["title"] == "Lighthouse North")),
@@ -332,7 +344,7 @@ def run(folder):
         assert "Tap to update" not in screen()
 
     # one choice of language for both parts, the app itself and its notifications
-    js(28700, "location.hash = 'settings'")
+    js(28700, "location.hash = 'settings/account'")
     choice = "document.querySelector('select:has(option[value=nl])')"
     until("the language can be chosen", lambda: js(28700, f"!!{choice}"))
     js(28700, f"(() => {{ const s = {choice}; s.value = 'nl'; s.dispatchEvent(new Event('change')); }})()")

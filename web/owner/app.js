@@ -142,7 +142,8 @@ function seek(typed = "") {
   document.activeElement?.blur();                 // otherwise closing puts you back in the search box, with the keyboard open
   const d = modal(h("form.seek", { role: "search", onsubmit: e => { e.preventDefault(); look(); input.blur(); } }, input, h("button", { type: "button", onclick: () => d.close() }, T("Close"))), say, out);
   d.classList.add("finder");
-  d.addEventListener("close", () => { clearTimeout(timer); turn++; looks = null; });
+  window.ThuisbiosApp?.cover?.(true);             // the app has a header of its own above the page; from 1.6 on it can go
+  d.addEventListener("close", () => { clearTimeout(timer); turn++; looks = null; window.ThuisbiosApp?.cover?.(false); });
   looks = () => look(true);
   input.focus();
   look();
