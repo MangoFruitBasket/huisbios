@@ -642,6 +642,25 @@ def test_what_sonarr_has_is_not_downloaded_again(owner):
     assert dora.post("/api/requests", json=ask).json()["code"] == "already_there"
     assert dora.get("/api/requests").json() == [] and log("sonarr") == before
     assert "tvdb:1002" not in {t["ref"] for t in owner.get("/api/library/series").json()}
+    # moved over by itself, from the list of what only Sonarr has
+    assert owner.delete(f"/api/library/series/{ours['tvdb:1003']}").status_code == 200
+
+    def move(ref, back=False):
+        assert owner.post("/api/move/series", json={"refs": [ref], "back": back}).status_code == 200
+        for _ in range(100):
+            if (job := owner.get("/api/move/series/job").json())["ended"]:
+                return job
+            time.sleep(.1)
+    assert {"tvdb:1002", "tvdb:1003"} <= {x["ref"] for x in owner.get("/api/move/series").json()["rows"]["data"]}
+    assert "still busy" in move("tvdb:1002")["left"][0]["why"]
+    polder = lambda: next(s for s in httpx.get(f"http://127.0.0.1:{PORTS['sonarr']}/api/v3/series", headers={"x-api-key": KEY}, trust_env=False).json() if s["tvdbId"] == 1003)
+    kept = polder()
+    assert move("tvdb:1003")["done"][0]["title"] == "Polder" and polder() == kept | {"monitored": False}
+    assert "Polder" not in owner.get("/api/series").json()["both"] and "tvdb:1003" in {t["ref"] for t in owner.get("/api/library/series").json()}
+    assert "First move back" in owner.put("/api/series", json={"mode": "off"}).json()["detail"]
+    assert move("tvdb:1003", True)["done"] and polder() == kept and "tvdb:1003" not in {t["ref"] for t in owner.get("/api/library/series").json()}
+    assert dora.get("/api/move/series").status_code == 404
+    assert owner.post("/api/move/series", json={"refs": []}).status_code == 422
     assert owner.put("/api/series", json={"mode": "off"}).status_code == 200
 
 

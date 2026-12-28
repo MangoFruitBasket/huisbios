@@ -97,6 +97,29 @@ class Arr(Library):
     async def grab(self, guid: str, indexer_id: int) -> None:
         await self.send("POST", "release", {"guid": guid, "indexerId": indexer_id}, timeout=60)
 
+    async def watch(self, id: int, on: bool) -> None:
+        """Turns monitoring of a whole title on or off, and makes sure of it. Which seasons it follows stays as it is."""
+        x = await self.get(f"{self.path}/{id}")
+        if bool(x.get("monitored")) == on:
+            return
+        failed = None
+        try:
+            await self.send("PUT", f"{self.path}/{id}", x | {"monitored": on})
+        except ConnectorError as e:             # it can have worked all the same
+            failed = e
+        if bool((await self.get(f"{self.path}/{id}")).get("monitored")) != on:
+            raise failed or ConnectorError(f"{self.label} didn't change whether it follows this title.")
+
+    async def busy_with(self) -> set[int]:
+        return {q.title_id for q in await self.queue() if q.title_id}
+
+    async def rescan(self, id: int) -> None:
+        """Looks at the files on disk again."""
+        if self.kind == "series":
+            await self.command("RescanSeries", seriesId=id)
+        else:
+            await self.command("RescanMovie", movieId=id)
+
     async def lift(self, id: int) -> None:
         key = "seriesId" if self.kind == "series" else "movieId"
         try:

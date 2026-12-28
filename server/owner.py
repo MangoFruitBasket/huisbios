@@ -77,6 +77,11 @@ class Add(BaseModel):
     edition: Literal[*film_choose.EDITIONS] = ""
 
 
+class Move(BaseModel):
+    refs: list[Annotated[str, Field(pattern=r"^(tvdb|tmdb):[1-9]\d{0,9}$")]] = Field(min_length=1, max_length=10_000)
+    back: bool = False
+
+
 class SearchNow(BaseModel):
     season: int | None = None
 
@@ -899,7 +904,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     @app.put("/api/series/{id}", dependencies=[me])
     async def change_one_series(id: int, body: SeriesProfile):
         if body.profile is not None:
-            store.run("UPDATE series SET profile=? WHERE id=?", body.profile, id)
+            hub.own_series.change_profile(id, body.profile)
         if body.language is not None:
             store.run("UPDATE series SET wanted_language=? WHERE id=?", body.language, id)
 
@@ -979,6 +984,21 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     async def follow_collection(id: int, body: Switch):
         await hub.own_films.follow(id, body.on)
         hub.forget("film")
+
+    # one by one, from Sonarr or Radarr and back
+    @app.get("/api/move/{kind}", dependencies=[me])
+    async def to_move(kind: Kind):
+        own = hub.own(kind)
+        rows = await outcome(own.mover.listed) if own.mode == "on" else {"ok": True, "data": []}
+        return {"mode": own.mode, "rows": rows, "moved": own.mover.here(), "job": own.mover.job}
+
+    @app.get("/api/move/{kind}/job", dependencies=[me])
+    async def moving_now(kind: Kind):
+        return hub.own(kind).mover.job
+
+    @app.post("/api/move/{kind}", dependencies=[me])
+    async def move(kind: Kind, body: Move):
+        await hub.own(kind).mover.start(body.refs, body.back)
 
     # Plex and Jellyfin
     @app.get("/api/players", dependencies=[me])

@@ -15,6 +15,7 @@ from pathlib import Path
 from ..connectors.base import ConnectorError, Library, QueueItem, Title
 from ..connectors.torrents import COMPLETE
 from ..diary import note, speed
+from ..moving import Mover
 from ..posters import Posters
 from ..searches import Kept, News, Reuse, Searches, found_earlier, started_by, twice
 from ..store import Store
@@ -71,6 +72,7 @@ class BuiltinSeries(Library):
         self.ready, self.filed = ready, filed           # called when something was filed; the second one with which episodes
         self.posters = Posters(Path(os.environ.get("CONFIG_DIR", "/config")) / "posters")
         self.copying: dict | None = None
+        self.mover = Mover(self, sonarr, "series", "tvdb")
         with store.lock:
             store.db.executescript(SCHEMA)
             if "manual" not in {r[1] for r in store.db.execute("PRAGMA table_info(grabs)")}:
@@ -96,6 +98,8 @@ class BuiltinSeries(Library):
         return self.store.get("series_mode", "off")
 
     async def switch(self, mode: str) -> None:
+        if self.mode == "on" and mode != "on":
+            self.mover.may_leave()
         if mode == "on":
             await self.check()
             if self.mode == "trial":        # start with what is really there
@@ -1352,6 +1356,7 @@ class BuiltinSeries(Library):
                     await self.find_strays()
                 if self.mode == "on" and time.monotonic() > owed:
                     owed = time.monotonic() + 30
+                    self.later(self.mover.recover())
                     self.later(self.search_owed())
                 if self.mode == "on" and time.monotonic() > sweep:
                     sweep = time.monotonic() + QUARTER * 2
@@ -1419,6 +1424,50 @@ class BuiltinSeries(Library):
         finally:
             job["ended"] = True
 
+    async def before_moving(self, sonarr) -> dict:
+        return {p["id"]: p for p in await sonarr.get("qualityprofile")}
+
+    async def take_in(self, sonarr, x: dict, profiles: dict) -> tuple[int, str]:
+        """One series of Sonarr, not followed yet. Changes nothing in Sonarr or on disk. An error means that it has to stay there."""
+        found = await self.guide.search(f"tvdb:{x.get('tvdbId') or 0}")
+        if not found:
+            raise ConnectorError("TVmaze doesn't have this series, so Thuisbios can't follow it.")
+        folder = self.folder_of(x)
+        if self.store.one("SELECT 1 FROM series WHERE path=?", folder):
+            raise ConnectorError(f"Another series in Thuisbios uses the folder {folder}.")
+        theirs = await sonarr.get("episode", seriesId=x["id"])
+        id = self.insert(found[0] | {"kind": x.get("seriesType") or found[0]["kind"]}, self.profile_like(x, profiles), folder, False)
+        await self.refresh(id)
+        self.follow_like(id, theirs)
+        there, _ = await self.look_at_files(id)
+        if problem := self.compare_numbers(id, theirs):
+            raise ConnectorError(problem)
+        if any(e.get("hasFile") for e in theirs):
+            if not (self.root / folder).is_dir():
+                raise ConnectorError(f"Folder not found: Sonarr keeps it in {x.get('path')}, and that isn't in the series folder of Thuisbios.")
+            if not there:
+                raise ConnectorError(f"Thuisbios doesn't recognise any of the episodes in the folder {folder}.")
+        lost = self.leave_known(id, theirs, x["title"])
+        await self.leave_content(sonarr, id, theirs, (profiles.get(x.get("qualityProfileId")) or {}).get("upgradeAllowed"), x["id"])
+        return id, f"Episodes that weren't recognised: {lost}. Thuisbios doesn't look for these." if lost else ""
+
+    async def leave_content(self, sonarr, id: int, theirs: list[dict], upgrades: bool | None, their_id: int) -> None:
+        """A file that Sonarr was content with isn't downloaded again in another quality."""
+        better = {f["id"] for f in await sonarr.get("episodefile", seriesId=their_id) if f.get("qualityCutoffNotMet")} if upgrades else set()
+        waits = {(e["seasonNumber"], e["episodeNumber"]) for e in theirs if e.get("episodeFileId") in better}
+        for e in self.parts(id):
+            if e["file"] and (e["season"], e["number"]) not in waits:
+                self.store.run("UPDATE episodes SET file=? WHERE id=?", json.dumps(e["file"] | {"content": True}), e["id"])
+
+    def change_profile(self, id: int, profile: int) -> None:
+        self.store.run("UPDATE series SET profile=? WHERE id=?", profile, id)
+        for e in self.parts(id):            # from now on this counts, also for files that came from Sonarr
+            if e["file"] and e["file"].pop("content", None):
+                self.store.run("UPDATE episodes SET file=? WHERE id=?", json.dumps(e["file"]), e["id"])
+
+    def working_on(self, id: int) -> bool:
+        return self.store.one("SELECT 1 FROM grabs WHERE series_id=? AND state IN ('downloading','importing','attention')", id) is not None
+
     async def compare_choices(self) -> None:
         """In the trial: what did Sonarr take, and what would we have taken?"""
         sonarr = self.sonarr()
@@ -1468,7 +1517,7 @@ class BuiltinSeries(Library):
         for e in self.parts(id):
             self.store.run("UPDATE episodes SET monitored=? WHERE id=?", int(bool(on.get((e["season"], e["number"]), e["season"] > 0 and not e["aired"]))), e["id"])
 
-    def leave_known(self, id: int, theirs: list[dict], title: str) -> None:
+    def leave_known(self, id: int, theirs: list[dict], title: str) -> int:
         """What Sonarr has and we can't find or read on disk must not be downloaded again."""
         there = {(e["seasonNumber"], e["episodeNumber"]) for e in theirs if e.get("hasFile")}
         lost = [e for e in self.parts(id) if (e["season"], e["number"]) in there and not e["file"]]
@@ -1477,6 +1526,7 @@ class BuiltinSeries(Library):
         if lost:
             names_ = ", ".join(f"S{e['season']:02}E{e['number']:02}" for e in lost[:10])
             self.note(title, f"{len(lost)} episodes that Sonarr has were not recognised", f"{names_}. Thuisbios doesn't look for these, so they won't be downloaded again.")
+        return len(lost)
 
     def compare_numbers(self, id: int, theirs: list[dict]) -> str:
         """TVmaze and TheTVDB sometimes divide seasons differently. Then ours can't be trusted for this series."""

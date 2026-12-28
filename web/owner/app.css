@@ -99,3 +99,8 @@ code.link { display: block; background: var(--night); padding: .75rem; border-ra
 .limits { max-width: 24rem; margin-top: 1rem; }
 .limits + details, .under { margin-top: .75rem; }
 .times input { width: 100%; }
+.picks .tick { flex: 1; min-width: 0; } .picks .poster { width: 2.75rem; flex: none; padding: .2rem; font-size: 0; } .picks .grow { display: grid; flex-basis: 0; } .picks > li { padding: .5rem 0; }
+.filters + .picks { margin-top: .75rem; }
+.choice { position: sticky; bottom: 0; background: var(--night); padding: .75rem 0; }
+.filters .tick input { width: 1.25rem; }
+@media (max-width: 52rem) { .choice { bottom: calc(3.75rem + env(safe-area-inset-bottom)); } }

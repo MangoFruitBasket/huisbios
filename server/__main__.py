@@ -76,6 +76,7 @@ async def main():
     hub.own_series = series = BuiltinSeries(store, browser, vpn, usenet, lambda: hub.connected("series") if hub.config("series") else None, ready=players.ready, filed=subtitles.filed)
     hub.own_films = films = BuiltinFilms(store, browser, vpn, usenet, lambda: hub.connected("film") if hub.config("film") else None, ready=players.ready, filed=subtitles.filed)
     subtitles.series, subtitles.films = series, films
+    series.mover.changed, films.mover.changed = lambda: hub.forget("series"), lambda: hub.forget("film")
     series.borrowed = films.borrowed = subtitles.borrow.has
     home = HomeAddress(store)
     week = WeekLink(store, hub)

@@ -256,6 +256,8 @@ def judge(row: dict, parsed: Parsed | None, series: dict | None, found: list[dic
     files = [e["file"] for e in found]
     if wanted_only and any(f and f.get("manual") for f in files):
         no("You chose the file you have yourself, so it stays.")
+    if wanted_only and all(files) and any(f.get("content") for f in files):
+        no("What you have came from Sonarr, which was content with it.")
     if all(files):
         if not all(better(q, parsed.group, f) for f in files if f):
             no("The picture quality of what you have is as good or better.")

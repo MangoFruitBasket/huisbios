@@ -1,5 +1,19 @@
 // Dutch for the admin part. Words everyone knows from these apps stay English: Downloads, Torrents, NZB, Indexers, seeds and so on.
 export const PAGE = {
+  // moving titles one by one
+  "Move series from Sonarr": "Series uit Sonarr overzetten", "Move films from Radarr": "Films uit Radarr overzetten",
+  "Series that are only in Sonarr aren't shown in your library. Choose which ones Thuisbios takes over.": "Series die alleen in Sonarr staan, zie je niet in je bibliotheek. Kies welke Thuisbios overneemt.",
+  "Films that are only in Radarr aren't shown in your library. Choose which ones Thuisbios takes over.": "Films die alleen in Radarr staan, zie je niet in je bibliotheek. Kies welke Thuisbios overneemt.",
+  "This works once you have switched to Thuisbios. Until then {} does everything.": "Dit kan zodra je bent overgestapt op Thuisbios. Tot dan doet {} alles.", "Open that page": "Die pagina openen",
+  "{} of {}: {}": "{} van {}: {}", "Moving back to {}": "Terugzetten naar {}", "Moving to Thuisbios": "Overzetten naar Thuisbios", "You can leave this page.": "Je kunt deze pagina verlaten.",
+  "Move to Thuisbios": "Overzetten naar Thuisbios", "{} chosen": "{} gekozen", "Nothing chosen yet": "Nog niets gekozen", "{} of {} episodes": "{} van {} afleveringen", "Film is there": "Film is er", "Film is missing": "Film ontbreekt",
+  "Not followed in {}": "Niet gevolgd in {}", "{} is downloading it. You can move it when that is done.": "{} is deze aan het downloaden. Daarna kun je hem overzetten.",
+  "Move back to {}?": "Terugzetten naar {}?", "{} looks for it again, just as before, and it leaves your library here. The files stay where they are.": "{} zoekt er weer naar, net als eerst, en hier verdwijnt het uit je bibliotheek. De bestanden blijven staan.",
+  "Move back": "Terugzetten", "Move all back": "Alles terugzetten", "Choose all": "Alles kiezen", "Last time": "Laatste keer", "Only in {}": "Alleen in {}", "Moved from {}": "Overgezet uit {}", "Everything from {} is in Thuisbios.": "Alles uit {} staat in Thuisbios.",
+  "Thuisbios keeps the folder, the episodes you have and which seasons you follow. Nothing you have is downloaded again. From then on Thuisbios looks for new episodes, and Sonarr stops doing that for this series.": "Thuisbios houdt de map, de afleveringen die je hebt en de seizoenen die je volgt. Wat je hebt, wordt niet opnieuw gedownload. Vanaf dan zoekt Thuisbios naar nieuwe afleveringen, en Sonarr doet dat niet meer voor deze serie.",
+  "Thuisbios keeps the folder, the file you have and the quality you want. Nothing you have is downloaded again. From then on Thuisbios looks for the film if it is missing, and Radarr stops doing that.": "Thuisbios houdt de map, het bestand dat je hebt en de kwaliteit die je wilt. Wat je hebt, wordt niet opnieuw gedownload. Vanaf dan zoekt Thuisbios naar de film als die ontbreekt, en Radarr doet dat niet meer.",
+  "Nothing is deleted, also not in {}. Keep {} running for what you leave there.": "Er wordt niets verwijderd, ook niet in {}. Laat {} draaien voor wat je daar laat staan.",
+  "{} moved back to {}.": "{} teruggezet naar {}.", "{} moved to Thuisbios.": "{} overgezet naar Thuisbios.", "{} not moved back:": "{} niet teruggezet:", "{} not moved, so {} keeps doing these:": "{} niet overgezet, dus {} blijft deze doen:",
   "Complete": "Compleet", "Partly there": "Deels aanwezig", "Downloading": "Wordt gedownload", "Missing": "Ontbreekt", "Not released yet": "Nog niet uit",
   "Waiting for you": "Wacht op jou", "Approved": "Goedgekeurd", "Declined": "Afgewezen", "Removed from library": "Uit bibliotheek verwijderd",
   "All seasons": "Alle seizoenen", "First season": "Eerste seizoen", "Latest season": "Nieuwste seizoen", "Only new episodes": "Alleen nieuwe afleveringen",
@@ -256,12 +270,9 @@ export const PAGE = {
   "Radarr does your films": "Radarr doet je films",
   "Switch to Thuisbios to have films here.": "Stap over op Thuisbios om hier films te hebben.",
   "Let Thuisbios do your new films?": "Je nieuwe films door Thuisbios laten doen?",
-  "From now on you only see the films here that you add in Thuisbios, and Thuisbios downloads those. Keep Radarr running: it goes on with the films it has. You can copy those later.": "Vanaf nu zie je hier alleen de films die je in Thuisbios toevoegt, en die downloadt Thuisbios. Laat Radarr draaien: dat gaat door met de films die het heeft. Die kun je later kopiëren.",
+  "From now on you only see the films here that you add in Thuisbios, and Thuisbios downloads those. Keep Radarr running: it goes on with the films it has. You can move those later, one by one or all at once.": "Vanaf nu zie je hier alleen de films die je in Thuisbios toevoegt, en die downloadt Thuisbios. Laat Radarr draaien: dat gaat door met de films die het heeft. Die kun je later overzetten, een voor een of allemaal tegelijk.",
   "Switch to Thuisbios for new films only, or copy your list first to try it with everything.": "Stap over op Thuisbios voor alleen nieuwe films, of kopieer eerst je lijst om het met alles te proberen.",
   "These films are in both Thuisbios and Radarr, so both can download them: {}. Stop Radarr, or remove them there or turn off monitoring.": "Deze films staan in Thuisbios en in Radarr, dus ze kunnen ze allebei downloaden: {}. Stop Radarr, of verwijder ze daar of zet het volgen daar uit.",
-  "Move the films from Radarr to Thuisbios?": "De films uit Radarr naar Thuisbios verplaatsen?",
-  "Thuisbios then does all films that are in Radarr, and nothing you have is downloaded again. Stop the Radarr container as soon as the list is copied, otherwise both download the same films.": "Thuisbios doet dan alle films die in Radarr staan, en wat je hebt wordt niet opnieuw gedownload. Stop de Radarr-container zodra de lijst gekopieerd is, anders downloaden ze allebei dezelfde films.",
-  "Films that are only in Radarr aren't shown here, and Radarr goes on with them. ": "Films die alleen in Radarr staan, zie je hier niet, en Radarr gaat daarmee door. ",
   "Only Radarr took it": "Alleen Radarr nam hem",
   "This fills up as Radarr downloads films. That can take a while.": "Dit loopt op zodra Radarr films downloadt. Dat kan even duren.",
   "Your films folder is missing": "Je filmmap ontbreekt",
@@ -336,6 +347,22 @@ export const PAGE = {
 
 // What the server says, matched in S of words.js. Change a sentence there and this one has to follow; tests/test_language.py finds what is missing.
 export const SERVER = {
+  // moving titles one by one
+  "Titles are still being moved. Wait until that is done.": "Er worden nog titels overgezet. Wacht tot dat klaar is.",
+  "First move back what you moved from {}: {}. Otherwise nothing looks for those any more.": "Zet eerst terug wat je uit {} hebt overgezet: {}. Anders zoekt niets daar nog naar.",
+  "Switch to Thuisbios first.": "Stap eerst over op Thuisbios.",
+  "The last move was cut off, and Thuisbios is still putting that right with {}. Try again in a minute.": "De laatste keer werd onderbroken, en Thuisbios maakt dat nog in orde met {}. Probeer het over een minuut opnieuw.",
+  "It is no longer in {}.": "Staat niet meer in {}.", "Moved back to {}": "Teruggezet naar {}", "Moved from {} to Thuisbios": "Overgezet uit {} naar Thuisbios", "Not moved": "Niet overgezet", "Something went wrong.": "Er ging iets mis.",
+  "Thuisbios puts this right as soon as {} answers. The rest wasn't moved.": "Thuisbios maakt dit in orde zodra {} antwoordt. De rest is niet overgezet.",
+  "It is in Thuisbios already.": "Staat al in Thuisbios.", "{} is still busy with a download of it. Try again when that is done.": "{} is hier nog mee bezig met een download. Probeer het opnieuw als dat klaar is.",
+  "It didn't come from {}.": "Komt niet uit {}.", "{} didn't change whether it follows this title.": "{} heeft het volgen van deze titel niet aangepast.",
+  "TVmaze doesn't have this series, so Thuisbios can't follow it.": "TVmaze heeft deze serie niet, dus Thuisbios kan hem niet volgen.",
+  "Another series in Thuisbios uses the folder {}.": "Een andere serie in Thuisbios gebruikt de map {}.", "Another film in Thuisbios uses the folder {}.": "Een andere film in Thuisbios gebruikt de map {}.",
+  "Folder not found: Sonarr keeps it in {}, and that isn't in the series folder of Thuisbios.": "Map niet gevonden: Sonarr bewaart deze in {}, en dat staat niet in de seriemap van Thuisbios.",
+  "Thuisbios doesn't recognise any of the episodes in the folder {}.": "Thuisbios herkent geen van de afleveringen in de map {}.",
+  "Episodes that weren't recognised: {}. Thuisbios doesn't look for these.": "Afleveringen die niet zijn herkend: {}. Thuisbios zoekt hier niet naar.",
+  "Radarr has a file of this film in {}, and Thuisbios can't find it in the films folder.": "Radarr heeft een bestand van deze film in {}, en Thuisbios vindt het niet in de filmmap.",
+  "What you have came from Sonarr, which was content with it.": "Wat je hebt komt uit Sonarr, en dat was er tevreden mee.",
   // languages, states and other single words
   "English": "Engels", "Dutch": "Nederlands", "German": "Duits", "French": "Frans", "Spanish": "Spaans", "Italian": "Italiaans", "Portuguese": "Portugees", "Japanese": "Japans", "Korean": "Koreaans", "Chinese": "Chinees", "Danish": "Deens", "Swedish": "Zweeds", "Norwegian": "Noors", "Finnish": "Fins", "Polish": "Pools", "Turkish": "Turks",
   "queued": "wacht", "downloading": "aan het downloaden", "paused": "gepauzeerd", "checking": "controleert", "seeding": "aan het delen", "waiting to share": "wacht om te delen", "done": "klaar", "error": "fout", "waiting": "wacht", "finding details": "zoekt de gegevens", "unpacking": "aan het uitpakken", "verifying": "controleert de bestanden", "repairing": "aan het repareren", "importing": "wordt opgeborgen", "failed": "mislukt", "completed": "klaar", "warning": "let op",

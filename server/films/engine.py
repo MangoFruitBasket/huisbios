@@ -15,6 +15,7 @@ from pathlib import Path
 
 from ..connectors.base import ConnectorError, Library, QueueItem, Title, own_days
 from ..diary import note, speed
+from ..moving import Mover
 from ..posters import Posters
 from ..series import files as shared
 from ..series import hints, names, subs, tracks
@@ -57,6 +58,7 @@ class BuiltinFilms(Library):
         self.info, self.radarr, self.ready, self.filed = Films(store), radarr, ready, filed            # radarr() is the connector, while that is connected
         self.posters = Posters(Path(os.environ.get("CONFIG_DIR", "/config")) / "posters")
         self.copying: dict | None = None
+        self.mover = Mover(self, radarr, "films", "tmdb")
         with store.lock:
             store.db.executescript(SCHEMA)
         self.past, self.latest = Searches(store, "film_searches", "films"), News(store, "films_news")
@@ -83,6 +85,8 @@ class BuiltinFilms(Library):
         before = self.mode
         if mode == before:
             return
+        if before == "on":
+            self.mover.may_leave()
         if mode != "off":
             await self.check()
         if mode == "on":
@@ -978,6 +982,7 @@ class BuiltinFilms(Library):
                         await self.find_strays()
                     if now > owed:
                         owed = now + 30
+                        self.later(self.mover.recover())
                         self.later(self.search_owed())
                     if now > sweep:
                         sweep = now + QUARTER * 2
@@ -1019,8 +1024,7 @@ class BuiltinFilms(Library):
         async with self.comparing:
             try:
                 profiles = {p["id"]: p for p in await radarr.get("qualityprofile")}
-                form = await radarr.get("config/naming")
-                self.store.put("film_names", {"folder": form.get("movieFolderFormat") or files.FOLDER, "file": (form.get("standardMovieFormat") or files.FILE) if form.get("renameMovies") else "{Original Filename}"})
+                await self.names_like(radarr)
                 for m in movies:
                     job["at"] += 1
                     if self.store.one("SELECT 1 FROM films WHERE tmdb=?", m.get("tmdbId") or 0):
@@ -1037,15 +1041,38 @@ class BuiltinFilms(Library):
             finally:
                 job["ended"] = True
 
-    async def copy_one(self, m: dict, profiles: dict) -> None:
+    async def before_moving(self, radarr) -> dict:
+        if not self.store.get("film_names"):
+            await self.names_like(radarr)
+        return {p["id"]: p for p in await radarr.get("qualityprofile")}
+
+    async def take_in(self, radarr, m: dict, profiles: dict) -> tuple[int, str]:
+        """One film of Radarr, not followed yet. Changes nothing in Radarr or on disk. An error means that it has to stay there."""
+        folder = self.folder_of(m)
+        if self.store.one("SELECT 1 FROM films WHERE path=?", folder):
+            raise ConnectorError(f"Another film in Thuisbios uses the folder {folder}.")
+        id = await self.copy_one(m | {"monitored": False}, profiles, "")
+        if self.one(id)["warning"]:
+            raise ConnectorError(f"Radarr has a file of this film in {m.get('path')}, and Thuisbios can't find it in the films folder.")
+        return id, ""
+
+    def working_on(self, id: int) -> bool:
+        return self.store.one(f"SELECT 1 FROM film_grabs WHERE film_id=? AND state IN {ACTIVE}", id) is not None
+
+    async def names_like(self, radarr) -> None:
+        form = await radarr.get("config/naming")
+        self.store.put("film_names", {"folder": form.get("movieFolderFormat") or files.FOLDER, "file": (form.get("standardMovieFormat") or files.FILE) if form.get("renameMovies") else "{Original Filename}"})
+
+    async def copy_one(self, m: dict, profiles: dict, keeper: str = "radarr") -> int:
         found = await self.info.details(m.get("tmdbId") or 0)
         if not found:
             raise ConnectorError("TMDB doesn't have it.")
         profile = profiles.get(m.get("qualityProfileId")) or {}
         start = {"announced": "now", "inCinemas": "cinema"}.get(m.get("minimumAvailability"), "digital")
-        id = self.insert(found, self.profile_like(profile), self.folder_of(m), start=start, monitored=int(bool(m.get("monitored"))), keeper="radarr")
+        id = self.insert(found, self.profile_like(profile), self.folder_of(m), start=start, monitored=int(bool(m.get("monitored"))), keeper=keeper)
         await self.posters.keep("film", found["tmdb"], found["poster"])
         await self.see(id, m, profile)
+        return id
 
     async def see(self, id: int, m: dict, profile: dict) -> None:
         """Matches the file on disk with what Radarr says about it."""

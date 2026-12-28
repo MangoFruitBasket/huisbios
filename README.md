@@ -106,6 +106,10 @@ Huisbios can follow, find, download and file series itself. Under Settings, open
 You can also leave Sonarr running for the series it has, and only add new ones in Huisbios. What is in Sonarr is then
 not added or requested again. When Sonarr doesn't answer, its last known list counts, until you remove it under Connected apps.
 
+To move series over one by one, open `Move series from Sonarr` on that page and tick them. Until then they aren't in your library. Huisbios keeps
+the folder, the episodes and what you follow, and turns monitoring off for those series in Sonarr. A series that doesn't fit stays with Sonarr, with
+the reason. You can move each one back. Nothing is deleted. Moving doesn't search for subtitles.
+
 Huisbios takes the original version of a series. You can choose another language per series, or any. A release that
 names no language counts as the original.
 
@@ -180,7 +184,8 @@ Huisbios can find, download and file films itself, with the same indexers and do
    nothing you have is downloaded again. You can go back at any time.
 
 You can also skip the copy and the trial and switch right away. Then Huisbios only has the films you add there, and Radarr keeps
-running for its own. What is in Radarr is not added or requested again. Copy the list later to move those films over, and stop Radarr then.
+running for its own. What is in Radarr is not added or requested again. Move those films later with `Move films from Radarr`, one by one
+or all at once. That works as for series.
 
 For each film you choose the quality, the language, the edition and from when to look for it: the digital release (or the disc,
 whichever is first), the cinema release or right away. A film without a digital or disc date is looked for 90 days after the cinema.

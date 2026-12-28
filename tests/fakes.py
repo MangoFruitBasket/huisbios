@@ -219,6 +219,11 @@ async def episodes(seriesId: int):
     return [e for e in EPISODES if e["seriesId"] == seriesId]
 
 
+@sonarr.get("/api/v3/episodefile")
+async def episode_files(seriesId: int):
+    return []
+
+
 @sonarr.get("/api/v3/calendar")
 async def s_calendar(start: datetime, end: datetime):
     return [e | {"series": {"title": SERIES[e["seriesId"]]["title"]}} for e in EPISODES

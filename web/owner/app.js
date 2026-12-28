@@ -175,7 +175,7 @@ async function show() {
   };
   $("#main").replaceChildren(h("p.dim", { role: "status" }, T("Loading")));
   await fresh(true);
-  const every = { home: 15000, downloads: 4000, torrents: 3000, nzb: 2000, series: 4000, films: 4000, requests: 30000 }[page];
+  const every = { home: 15000, downloads: 4000, torrents: 3000, nzb: 2000, series: 4000, films: 4000, requests: 30000 }[arg === "move" ? "" : page];          // the page to move titles keeps what you ticked
   if (every && mine === turn) poll = setInterval(() => { if (!document.hidden) { fresh(false); if (page !== "downloads") count(); } }, every);
 }
 
@@ -337,7 +337,8 @@ const views = {
         f.invites.length > 0 && [h("h3", {}, T("Open invitations")), h("ul.list", {}, f.invites.map(i => h("li", {}, h(".grow", {}, i.note || T("Invitation"), h("p.dim.small", {}, T`Valid until ${date(i.expires * 1000)}`)),
           h("button", { onclick: () => showLink(link(i.code)) }, T("Show link")), h("button.danger", { onclick: act(async () => { await api("DELETE", "friends/invite/" + i.code); show(); }) }, T("Cancel")))))])];
   },
-  async series() {
+  async series(part) {
+    if (part === "move") return moving("series");
     const s = await api("GET", "series"), c = s.copying, busy = !!c && !c.ended, all = s.compared.same + s.compared.other + s.compared.only;
     const mode = (m, text) => act(async () => { await api("PUT", "series", { mode: m }); show(); }, text);
     const over = () => sure(T("Let Thuisbios do your series?"), T("Stop the Sonarr container right after this, otherwise both download the same episodes. Bazarr gets its series from Sonarr, so new episodes won't get subtitles from Bazarr any more. You can go back at any time."), T("Switch to Thuisbios"), async () => { await api("PUT", "series", { mode: "on" }); show(); });
@@ -360,8 +361,8 @@ const views = {
       s.doubles.length > 0 && h("section", {}, h(".row.apart", {}, h("h2", {}, T("Double episodes")), h("button", { onclick: () => toBin(s.doubles) }, T("Move all to the bin"))),
         h("p.dim", {}, T`Thuisbios uses another file for ${s.doubles.length === 1 ? T("this episode") : T("these episodes")}. The extra files take up ${size(s.doubles.reduce((n, x) => n + x.size, 0))}. Check the names first: a special version you want to keep can be in here too.`),
         h("details", {}, h("summary", {}, one(s.doubles.length, "extra file")), h("ul.list", {}, s.doubles.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.title), h("p.small", {}, T`Extra: ${x.path.split("/").pop()} (${size(x.size)})`), h("p.small.dim", {}, T`In use: ${x.keep.split("/").pop()}`)), h("button", { onclick: () => toBin([x]) }, T("Move to the bin"))))))),
-      h("section", {}, h(".row.apart", {}, h("h2", {}, one(s.series, "series", "series|many") + " in Thuisbios"), s.sonarr_known && h("button", { class: s.mode === "off" && !s.series ? "main" : "", disabled: !s.folder || busy, onclick: copy }, s.series ? T("Copy new ones from Sonarr") : T("Copy list from Sonarr"))),
-        busy ? h("p", { role: "status" }, T`Copying ${c.at} of ${c.total}. You can leave this page.`) : s.sonarr_known && h("p.dim", {}, T("Copying only reads from Sonarr. Nothing there changes.")),
+      h("section", {}, h(".row.apart", {}, h("h2", {}, one(s.series, "series", "series|many") + " in Thuisbios"), s.sonarr_known && s.mode === "on" ? h("button", { onclick: () => location.hash = "series/move" }, T("Move series from Sonarr")) : s.sonarr_known && h("button", { class: s.mode === "off" && !s.series ? "main" : "", disabled: !s.folder || busy, onclick: copy }, s.series ? T("Copy new ones from Sonarr") : T("Copy list from Sonarr"))),
+        busy ? h("p", { role: "status" }, T`Copying ${c.at} of ${c.total}. You can leave this page.`) : s.sonarr_known && h("p.dim", {}, s.mode === "on" ? T("Series that are only in Sonarr aren't shown in your library. Choose which ones Thuisbios takes over.") : T("Copying only reads from Sonarr. Nothing there changes.")),
         c?.skipped.length > 0 && h("details", {}, h("summary", {}, T`${c.skipped.length} not copied`), h("ul.list", {}, c.skipped.map(x => h("li", {}, S(x))))),
         s.warnings.length > 0 && h("details", {}, h("summary", {}, T`${s.warnings.length} with a warning`), h("ul.list", {}, s.warnings.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.title), h("p.small.dim", {}, S(x.warning))))))),
         h(".row.filters", {}, h("label", {}, T("Quality for new series"), quality))),
@@ -369,15 +370,16 @@ const views = {
       happened(s.log),
       h("section", {}, h("p.dim.small", {}, T("Episode data comes from "), h("a", { href: "https://www.tvmaze.com", target: "_blank", rel: "noreferrer" }, "TVmaze"), T(" (CC BY-SA 4.0), scene numbering from "), h("a", { href: "https://thexem.info", target: "_blank", rel: "noreferrer" }, "TheXEM"), "."))];
   },
-  async films() {
+  async films(part) {
+    if (part === "move") return moving("film");
     const s = await api("GET", "films"), c = s.copying, busy = !!c && !c.ended, all = s.compared.same + s.compared.other + s.compared.only, ready = s.folder && s.key && !busy;
     const put = async (body, text) => { try { await api("PUT", "films", body); toast(text); return true; } catch (x) { lost(x); } };
     const go = (m, text) => async () => { await api("PUT", "films", { mode: m }); show(); return text; };
-    const over = () => sure(s.copied ? T("Let Thuisbios do all your films?") : T("Let Thuisbios do your new films?"), s.radarr_known && !s.copied ? T("From now on you only see the films here that you add in Thuisbios, and Thuisbios downloads those. Keep Radarr running: it goes on with the films it has. You can copy those later.") : s.radarr_known ? T("The films from Radarr come along, and nothing you have is downloaded again. Stop the Radarr container right after this, otherwise both download the same films. If you use NZBGet only for films, it can stop as well. You can go back at any time.") : T("Thuisbios looks for the films you add and files them in your films folder."), T("Switch to Thuisbios"), go("on"));
+    const over = () => sure(s.copied ? T("Let Thuisbios do all your films?") : T("Let Thuisbios do your new films?"), s.radarr_known && !s.copied ? T("From now on you only see the films here that you add in Thuisbios, and Thuisbios downloads those. Keep Radarr running: it goes on with the films it has. You can move those later, one by one or all at once.") : s.radarr_known ? T("The films from Radarr come along, and nothing you have is downloaded again. Stop the Radarr container right after this, otherwise both download the same films. If you use NZBGet only for films, it can stop as well. You can go back at any time.") : T("Thuisbios looks for the films you add and files them in your films folder."), T("Switch to Thuisbios"), go("on"));
     const stop = () => sure(s.mode === "on" ? T("Go back to Radarr?") : T("Stop the trial?"), T("Radarr has to be running for this. Films that are only in Thuisbios aren't shown or looked for until you start again. Their files stay where they are."), s.mode === "on" ? T("Go back to Radarr") : T("Stop trial"), go("off"));
     const trial = () => sure(T("Start the trial?"), T("From now on Thuisbios downloads the films you add here. Radarr keeps the films it has, and doesn't get new ones from Thuisbios."), T("Start trial"), go("trial", T("The trial has started.")));
     const fetchList = async () => { await api("POST", "films/copy"); show(); };
-    const copy = s.mode === "on" ? () => sure(T("Move the films from Radarr to Thuisbios?"), T("Thuisbios then does all films that are in Radarr, and nothing you have is downloaded again. Stop the Radarr container as soon as the list is copied, otherwise both download the same films."), T("Copy list from Radarr"), fetchList) : act(fetchList);
+    const copy = act(fetchList);
     const quality = h("select", { onchange: e => put({ profile: +e.target.value }, T("Quality saved.")) }, s.profiles.map(p => h("option", { value: p.id, selected: p.id === s.profile }, p.name)));
     const key = h("input", { type: "password", autocomplete: "off", required: true, minLength: 20, placeholder: s.key ? T("Saved") : "" }), check = h("button", { class: s.key ? "" : "main" }, T("Test and save"));
     const { wishes, reset } = ranking("films", s);
@@ -402,9 +404,9 @@ const views = {
         h("form.row.filters", { onsubmit: async e => { e.preventDefault(); check.disabled = true; if (await put({ tmdb_key: key.value.trim() }, T("Key works and is saved."))) show(); check.disabled = false; } }, h("label", {}, T("API key"), key), check, h("span", { class: s.key ? "good" : "dim" }, s.key ? T("Connected") : T("Not connected")))),
       !s.indexers && h("section", {}, h("p.note", {}, T("There is no indexer to search yet. Add one under Indexers."))),
       stuck("films", s.stuck),
-      h("section", {}, h(".row.apart", {}, h("h2", {}, T`${one(s.own, "film")} in Thuisbios`), s.radarr_known && h("button", { disabled: !ready, onclick: copy }, s.copied || s.mode === "on" && s.both.length ? T("Copy new ones from Radarr") : T("Copy list from Radarr"))),
+      h("section", {}, h(".row.apart", {}, h("h2", {}, T`${one(s.own, "film")} in Thuisbios`), s.radarr_known && s.mode === "on" ? h("button", { onclick: () => location.hash = "films/move" }, T("Move films from Radarr")) : s.radarr_known && h("button", { disabled: !ready, onclick: copy }, s.copied ? T("Copy new ones from Radarr") : T("Copy list from Radarr"))),
         s.copied > 0 && h("p", {}, T`${one(s.copied, "film")} copied from Radarr, which still takes care of them.`),
-        busy ? h("p", { role: "status" }, T`Copying ${c.at} of ${c.total}. You can leave this page.`) : s.radarr_known && h("p.dim", {}, s.mode === "on" && T("Films that are only in Radarr aren't shown here, and Radarr goes on with them. "), T("Copying only reads from Radarr. Nothing there changes.")),
+        busy ? h("p", { role: "status" }, T`Copying ${c.at} of ${c.total}. You can leave this page.`) : s.radarr_known && h("p.dim", {}, s.mode === "on" ? T("Films that are only in Radarr aren't shown in your library. Choose which ones Thuisbios takes over.") : T("Copying only reads from Radarr. Nothing there changes.")),
         c?.skipped.length > 0 && h("details", {}, h("summary", {}, T`${c.skipped.length} not copied`), h("ul.list", {}, c.skipped.map(x => h("li", {}, S(x))))),
         s.warnings.length > 0 && h("details", {}, h("summary", {}, T`${s.warnings.length} with a warning`), h("ul.list", {}, s.warnings.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.title), h("p.small.dim", {}, S(x.warning))))))),
         h(".row.filters", {}, h("label", {}, T("Quality for new films"), quality))),
@@ -420,6 +422,56 @@ const views = {
       h("a", { href: k === "series" || k === "films" ? "#" + k : "#settings/" + k }, h("strong", {}, name), h("span.dim.small", {}, about))))];
   },
 };
+
+// Choose what Thuisbios takes over from Sonarr or Radarr. Until then it isn't in the library.
+async function moving(kind) {
+  const series = kind === "series", app = series ? "Sonarr" : "Radarr", page = series ? "series" : "films", m = await api("GET", "move/" + kind), job = m.job;
+  const count = n => one(n, series ? "series" : "film", series ? "series|many" : "films");
+  const top = [h("a.back", { href: "#" + page }, TITLES[page]), h("h1", {}, series ? T("Move series from Sonarr") : T("Move films from Radarr"))];
+  if (m.mode !== "on") return [top, h("section", {}, h("p.note", {}, T`This works once you have switched to Thuisbios. Until then ${app} does everything.`), h("p", {}, h("a", { href: "#" + page }, T("Open that page"))))];
+  const go = async (refs, back) => { await api("POST", "move/" + kind, { refs, back }); show(); };
+  if (job && !job.ended) {
+    const said = h("p", { role: "status" }), bar = h("i");
+    const draw = j => { said.textContent = T`${j.at} of ${j.total}: ${j.title}`; bar.style.width = `${100 * j.at / j.total}%`; };
+    draw(job);
+    (async () => {
+      do {
+        await new Promise(r => setTimeout(r, 1500));
+        if (!said.isConnected || document.hidden) continue;
+        try { const j = await api("GET", `move/${kind}/job`); if (!j || j.ended) { if (said.isConnected) show(); return; } draw(j); } catch { /* the next time then */ }
+      } while (said.isConnected);
+    })();
+    return [top, h("section", {}, h("h2", {}, job.back ? T`Moving back to ${app}` : T("Moving to Thuisbios")), said, h(".bar", {}, bar), h("p.dim", {}, T("You can leave this page.")))];
+  }
+  const rows = m.rows.ok ? m.rows.data : [], chosen = new Set(), list = h("ul.list.picks"), all = h("input", { type: "checkbox", onchange: () => { for (const r of open()) all.checked ? chosen.add(r.ref) : chosen.delete(r.ref); draw(); } });
+  const name = h("input", { type: "search", placeholder: T("Filter by title"), "aria-label": T("Filter by title"), oninput: () => draw() });
+  const seen = () => rows.filter(r => r.title.toLowerCase().includes(name.value.trim().toLowerCase())), open = () => seen().filter(r => !r.busy);
+  const start = h("button.main", { onclick: act(() => go([...chosen], false)) }), total = h("p", { role: "status" });
+  const tell = () => {
+    const free = open(), on = free.filter(r => chosen.has(r.ref)).length;
+    all.checked = on > 0 && on === free.length; all.indeterminate = on > 0 && on < free.length; all.disabled = !free.length;
+    start.disabled = !chosen.size; start.textContent = T("Move to Thuisbios"); total.textContent = chosen.size ? T`${count(chosen.size)} chosen` : T("Nothing chosen yet");
+  };
+  const draw = () => {
+    const now = seen();
+    list.replaceChildren(...now.map(r => h("li", {}, h("label.tick", {}, h("input", { type: "checkbox", checked: chosen.has(r.ref), disabled: r.busy, onchange: e => { e.target.checked ? chosen.add(r.ref) : chosen.delete(r.ref); tell(); } }), poster(r),
+      h("span.grow", {}, h("strong", {}, r.title), h("span.dim.small", {}, [r.year, series ? T`${r.have} of ${r.total} episodes` : r.have ? T("Film is there") : T("Film is missing"), r.size > 0 && size(r.size), !r.followed && T`Not followed in ${app}`].filter(Boolean).join(", ")),
+        r.busy && h("span.small.bad", {}, T`${app} is downloading it. You can move it when that is done.`))))), ...(now.length ? [] : [h("li.dim", {}, T("No titles match these filters."))]));
+    tell();
+  };
+  draw();
+  const giveBack = refs => sure(T`Move back to ${app}?`, T`${app} looks for it again, just as before, and it leaves your library here. The files stay where they are.`, T("Move back"), () => go(refs, true));
+  return [top,
+    h("section", {}, h("p", {}, series ? T("Thuisbios keeps the folder, the episodes you have and which seasons you follow. Nothing you have is downloaded again. From then on Thuisbios looks for new episodes, and Sonarr stops doing that for this series.") : T("Thuisbios keeps the folder, the file you have and the quality you want. Nothing you have is downloaded again. From then on Thuisbios looks for the film if it is missing, and Radarr stops doing that.")),
+      h("p.dim", {}, T`Nothing is deleted, also not in ${app}. Keep ${app} running for what you leave there.`)),
+    job && h("section", {}, h("h2", {}, T("Last time")), job.done.length > 0 && h("p.good", {}, job.back ? T`${count(job.done.length)} moved back to ${app}.` : T`${count(job.done.length)} moved to Thuisbios.`),
+      job.done.some(x => x.why) && h("ul.list", {}, job.done.filter(x => x.why).map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.title), h("p.small", {}, S(x.why)))))),
+      job.left.length > 0 && [h("p.bad", {}, job.back ? T`${count(job.left.length)} not moved back:` : T`${count(job.left.length)} not moved, so ${app} keeps doing these:`), h("ul.list", {}, job.left.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.title), h("p.small", {}, S(x.why))))))]),
+    h("section", {}, h("h2", {}, T`Only in ${app}`), !m.rows.ok ? h("p.note", {}, S(m.rows.error)) : !rows.length ? h("p.dim", {}, T`Everything from ${app} is in Thuisbios.`) : [
+      h(".row.filters", {}, name, h("label.tick", {}, all, T("Choose all"))), list, h(".row.apart.choice", {}, total, start)]),
+    m.moved.length > 0 && h("section", {}, h(".row.apart", {}, h("h2", {}, T`Moved from ${app}`), m.moved.length > 1 && h("button", { onclick: () => giveBack(m.moved.map(x => x.ref)) }, T("Move all back"))),
+      h("ul.list", {}, m.moved.map(x => h("li", {}, h("span.grow", {}, x.title), h("button", { onclick: () => giveBack([x.ref]) }, T("Move back"))))))];
+}
 
 // The parts that the pages about series and films share
 const WISH = { quality: [T("Best picture"), T("The highest quality that the profile allows")], both: [T("Dutch and English subtitles"), T("Both in one release")], dutch: [T("Dutch subtitles"), T("As far as the indexer or the name tells")],
