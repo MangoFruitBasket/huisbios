@@ -848,6 +848,8 @@ def test_subtitles(owner, world):
     with closing(sqlite3.connect(Path(world["CONFIG_DIR"]) / "huisbios.db")) as db, db:
         db.execute("DELETE FROM films WHERE id=1999999999")
     assert owner.put("/api/films", json={"mode": "off"}).status_code == 200
+    r = owner.put("/api/subtitles/sites/subdl/vpn", json={"on": True})          # there is no VPN here, so it stays off
+    assert r.status_code >= 400 and "VPN is not connected, so SubDL" in r.text and not any(x["vpn"] for x in owner.get("/api/subtitles").json()["sites"])
     assert owner.delete("/api/subtitles/sites/subdl").status_code == 200 and client(OWNER).get("/api/subtitles").status_code == client(OWNER).post(at, json={}).status_code == 401
 
 

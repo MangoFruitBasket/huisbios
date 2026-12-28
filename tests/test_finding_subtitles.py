@@ -1,5 +1,6 @@
 """Finding subtitles, against stand-ins for OpenSubtitles and SubDL. The videos are small, with invented lines."""
 import asyncio
+import base64
 import io
 import json
 import random
@@ -637,3 +638,57 @@ async def test_the_english_file_is_checked_with_the_video(w):
     seen[0] = []
     steps, to = await again(17)
     assert any("can't be checked" in x for x in steps) and "moved" not in to
+
+
+@run
+async def test_subdl_through_the_vpn(w):
+    asked, state = [], {"error": ""}
+
+    async def vpn(method, path, json):
+        asked.append(json)
+        if state["error"]:
+            raise ConnectorError(state["error"])
+        url = httpx.URL(json["url"])
+        if url.host == "dl.subdl.com":          # follows by itself, so the key may not come along
+            assert "x-api-key" not in json["headers"]
+            url = httpx.URL("https://files.example/" + url.path.split("/")[-1])
+        r = w.net(httpx.Request("GET", url, headers=json["headers"]))
+        if r.status_code >= 400:
+            raise ConnectorError(f"The site answered with error {r.status_code}.")
+        return {"data": base64.b64encode(r.content).decode()}
+    w.s.sites.vpn = vpn
+    w.net.subdl = [("nl", RELEASE, srt(DUTCH, "nl", 3), {})]
+
+    # it only goes on when SubDL answers there
+    state["error"] = "The VPN is not connected, so the torrent client is off."
+    with pytest.raises(ConnectorError, match="VPN is not connected, so SubDL"):
+        await w.s.sites.through_vpn(True)
+    state["error"] = "The site answered with error 403."
+    with pytest.raises(ConnectorError, match="address of your VPN"):
+        await w.s.sites.through_vpn(True)
+    assert not w.store.get("subtitle_sites")["subdl"].get("vpn")
+    state["error"] = ""
+    await w.s.sites.through_vpn(True)
+    assert w.store.get("subtitle_sites")["subdl"] == {"api_key": "subdl-key", "vpn": True}
+
+    id, video = await film(w, eng=text(ENGLISH, "en"))
+    w.store.put("subtitle_sites", {"subdl": w.store.get("subtitle_sites")["subdl"]})
+    asked.clear()
+    job = await hand(w, id)
+    assert job["state"] == "good" and len(asked) >= 2 and all(a["headers"]["user-agent"].startswith("Thuisbios v") for a in asked)
+    # a new key stays behind the VPN, and without a VPN nothing is asked over the normal connection
+    await w.s.sites.save("subdl", {"api_key": "subdl-key", "username": "", "password": ""})
+    assert w.store.get("subtitle_sites")["subdl"]["vpn"]
+    state["error"], w.net.calls = "The VPN is not connected, so the torrent client is off.", []
+    job = await hand(w, id)
+    assert job["state"] == "bad" and w.net.calls == []
+    # too many questions: rests, because it can be the limit for the day
+    state["error"], wait = "The site answered with error 429.", asyncio.sleep
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(asyncio, "sleep", lambda _: wait(0))
+        with pytest.raises(ConnectorError, match="no more downloads"):
+            await w.s.sites.try_subdl(w.s.sites.saved()["subdl"])
+    assert w.s.sites.awake() == [] and w.net.calls == []
+    state["error"] = ""
+    await w.s.sites.through_vpn(False)
+    assert "vpn" not in w.store.get("subtitle_sites")["subdl"]

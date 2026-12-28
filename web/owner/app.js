@@ -1347,6 +1347,12 @@ function subtitleSite(p, all) {
     open ? h("p.dim.small", {}, T("Needs a free account and an API key. You make the key on their site under API consumers: "), link("https://www.opensubtitles.com/en/consumers", "opensubtitles.com"))
       : h("p.dim.small", {}, T("Only needs an API key, which is free with an account: "), link("https://subdl.com/panel/api", "subdl.com")),
     (p.on || p.total > 0) && h("p.small.num", {}, p.allowed ? T`Downloaded today: ${p.today} of ${p.allowed}. In total: ${p.total}.` : T`Downloaded today: ${p.today}. In total: ${p.total}.`, p.bad > 0 && " ", p.bad > 0 && T`Reported as bad: ${p.bad}.`),
+    !open && p.on && [h("label.tick", {}, h("input", { type: "checkbox", checked: p.vpn, onchange: async e => {
+      const x = e.target; x.disabled = true;
+      try { await api("PUT", "subtitles/sites/subdl/vpn", { on: x.checked }); toast(x.checked ? T("SubDL now goes through the VPN.") : T("SubDL now uses your normal connection.")); }
+      catch (y) { x.checked = !x.checked; lost(y); }
+      x.disabled = false;
+    } }), T("Search and download through the VPN")), h("p.dim.small", {}, T("Tested before it goes on. When the VPN is down, SubDL is skipped and never asked over your normal connection."))],
     h("form", { onsubmit: async e => {
       e.preventDefault(); go.disabled = true;
       try { await api("PUT", "subtitles/sites/" + p.id, { api_key: key.value.trim(), ...(open && { username: name.value.trim(), password: password.value }) }); toast(T`${p.label} works and is saved.`); show(); }

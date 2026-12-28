@@ -7,6 +7,7 @@ One that can't be trusted is left out: no subtitle is better than one that runs 
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import io
 import json
@@ -214,6 +215,7 @@ class Sites:
         self.rest: dict[str, float] = {}            # until when a site has had enough
         self.gate = asyncio.Lock()
         self.next = 0.0
+        self.vpn = None             # asks the part behind the VPN, once there is one
 
     def saved(self) -> dict[str, dict]:
         return self.store.get("subtitle_sites", {})
@@ -241,24 +243,53 @@ class Sites:
             new = {"api_key": new.get("api_key", "")}
             if not new["api_key"]:
                 raise ConnectorError("SubDL needs an API key.")
-            await self.subdl(new["api_key"], type="movie", imdb_id="tt0133093", languages="EN", subs_per_page=1)
+            if old.get("vpn"):
+                new["vpn"] = True
+            await self.try_subdl(new)
         self.store.put("subtitle_sites", self.saved() | {site: new})
         self.rest.pop(site, None)
         if site == "opensubtitles":
             self.token = None
+
+    async def try_subdl(self, config: dict) -> None:
+        await self.subdl(config, type="movie", imdb_id="tt0133093", languages="EN", subs_per_page=1)
+
+    async def through_vpn(self, on: bool) -> None:
+        """Whether SubDL is asked through the VPN. On only when SubDL answers there. OpenSubtitles can't: that part only opens pages, and can't log in."""
+        old = self.saved().get("subdl")
+        if not old:
+            raise ConnectorError("Connect SubDL first.")
+        new = {k: v for k, v in old.items() if k != "vpn"} | ({"vpn": True} if on else {})
+        if on:
+            await self.try_subdl(new)
+        self.store.put("subtitle_sites", self.saved() | {"subdl": new})
+        self.rest.pop("subdl", None)
+        note("subtitles: SubDL through the VPN", on=on)
 
     def forget(self, site: str) -> None:
         self.store.put("subtitle_sites", {k: v for k, v in self.saved().items() if k != site})
         if site == "opensubtitles":
             self.token = None
 
-    async def ask(self, site: str, method: str, url: str, **kw) -> httpx.Response:
+    async def behind(self, url: str, **kw) -> httpx.Response:
+        """Asks SubDL through the VPN, the way indexers are. Never over the normal connection instead. Of an error only the number comes back."""
+        try:
+            got = await self.vpn("POST", "/fetch", json={"url": str(httpx.URL(url, params=kw["params"]) if kw.get("params") else url), "headers": {"user-agent": self.web.headers["user-agent"]} | kw.get("headers", {})}) if self.vpn else None
+        except ConnectorError as e:
+            if code := re.search(r" (\d{3})\.$", str(e)):
+                return httpx.Response(int(code[1]))
+            raise ConnectorError("The VPN is not connected, so SubDL isn't asked." if "not connected" in str(e) else "SubDL can't be reached through the VPN.") from None
+        if not got or "data" not in got:
+            raise ConnectorError("SubDL can't be reached through the VPN.")
+        return httpx.Response(200, content=base64.b64decode(got["data"]))
+
+    async def ask(self, site: str, method: str, url: str, vpn: bool = False, **kw) -> httpx.Response:
         for attempt in range(3):
             async with self.gate:           # both allow only a few questions per second
                 await asyncio.sleep(max(0, self.next - time.monotonic()))
                 self.next = time.monotonic() + .4
             try:
-                r = await self.web.request(method, url, **kw)
+                r = await (self.behind(url, **kw) if vpn else self.web.request(method, url, **kw))
             except httpx.HTTPError:
                 raise ConnectorError(f"{SITES[site]} can't be reached.") from None
             if r.status_code == 429 and self._said(r).get("error") in ("daily_limit", "api_download_limit_exceeded", "download_limit_exceeded"):
@@ -266,6 +297,8 @@ class Sites:
             if r.status_code not in (429, 502, 503):
                 return r
             await asyncio.sleep(3 * (attempt + 1))
+        if vpn and r.status_code == 429:            # it can be the limit for the day, but there is no telling
+            raise self.enough(site, time.time() + HOUR)
         raise ConnectorError(f"{SITES[site]} is too busy now.")
 
     @staticmethod
@@ -343,8 +376,13 @@ class Sites:
         return await self.get("opensubtitles", said["link"])
 
     # SubDL
-    async def subdl(self, key: str, **ask) -> list[dict]:
-        r = await self.ask("subdl", "GET", f"{SUBDL}/api/v1/subtitles", params=ask | {"api_key": key})
+    async def subdl(self, config: dict, **ask) -> list[dict]:
+        vpn = bool(config.get("vpn"))
+        r = await self.ask("subdl", "GET", f"{SUBDL}/api/v1/subtitles", vpn=vpn, params=ask | {"api_key": config["api_key"]})
+        if vpn and r.status_code == 403:
+            raise ConnectorError("SubDL refuses this: it doesn't accept the API key, or not the address of your VPN.")
+        if vpn and r.status_code in (400, 404):         # what it says with it doesn't come along
+            return []
         said = self._said(r)
         error = str(said.get("error") or said.get("message") or "").lower()
         if r.status_code in (401, 403) or said.get("status") is False and "key" in error:
@@ -360,7 +398,7 @@ class Sites:
         if series:
             ask |= {"season_number": want.season, "episode_number": want.number}
         out = []
-        for x in await self.subdl(self.saved()["subdl"]["api_key"], **ask):
+        for x in await self.subdl(self.saved()["subdl"], **ask):
             language = str(x.get("language") or "").lower()
             said = [str(n) for n in [x.get("release_name"), *(x.get("releases") or [])] if n]
             if language not in languages or not x.get("url") or x.get("ai_translated") or any(re.search(r"\bforced\b", n, re.I) for n in said):
@@ -384,6 +422,11 @@ class Sites:
 
     async def get(self, site: str, url: str) -> bytes:
         """The key only goes to SubDL itself, also when it sends us on to another address."""
+        if site == "subdl" and self.saved()["subdl"].get("vpn"):        # without the key, because that part passes it on wherever the site sends it
+            r = await self.ask(site, "GET", url, vpn=True, headers={"accept": "*/*"})
+            if r.status_code < 300 and 0 < len(r.content) <= MOST:
+                return r.content
+            raise ConnectorError(f"{SITES[site]} didn't give this subtitle.")
         for _ in range(5):
             here = urlsplit(url)
             if here.scheme != "https" and not url.startswith((OPEN, SUBDL_FILES)):
@@ -457,7 +500,7 @@ class Subtitles:
     def public(self) -> dict:
         saved, release = self.sites.saved(), self.borrow.setup()
         saved |= {RELEASE: {}} if release["on"] else {}
-        return {"most": release["most"], "loans": self.borrow.list(), "sites": [{"id": k, "label": v, "on": k in saved, "username": saved.get(k, {}).get("username", ""), "allowed": saved.get(k, {}).get("allowed", 0), **self.count(k), "bad": self.store.one("SELECT COUNT(*) n FROM subtitle_bad WHERE found LIKE ?", k + ":%")["n"], "resting": k in saved and self.sites.rest.get(k, 0) > time.time()} for k in self.sites.order() for v in [LABELS[k]]],
+        return {"most": release["most"], "loans": self.borrow.list(), "sites": [{"id": k, "label": v, "on": k in saved, "vpn": bool(saved.get(k, {}).get("vpn")), "username": saved.get(k, {}).get("username", ""), "allowed": saved.get(k, {}).get("allowed", 0), **self.count(k), "bad": self.store.one("SELECT COUNT(*) n FROM subtitle_bad WHERE found LIKE ?", k + ":%")["n"], "resting": k in saved and self.sites.rest.get(k, 0) > time.time()} for k in self.sites.order() for v in [LABELS[k]]],
                 "automatic": self.automatic(), "waiting": self.store.one("SELECT COUNT(*) n FROM subtitle_hunts WHERE next<?", NEVER)["n"], "planned": self.planned(), "without": self.without(), "bad": self.reported(), **self.now()}
 
     def planned(self) -> list[dict]:

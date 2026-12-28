@@ -1047,6 +1047,10 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     async def save_subtitle_site(site: Literal["opensubtitles", "subdl"], body: SubtitleSite):
         await subtitles.sites.save(site, body.model_dump())
 
+    @app.put("/api/subtitles/sites/subdl/vpn", dependencies=[me])
+    async def subdl_through_vpn(body: Switch):
+        await subtitles.sites.through_vpn(body.on)
+
     @app.delete("/api/subtitles/sites/{site}", dependencies=[me])
     async def forget_subtitle_site(site: Literal["opensubtitles", "subdl"]):
         subtitles.sites.forget(site)
