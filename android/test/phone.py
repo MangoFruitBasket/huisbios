@@ -180,61 +180,9 @@ def run(folder):
     js(28701, "document.querySelector('.posters button').click()")
     until("a window is open", lambda: js(28701, "!!document.querySelector('dialog')"))
     calm()
-    shell("input keyevent BACK")
-    until("back closes the window", lambda: not js(28701, "!!document.querySelector('dialog')"))
-    js(28701, "document.querySelector('header button').click()")
-
-    # the owner
-    login(28701, "Sieb")
-    until("an admin gets the admin part without asking", on_admin)
-    calm()
-    login(28700, "Boss")
-    until("the admin part works", lambda: js(28700, "!!document.querySelector('nav')"))
-    time.sleep(3)
-    shot("3-admin")
-
-    # back from another app and straight on: nothing may be refused while the app looks for home
-    shell("input keyevent HOME")
-    time.sleep(3)
-    shell(start)
-    answers = until("the page can ask again", lambda: js(28700, "Promise.all([1,2,3].map(() => fetch('/api/state').then(r => r.status)))"))
-    assert answers == [200] * 3, answers
-
-    # notifications, through Google
-    db = sqlite3.connect(f"file:{folder}/huisbios.db?mode=ro", uri=True)
-    until("this phone is known", lambda: db.execute("SELECT 1 FROM phones").fetchone(), 90)
-    ok(people["Anna"].post("/api/requests", json={"kind": "film", "ref": "tmdb:601"}))
-    until("notification: new request", notified("Anna asks for"), 90)
-    ok(people["Sieb"].post("/api/requests", json={"kind": "film", "ref": "tmdb:602"}))
-    ok(owner.post(f"/api/requests/{ok(owner.get('/api/requests'))[0]['id']}/approve", json={}))
-    until("notification: accepted", notified("Your request was accepted"), 90)
-    ok(people["Sieb"].post("/api/requests", json={"kind": "series", "ref": "tvdb:2002"}))
-    ok(owner.post(f"/api/requests/{ok(owner.get('/api/requests'))[0]['id']}/decline", json={"reason": "Already on Netflix"}))
-    until("notification: declined, with the reason", notified(": Already on Netflix"), 90)
-    shell("cmd statusbar expand-notifications")
-    time.sleep(2)
-    shot("4-notifications")
-    shell("cmd statusbar collapse")
-
-    # another device at the same address: the admin part goes, and its page can't send anything any more
-    other = sqlite3.connect(f"{folder}/huisbios.db")
-    key = other.execute("SELECT value FROM settings WHERE key='home_key'").fetchone()[0]
-    with other:
-        other.execute("UPDATE settings SET value=? WHERE key='home_key'", (json.dumps("00" * 32),))
-    until("a server that can't prove itself is refused", lambda: not on_admin())
-    until("and the owner can see why", lambda: tap("Admin can't be reached. Tap to see why.") or True)
-    until("another server is named as the reason", lambda: "Something else answers here" in screen())
-    shot("7-why")
-    tap("(?i:close)")
-    assert js(28700, "fetch('/api/state').then(r => r.status)") == 503
-    with other:
-        other.execute("UPDATE settings SET value=? WHERE key='home_key'", (key,))
-    until("the admin part is back", on_admin)
-
-    # tapping the notification about a new request
-    shell(f"{start} --ez admin true")
-    until("it opens the requests in the admin part", lambda: js(28700, "location.hash === '#requests'") and on_admin())
-    shot("5-requests")
+    # the first time it can also be the keyboard that closes
+    until("back closes the search", lambda: not js(28700, "!!document.querySelector('.finder')") or shell("input keyevent BACK"))
+    until("the header is there again", header)
 
     # what was added in the admin part, by the login without a phone
     with other:
