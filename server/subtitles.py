@@ -974,9 +974,9 @@ class Subtitles:
         try:
             there = self.mark(want.kind, want.item, want.video, await asyncio.to_thread(tracks.look, want.video))
             skip = frozenset(i for i, x in enumerate(there["built_in"] or []) if x.get("bad"))
-            # what took long is kept, for as long as nothing changes
-            at = want.video.stat()
-            state = json.dumps([at.st_size, at.st_mtime, sorted(skip), sorted((x.name, x.stat().st_mtime) for x in files.beside(want.video))])
+            # what took long is kept, for as long as nothing changes that is read here: beside the video that is only English
+            at, english = want.video.stat(), {x["file"] for x in there["separate"] if x["language"].startswith("en")}
+            state = json.dumps([at.st_size, at.st_mtime, sorted(skip), sorted((x.name, x.stat().st_mtime) for x in files.beside(want.video) if x.name in english)])
             if kept := self.store.one("SELECT language, said FROM subtitle_lines WHERE video=? AND state=?", self.where(want), state):
                 good = [tuple(x) for x in json.loads(kept["said"])]
                 step(f"This video was read before: {len(good)} lines ({kept['language'].upper()}).")

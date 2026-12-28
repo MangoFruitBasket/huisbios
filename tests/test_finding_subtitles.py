@@ -249,7 +249,9 @@ async def test_what_took_long_is_read_once(w):
     path.with_suffix(".nl.srt").unlink()
     row = await hand(w, id)
     assert f"This video was read before: {len(ENGLISH)} lines (EN)." in row["steps"] and row["state"] == "good" and off(path.with_suffix(".nl.srt"), DUTCH) < .15
-    assert not any("read before" in x for x in (await hand(w, id))["steps"])          # there is another file beside it now
+    assert any("read before" in x for x in (await hand(w, id))["steps"])              # a Dutch one beside it changes nothing
+    path.with_suffix(".en.srt").write_bytes(srt(ENGLISH, "en"))
+    assert not any("read before" in x for x in (await hand(w, id))["steps"])          # an English one does
 
 
 @run
