@@ -274,3 +274,15 @@ def test_two_speakers_in_one_line_of_the_other():
     made = match.place(nl, en).made[k]
     assert made[-1][2].startswith("Nee") and t + 2 <= made[-1][0] <= t + 5.2
     assert match._from({3: .5, 4: .46, 9: .04}, [(j, j + 1, "") for j in range(10)]) == 3 and match._from({3: .5}, [(j, j + 1, "") for j in range(10)]) is None
+
+
+@pytest.mark.parametrize("end, until, place, says", [
+    (4.2, 20, 4, (4, 4.84)),            # the old end says nothing when there is room behind it
+    (5, 5, 4.5, (4.16, 5)),             # little room: a bit sooner than it is said
+    (5, 5, 4.9, None),                  # but not when that is much sooner
+    (3, 20, 1.2, None)])                # and the first part has to be readable too
+def test_a_split_line_can_be_read(end, until, place, says):
+    from server.series.match import _parted
+    pieces = ["Geef me nog dertig minuten, alsjeblieft." * (2 if place == 1.2 else 1), "Bedankt."]
+    made = _parted(0, end, "\n-".join(pieces).replace("-Bedankt", "Bedankt"), pieces, [0, place], until)
+    assert len(made) == 1 if says is None else made[1][:2] == pytest.approx(says) and made[0][1] == pytest.approx(says[0] - .04)

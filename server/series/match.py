@@ -24,7 +24,8 @@ FIRM = .4                   # with fewer certain lines somewhere, the two are no
 CERTAIN = .95               # from this chance on a line gets its own place
 GUESS = 1.0                 # the same for a sentence further on in a line
 EARLY = 1.0                 # a sentence that would show this much before it is said gets a line of its own
-SHORT = 1.0                 # the least that a line that was split stays on screen
+SHORT = .84                 # the least that a line that was split stays on screen: 5/6 of a second is what is usual for subtitles
+GIVE = .5                   # how much sooner or later than it is said a line that was split may show
 READ = 20                   # letters that can be read in a second
 SMALL = .25                 # below this nobody sees the difference
 TOGETHER = .5               # neighbours that differ less than this agree
@@ -261,20 +262,26 @@ def _alone(text: str) -> str:
     return text if re.search(r"\n\s*[-\u2013]", text) else re.sub(r"^((?:<[^>]*>)*)\s*[-\u2013]\s*", r"\1", text)
 
 
+def _reading(pieces: list[str]) -> float:
+    return max(SHORT, len("".join(pieces)) / READ)
+
+
 def _parted(a: float, b: float, text: str, pieces: list[str], places: list[float | None], until: float) -> Said:
     """One line, or more when a later sentence is surely said later. Places has where each sentence belongs, or nothing. Until is where the next line starts."""
     out, at, first = [], a, 0
     for k in range(1, len(pieces)):
-        rest = [len(x) for x in pieces[k:]]
-        if places[k] is None or places[k] - at < max(EARLY, len("".join(pieces[first:k])) / READ) or min(until, max(b, places[k] + sum(rest) / READ)) - places[k] < max(SHORT, sum(rest) / READ):
+        if places[k] is None or places[k] - at < EARLY:
             continue
-        # a pause stays a pause, but there is no reason to be shorter than what was made
-        out.append((at, places[k] - .04, _alone(_joined(text, pieces, first, k))))
-        at, first = places[k], k
+        # both have to stay long enough to read, and for that the second can come a little sooner or later than it is said
+        soonest, latest = at + _reading(pieces[first:k]) + .04, until - _reading(pieces[k:])
+        t = min(max(places[k], soonest), latest)
+        if t < soonest or abs(t - places[k]) > GIVE:
+            continue
+        out.append((at, t - .04, _alone(_joined(text, pieces, first, k))))
+        at, first = t, k
     if not out:
         return [(a, b, text)]
-    long = max(SHORT, len("".join(pieces[first:])) / READ)
-    return [*out, (at, max(b, at + long), _alone(_joined(text, pieces, first, len(pieces))))]
+    return [*out, (at, max(b, at + _reading(pieces[first:])), _alone(_joined(text, pieces, first, len(pieces))))]
 
 
 def _joined(text: str, pieces: list[str], first: int, end: int) -> str:
