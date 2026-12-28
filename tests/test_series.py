@@ -1271,3 +1271,42 @@ async def test_subtitles_are_not_the_language_that_is_spoken(w):
     # and someone who wants Dutch speech isn't served with Dutch subtitles
     w.store.run("UPDATE series SET wanted_language='Dutch' WHERE id=?", id)
     assert judged(w, "Signal.Box.S01E01.DUTCH.1080p.WEB-DL-GRP").ok and not judged(w, "Signal.Box.S01E01.Dutch.Subs.1080p.WEB-DL-GRP").ok
+
+
+@run
+async def test_what_a_search_came_to(w):
+    w.browser.rows = [row("Signal.Box.S01E01.1080p.WEB-DL-ONE"), row("Signal.Box.S01E02.1080p.WEB-DL-NONE", protocol="torrent", seeds=0)]
+    id = await add(w, 1006)
+    ids = {e["number"]: e["id"] for e in w.e.parts(id) if e["season"] == 1}
+    items = lambda: w.e.looked(id)["items"]
+    assert [items()[ids[n]]["last"]["state"] for n in (1, 2, 3)] == ["taken", "unsuitable", "nothing"]
+    assert items()[ids[2]]["last"]["why"] == [["Nobody is sharing it.", 1]]
+    assert [items()[ids[n]]["next"]["state"] for n in (1, 2, 3)] == ["busy", "planned", "planned"]
+    await w.e.by_hand(id, episode_id=ids[2])
+    assert (items()[ids[2]]["last"]["state"], items()[ids[2]]["last"]["how"], items()[ids[2]]["last"]["found"]) == ("shown", "list", 1)
+    w.browser.rows = [row("Signal.Box.S01E03.1080p.WEB-DL-NEW")]
+    await w.e.news()
+    w.e = w.new()               # also after a restart
+    assert (items()[ids[3]]["last"]["state"], items()[ids[3]]["last"]["how"]) == ("taken", "news") and w.e.looked(id)["news"]["found"] == 1
+    assert {i["episode_id"]: i["looked"]["last"]["state"] for i in (await w.e.missing())["items"]}[ids[2]] == "shown"
+
+
+@run
+async def test_plan_is_what_happens(w):
+    """What the app promises about the next search is what the daily round does."""
+    id = await add(w, 1006)
+    ids = {e["number"]: e["id"] for e in w.e.parts(id) if e["season"] == 1}
+    asked = []
+
+    async def search(_, season=None, only=None):
+        asked.extend(only)
+    w.e.search = search
+    # days since each came out, days since each was searched for
+    for out, looked in (((-15, -8, -1), (2, 2, 2)), ((-15, -8, -1), (2, .5, .5)), ((-30, -20, -15), (2, 2, 2)), ((-30, -20, -.1), (2, 2, 2)), ((-30, -20, -3), (.5, 2, 2)), ((-30, -20, -3), (2, 2, .5)), ((-30, -20, 2), (5, 5, 5))):
+        for n, a, b in zip((1, 2, 3), out, looked):
+            w.store.run("UPDATE episodes SET stamp=?, date=?, searched=? WHERE id=?", stamp(a), stamp(a)[:10], time.time() - b * 86400, ids[n])
+        promised = {i for i, x in w.e.looked(id)["items"].items() if x["next"]["state"] == "soon"}
+        asked.clear()
+        w.store.run("UPDATE series SET refreshed=?", time.time())
+        await w.e.upkeep()
+        assert set(asked) == promised, (out, looked)

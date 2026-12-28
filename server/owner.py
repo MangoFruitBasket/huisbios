@@ -408,8 +408,13 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         if not t:
             raise HTTPException(404, "This title is no longer in the library.")
         own_film = hub.own_films.about(id) if kind == "film" and hub.built_in(kind) else None
-        return t.dict() | {"episodes": await hub.library(kind).episodes(id), "busy": id in await hub.busy(kind)} | ({"own": own_film} if own_film else {}) | \
+        return t.dict() | {"looked": hub.own(kind).looked(id) if hub.built_in(kind) else None} | {"episodes": await hub.library(kind).episodes(id), "busy": id in await hub.busy(kind)} | ({"own": own_film} if own_film else {}) | \
             ({"own": {k: hub.own_series.one(id)[k] for k in ("profile", "language", "wanted_language")} | {"languages": CHOICES, "profiles": (await hub.own_series.options())["profiles"]}} if kind == "series" and hub.built_in(kind) else {})
+
+    @app.get("/api/library/{kind}/{id}/searches", dependencies=[me])
+    async def searches(kind: Kind, id: int, episode: int | None = None):
+        """Earlier searches, newest first."""
+        return hub.own(kind).past.of(id if kind == "film" else episode or 0) if hub.built_in(kind) else []
 
     @app.delete("/api/library/{kind}/{id}", dependencies=[me])
     async def remove(kind: Kind, id: int, files: bool = False):

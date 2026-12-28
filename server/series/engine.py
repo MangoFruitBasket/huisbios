@@ -16,6 +16,7 @@ from ..connectors.base import ConnectorError, Library, QueueItem, Title
 from ..connectors.torrents import COMPLETE
 from ..diary import note, speed
 from ..posters import Posters
+from ..searches import News, Searches, started_by
 from ..store import Store
 from . import align, choose, files, hints, lines, names, subs, tracks
 from .guide import Guide, number_scene
@@ -46,12 +47,16 @@ STRAY = 40                  # seconds before a download without a series counts 
 SHARE_DAYS = 14        # torrents that never reach the ratio stop after this
 
 
-def aired(e: dict, grace: float = 0) -> bool:
+def airs(e: dict) -> float | None:
     try:
-        when = datetime.fromisoformat(e["stamp"]) if e.get("stamp") else datetime.fromisoformat(e["date"]).replace(tzinfo=timezone.utc)
+        return (datetime.fromisoformat(e["stamp"]) if e.get("stamp") else datetime.fromisoformat(e["date"]).replace(tzinfo=timezone.utc)).timestamp()
     except (TypeError, ValueError):
-        return False
-    return when.timestamp() + grace <= time.time()
+        return None
+
+
+def aired(e: dict, grace: float = 0) -> bool:
+    when = airs(e)
+    return when is not None and when + grace <= time.time()
 
 
 class BuiltinSeries(Library):
@@ -72,6 +77,7 @@ class BuiltinSeries(Library):
                 store.db.execute("ALTER TABLE grabs ADD COLUMN manual INTEGER NOT NULL DEFAULT 0")
             if "wanted_language" not in {r[1] for r in store.db.execute("PRAGMA table_info(series)")}:
                 store.db.execute("ALTER TABLE series ADD COLUMN wanted_language TEXT NOT NULL DEFAULT ''")      # empty: the original version
+        self.past, self.latest = Searches(store, "episode_searches", "episodes"), News(store, "series_news")
         self.disk, self.tidying, self.sweeping, self.tasks = asyncio.Lock(), asyncio.Lock(), asyncio.Lock(), set()
         self.aligning = asyncio.Lock()
         self.searching: set[int] = set()
@@ -306,7 +312,7 @@ class BuiltinSeries(Library):
 
     async def search_now(self, id, season=None) -> None:
         self.one(id)
-        self.later(self.search(id, season))
+        self.later(started_by("asked", self.search(id, season)))
 
     async def episodes(self, id) -> list[dict]:
         return [{"id": e["id"], "season": e["season"], "number": e["number"], "title": e["title"], "date": e["stamp"] or e["date"], "have": bool(e["file"]), "monitored": e["monitored"]}
@@ -367,6 +373,8 @@ class BuiltinSeries(Library):
             ask = [self.plain_title(s)]
         choices, errors = await self.look(s, eps, wanted, whole=False, by_hand=True, ask=ask)
         here, rows = {e["id"] for e in wanted}, []
+        for e in wanted:
+            self.past.add(e["id"], "shown", self.about(choices, e), errors, how="list")
         paths = {e["id"]: self.root / e["file"]["path"] for e in wanted if e["file"]}
         there = await asyncio.to_thread(lambda: {p: tracks.look(p) for p in set(paths.values())}) if any(hints.read(c.row)["points"] > 1 for c in choices) else {}
         for c in choices:
@@ -530,7 +538,8 @@ class BuiltinSeries(Library):
         where = "FROM episodes e JOIN series s ON s.id=e.series_id WHERE e.monitored AND s.monitored AND e.file IS NULL AND e.season>0 AND COALESCE(e.stamp, e.date) <= ?"
         now = datetime.now(timezone.utc).isoformat()
         rows = self.store.all(f"SELECT e.*, s.title show {where} ORDER BY COALESCE(e.stamp, e.date) DESC LIMIT ?", now, limit)
-        return {"total": self.store.one(f"SELECT COUNT(*) n {where}", now)["n"], "items": [self._row(e, e["stamp"] or e["date"]) | {"episode_id": e["id"]} for e in rows]}
+        last = self.past.last(e["id"] for e in rows)
+        return {"total": self.store.one(f"SELECT COUNT(*) n {where}", now)["n"], "items": [self._row(e, e["stamp"] or e["date"]) | {"episode_id": e["id"], "looked": {"at": e["searched"] or None, "last": last.get(e["id"])}} for e in rows]}
 
     # ---- episode data
     async def refresh(self, id: int) -> None:
@@ -771,6 +780,44 @@ class BuiltinSeries(Library):
         if gone := {str(i) for i in ids} & set(owed):
             self.store.put("series_owed", {k: v for k, v in owed.items() if k not in gone})
 
+    @staticmethod
+    def about(choices: list[choose.Choice], e: dict) -> list[choose.Choice]:
+        return [c for c in choices if any(x["id"] == e["id"] for x in c.episodes)]
+
+    def plans(self, s: dict, eps: list[dict]) -> dict[int, dict]:
+        """What happens next for each episode, and from when. The same rules as in search_owed and _upkeep."""
+        out, now, busy, owed = {}, time.time(), self.under_way(), self.store.get("series_owed", {}) if self.mode == "on" else {}
+        wanted = lambda e: s["monitored"] and e["monitored"] and e["season"] and e["aired"] and not e["file"]
+        # while an episode is new and missing, its series gets a round every day, and older missing ones go along
+        rounds = [(max(airs(e) + 6 * 3600, e["searched"] + 86400), airs(e) + 14 * 86400) for e in eps if wanted(e)]
+        for e in eps:
+            state, at = "news", None            # too long ago for a search of its own
+            if e["file"]:
+                state = "done"
+            elif e["id"] in busy:
+                state = "busy"
+            elif not (s["monitored"] and e["monitored"] and e["season"]):
+                state = "unwatched"
+            elif not e["aired"]:
+                state, at = "waiting", airs(e)
+            elif s["id"] in self.searching and str(e["id"]) in owed:
+                state = "now"
+            else:
+                if str(e["id"]) in owed:
+                    at = owed[str(e["id"])][0]
+                else:
+                    at = min((t for first, end in rounds if (t := max(first, e["searched"] + 86400)) <= end and end > now), default=None)
+                if at is not None:
+                    state = "planned" if at > now else "soon"
+            out[e["id"]] = {"state": state, "at": at}
+        return out
+
+    def looked(self, id: int) -> dict:
+        """When each episode was last searched for, what that came to, and what comes next."""
+        s, eps = self.one(id), self.parts(id)
+        last, plans = self.past.last(e["id"] for e in eps), self.plans(s, eps)
+        return {"items": {e["id"]: {"at": e["searched"] or None, "last": last.get(e["id"]), "next": plans[e["id"]]} for e in eps}, "news": self.latest.about(), "indexers": any(x["on"] for x in self.browser.indexers())}
+
     async def search_owed(self) -> None:
         owed = self.store.get("series_owed", {})
         due: dict[int, list[int]] = {}
@@ -816,11 +863,15 @@ class BuiltinSeries(Library):
                 taken += got
                 if errors and not choices or not got and any(c.ok for c in choices):     # nobody could be asked, or a downloader is still starting
                     self.owe([e["id"]], tries.get(e["id"], 0) + 1)
+                    self.past.add(e["id"], "later", self.about(choices, e), errors)
                     if not tries.get(e["id"]):
                         self.note(s["title"], f"S{e['season']:02}E{e['number']:02} is tried again later", " ".join(errors) or "The downloader didn't take it.")
                     continue
                 self.settled([e["id"]])
                 self.store.run("UPDATE episodes SET searched=? WHERE id=?", time.time(), e["id"])
+                if not got:
+                    mine = self.about(choices, e)
+                    self.past.add(e["id"], "unsuitable" if mine else "nothing", mine, errors)
                 if not got and e["id"] in self.store.get("series_apart", []):
                     alone.append(e)
                 elif not got:
@@ -927,6 +978,8 @@ class BuiltinSeries(Library):
         now = time.time()
         self.store.run("INSERT INTO grabs (series_id,episodes,release,protocol,job,source,size,quality,state,created,moved,manual) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", s["id"], json.dumps([e["id"] for e in c.episodes]),
                        c.row["title"], c.row["protocol"], job, c.row.get("source") or "", c.row["size"], json.dumps({"quality": q.name, "version": q.version, "real": q.real, "group": c.parsed.group or ""}), state, now, now, int(by_hand))
+        for e in c.episodes:
+            self.past.add(e["id"], "trial" if state == "trial" else "taken", row=c.row, how="list" if by_hand else "")
         self.note(s["title"], f"{'Would download' if state == 'trial' else 'Downloading'} {where}", f"{c.row['title']} from {c.row.get('source')}" + (". You chose this one." if by_hand else ""))
 
     # ---- downloads
@@ -1188,8 +1241,12 @@ class BuiltinSeries(Library):
 
     # ---- everything that happens by itself
     async def news(self) -> None:
+        await started_by("news", self._news())
+
+    async def _news(self) -> None:
         """The latest uploads of all indexers, held against what is wanted."""
         rows, errors = await self.find("")
+        self.latest.seen(len(rows), errors)
         if errors and not rows:
             self.next_news = time.monotonic() + 60          # nobody could be asked
             return
