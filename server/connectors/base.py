@@ -7,6 +7,8 @@ in ENGINES (see __init__.py). The interface, accounts and requests stay the same
 from __future__ import annotations
 
 import abc
+import re
+import unicodedata
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any, ClassVar
@@ -19,6 +21,23 @@ class ConnectorError(Exception):
 def own_days(start: datetime, end: datetime) -> tuple[str, str]:
     """The first and last day of a period on your own clock. A film comes out on a day, not at a moment, so today counts until it is over."""
     return start.astimezone().date().isoformat(), end.astimezone().date().isoformat()
+
+
+def _bare(title: str | None) -> str:
+    letters = "".join(c for c in unicodedata.normalize("NFD", (title or "").lower().replace("&", " and ")) if not unicodedata.combining(c))
+    return re.sub(r"^(the|an?|de|het|een) (?=.)", "", " ".join(re.sub(r"[^\w\s]", "", letters).split()))
+
+
+def best_known(rows: list, term: str, names, votes, popularity) -> list:
+    """Found films with the best known first, also when another title looks more like what was typed.
+
+    How often something is downloaded isn't known anywhere. The number of votes on TMDB comes close, and its popularity
+    of this moment lifts new films that few people could vote on yet. The exact title counts three times: enough to put
+    a known film above a somewhat better known one with that word in it, and not enough for a film hardly anyone knows.
+    """
+    def score(row):
+        return ((votes(row) or 0) + 50 * (popularity(row) or 0)) * (3 if _bare(term) in map(_bare, names(row)) else 1)
+    return sorted(rows, key=score, reverse=True)
 
 
 @dataclass

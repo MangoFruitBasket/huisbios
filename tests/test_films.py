@@ -881,3 +881,56 @@ async def test_what_came_out_since_the_search_counts_too(w):
     fail(w)
     await round_(w)
     assert taken(w) == [HARBOUR[0]] and len(w.browser.asked) == asked + news and w.e.past.last([id])[id]["earlier"]
+
+
+# ---- the best known film comes first
+
+def hit(id, title, votes, popularity=1.0, **kw):
+    return {"id": id, "title": title, "original_title": title, "release_date": "2015-01-01", "vote_count": votes, "popularity": popularity} | kw
+
+
+def pages(w, *lists, broken=()):
+    asked = []
+
+    def answer(r):
+        n = int(r.url.params.get("page", 1))
+        asked.append((r.url.params["query"], r.url.params.get("year"), n))
+        if n in broken:
+            return httpx.Response(500)
+        return httpx.Response(200, json={"results": lists[n - 1] if not r.url.params["query"].endswith("2015") else [], "total_pages": len(lists)})
+    w.e.info.web = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+    return asked
+
+
+async def order(w, term):
+    return [int(t.ref.split(":")[1]) for t in await w.e.lookup(term)]
+
+
+@run
+async def test_best_known_film_comes_first(w):
+    pages(w, [hit(1, "Lantern", 3), hit(2, "Lantern", 0, 0.1), hit(3, "The Lantern Keepers", 9000, 20), hit(4, "Lantern Adult", 99999, adult=True)])
+    assert await order(w, "lantern") == [3, 1, 2]                       # the same title is not enough
+    pages(w, [hit(1, "Panic Lantern", 5000), hit(2, "The Lantern", 2500), hit(3, "Lantern", 40)])
+    assert await order(w, "Lantern") == [2, 1, 3]                       # but it does count between films people know
+    pages(w, [hit(1, "Lantern", 6000, 8), hit(2, "Lantern", 150, 400)])
+    assert await order(w, "Lantern") == [2, 1]                          # just out: few votes yet, everybody watches it
+    pages(w, [hit(1, "Lantern", None, None), hit(2, "Lanterne", 10)])
+    assert await order(w, "Lantern") == [2, 1]
+
+
+@run
+async def test_a_well_known_film_further_down_is_found(w):
+    lists = [hit(1, "Lantern", 2)], [hit(1, "Lantern", 2), hit(2, "Red Lantern", 500)], [hit(3, "Lantern Road", 8000)], [hit(4, "Never", 1)]
+    asked = pages(w, *lists)
+    assert await order(w, "Lantern") == [3, 2, 1] and sorted(n for *_, n in asked) == [1, 2, 3]
+    pages(w, *lists, broken=(3,))
+    assert await order(w, "Lantern") == [2, 1]                          # a page that fails doesn't cost the rest
+    asked = pages(w, [hit(1, "Lantern Hill", 900), hit(2, "Lantern", 400)])
+    assert await order(w, "Lantern 2015") == [2, 1] and asked == [("Lantern 2015", None, 1), ("Lantern", "2015", 1)]
+
+
+@run
+async def test_radarr_also_puts_the_best_known_first(w):
+    rows = [{"tmdbId": 1, "title": "Lantern", "ratings": {"tmdb": {"votes": 3}}, "popularity": 1}, {"tmdbId": 2, "title": "Red Lantern", "ratings": {"tmdb": {"votes": 7000}}, "popularity": 9}, {"tmdbId": 3, "title": "Lantern"}]
+    radarr = Radarr({"url": "http://radarr", "api_key": "x"}, transport=httpx.MockTransport(lambda r: httpx.Response(200, json=rows)))
+    assert [t.ref for t in await radarr.lookup("Lantern")] == ["tmdb:2", "tmdb:1", "tmdb:3"]

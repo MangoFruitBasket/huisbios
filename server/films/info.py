@@ -12,6 +12,7 @@ import time
 import httpx
 
 from ..connectors import ConnectorError
+from ..connectors.base import best_known
 from ..store import Store
 
 TMDB = os.environ.get("TMDB_URL", "https://api.themoviedb.org/3")
@@ -86,12 +87,19 @@ class Films:
         if re.fullmatch(r"tt\d{6,10}", term):
             found = await self.ask(f"/find/{term}", external_source="imdb_id") or {}
             return [self.brief(x) for x in found.get("movie_results") or []]
-        found = await self.ask("/search/movie", query=term) or {}
-        rows = found.get("results") or []
+        rows, title = await self.listed(query=term), term
         # "Title 2019" finds nothing as one text
         if not rows and (m := re.fullmatch(r"(.+?)\s*\(?((?:19|20)\d\d)\)?", term)):
-            rows = (await self.ask("/search/movie", query=m[1], year=m[2]) or {}).get("results") or []
-        return [self.brief(x) for x in rows if not x.get("adult")]
+            rows, title = await self.listed(query=m[1], year=m[2]), m[1]
+        rows = [x for x in rows if not x.get("adult")]
+        return [self.brief(x) for x in best_known(rows, title, lambda x: (x.get("title"), x.get("original_title")), lambda x: x.get("vote_count"), lambda x: x.get("popularity"))]
+
+    async def listed(self, **ask) -> list[dict]:
+        """The first three pages: TMDB puts titles that look most like the words first, so a well-known film can be further down."""
+        first = await self.ask("/search/movie", **ask) or {}
+        more = await asyncio.gather(*(self.ask("/search/movie", page=n, **ask) for n in range(2, min(first.get("total_pages") or 1, 3) + 1)), return_exceptions=True)
+        pages = [first, *(p for p in more if isinstance(p, dict))]          # without a later page there is still a list
+        return list({x["id"]: x for p in pages for x in p.get("results") or []}.values())
 
     async def details(self, tmdb: int) -> dict | None:
         m = await self.ask(f"/movie/{tmdb}", append_to_response="release_dates,alternative_titles,translations")
