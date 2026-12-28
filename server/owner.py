@@ -200,6 +200,11 @@ class TorrentSettings(BaseModel):
     active: int = Field(ge=1, le=100)
 
 
+class TorrentCleaning(BaseModel):
+    stalled: int = Field(ge=1, le=720)          # hours
+    share_days: int = Field(ge=1, le=365)
+
+
 class Indexer(BaseModel):
     name: str = Field(min_length=1, max_length=60)
     kind: Literal["torznab", "rss", "newznab"]
@@ -287,8 +292,6 @@ class BadSubtitle(BaseModel):
 class SeriesSetup(BaseModel):
     mode: Literal["off", "trial", "on"] | None = None
     profile: int | None = Field(None, ge=1, le=6)
-    stalled: int | None = Field(None, ge=1, le=720)         # hours
-    share_days: int | None = Field(None, ge=1, le=365)
     order: list[Literal[*ORDER]] | None = Field(None, min_length=len(ORDER), max_length=len(ORDER))
 
 
@@ -529,6 +532,17 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         if not body.magnet and not body.file:
             raise HTTPException(422, "Paste a magnet link or choose a torrent file.")
         return {"hash": await browser.start(body.magnet and body.magnet.strip(), body.file)}
+
+    @app.get("/api/torrents/settings", dependencies=[me])
+    async def all_torrent_settings():
+        """The torrent client keeps its own limits, so those can only be read while it runs. The rest is for series, films and borrowed subtitles."""
+        status = await outcome(lambda: vpn.ask("GET", "/status"))
+        return {"limits": status["data"]["settings"] if status["ok"] else None, "stalled": store.get("series_stalled", STALLED), "share_days": store.get("series_share_days", SHARE_DAYS)}
+
+    @app.put("/api/torrents/cleaning", dependencies=[me])
+    async def torrent_cleaning(body: TorrentCleaning):
+        store.put("series_stalled", body.stalled)
+        store.put("series_share_days", body.share_days)
 
     @app.put("/api/torrents/settings", dependencies=[me])
     async def torrent_settings(body: TorrentSettings):
@@ -801,7 +815,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
             app_ = {"ok": False}
         count = {r["what"]: r["n"] for r in store.all("SELECT what, COUNT(*) n FROM series_log WHERE trial=1 GROUP BY what")}
         return {"mode": s.mode, "folder": folder["ok"], "sonarr": app_["ok"], "sonarr_known": bool(hub.config("series")), "both": await hub.in_both("series"), "indexers": any(x["on"] for x in browser.indexers()),
-                "series": len(s.every()), "copying": s.copying, "profile": store.get("series_profile", 5), "stalled": store.get("series_stalled", STALLED), "share_days": store.get("series_share_days", SHARE_DAYS), "order": s.order(), "standard_order": ORDER, "profiles": (await s.options())["profiles"],
+                "series": len(s.every()), "copying": s.copying, "profile": store.get("series_profile", 5), "order": s.order(), "standard_order": ORDER, "profiles": (await s.options())["profiles"],
                 "compared": {"same": count.get("Same choice as Sonarr", 0), "other": count.get("Another choice than Sonarr", 0), "only": count.get("Only Sonarr took this", 0)},
                 "warnings": store.all("SELECT title, warning FROM series WHERE warning != '' ORDER BY title"),
                 "stuck": store.all("SELECT g.id, g.release, g.problem, s.title FROM grabs g JOIN series s ON s.id=g.series_id WHERE g.state='attention'"), "log": s.log(),
@@ -813,10 +827,6 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
             raise HTTPException(422, "The order must hold every preference once.")
         if body.profile is not None:
             store.put("series_profile", body.profile)
-        if body.stalled is not None:
-            store.put("series_stalled", body.stalled)
-        if body.share_days is not None:
-            store.put("series_share_days", body.share_days)
         if body.order is not None:
             store.put("series_order", body.order)
         if body.mode is not None:

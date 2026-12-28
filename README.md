@@ -111,6 +111,7 @@ names no language counts as the original.
 
 Nothing that Huisbios downloads by itself stays in the downloads folder. After filing or a failure everything of
 that download goes, unknown files included. Torrents are shared first, until your ratio or for at most 14 days.
+You change both, and the other torrent limits, under Settings, Torrents.
 What you download by hand is never cleared.
 
 A release that failed is not chosen again, until someone asks for the title once more.

@@ -559,7 +559,9 @@ def test_series_without_sonarr(owner, world):
     assert owner.put(f"/api/series/{t['id']}", json={"language": "Dutch"}).status_code == 200 and owner.put(f"/api/series/{t['id']}", json={"language": "Klingon"}).status_code == 422
     own = owner.get(f"/api/library/series/{t['id']}").json()["own"]
     assert (own["profile"], own["wanted_language"]) == (3, "Dutch")
-    assert owner.get("/api/series").json()["stalled"] == 12
+    cleaning = lambda **k: owner.put("/api/torrents/cleaning", json={"stalled": 12, "share_days": 14} | k).status_code
+    assert client(OWNER).get("/api/torrents/settings").status_code == client(OWNER).put("/api/torrents/cleaning", json={"stalled": 9, "share_days": 9}).status_code == 401
+    assert owner.get("/api/torrents/settings").json() == {"limits": None, "stalled": 12, "share_days": 14}         # no VPN here, so no torrent client
     have = next(p for p in root.rglob("*.mkv") if p.is_relative_to(root / "Polder") or "Polder" in str(p))
     extra = have.with_name("Polder.S01E02.480p.DVDRip-OLD.avi")
     extra.write_bytes(b"x" * 1000)
@@ -573,13 +575,12 @@ def test_series_without_sonarr(owner, world):
     assert owner.post("/api/bin/delete", json={"paths": [str(have.relative_to(root))]}).json() == {"deleted": 0} and have.exists()
     assert owner.post("/api/bin/delete", json={"paths": [got["rows"][0]["path"]]}).json() == {"deleted": 1} and not old.exists()
     assert owner.get("/api/bin").json()["rows"] == [] and "deleted from the bin" in owner.get("/api/log?test=false").text
-    assert owner.put("/api/series", json={"stalled": 0}).status_code == 422
-    assert owner.put("/api/series", json={"stalled": 36}).status_code == 200 and owner.get("/api/series").json()["stalled"] == 36
+    assert cleaning(stalled=0) == cleaning(share_days=0) == 422 and cleaning(stalled=36, share_days=7) == 200
+    assert owner.get("/api/torrents/settings").json() == {"limits": None, "stalled": 36, "share_days": 7}
     order = owner.get("/api/series").json()["order"]
     assert order == owner.get("/api/series").json()["standard_order"] and order[0] == "quality"
     assert owner.put("/api/series", json={"order": order[::-1]}).status_code == 200 and owner.get("/api/series").json()["order"] == order[::-1]
     assert {owner.put("/api/series", json={"order": x}).status_code for x in (order[1:], order[1:] + ["size"], order[1:] + order[1:2])} == {422}
-    assert owner.put("/api/series", json={"share_days": 7}).status_code == 200 and owner.get("/api/series").json()["share_days"] == 7
     new = friend(owner, "Preview").get("/api/title/tvdb:2003").json()           # not in the library, and still with its episodes
     assert new["state"] is None and len(new["episodes"]) == 6 and new["episodes"][0]["date"] and not new["episodes"][0]["wanted"]
     # a friend's request goes to the new engine, with no change for the friend

@@ -19,6 +19,7 @@ const SETTINGS = {
   bin: [T("Bin"), T("Replaced and removed files")],
   players: [T("Plex and Jellyfin"), T("Show new films and episodes there right away")],
   subtitles: [T("Subtitles"), T("OpenSubtitles and SubDL, and when to look for subtitles")],
+  torrents: [T("Torrents"), T("Speed, sharing and cleaning up")],
   usenet: [T("Usenet"), T("Your providers and NZBGeek")],
   connection: [T("Connection"), T("Friends app, the address of your home and the VPN")],
   android: [T("Android app"), T("The admin part on your phone and app updates")],
@@ -199,7 +200,7 @@ const views = {
   async torrents() {
     const vpn = await api("GET", "vpn"), on = vpn.state === "on";
     const [src, list] = await Promise.all([sources ??= api("GET", "browse/sources"), on ? api("GET", "torrents").catch(e => ({ error: e.message })) : null]);
-    const out = [h(".row.apart", {}, h("h1", {}, T("Torrents")), on && h(".row", {}, h("button", { onclick: () => limits(list?.status?.settings) }, T("Limits")), h("button.main", { onclick: () => newTorrent() }, T("Add torrent")))),
+    const out = [h(".row.apart", {}, h("h1", {}, T("Torrents")), on && h(".row", {}, h("button", { onclick: () => location.hash = "settings/torrents" }, T("Limits")), h("button.main", { onclick: () => newTorrent() }, T("Add torrent")))),
       h("section", {}, vpnBox(vpn))];
     if (on) out.push(h("section", {}, h("h2", {}, T("Your torrents")), list.error ? h("p.note", {}, list.error) : [
       h("p.dim.num", {}, T`${pace(list.status.down)} down, ${pace(list.status.up)} up`),
@@ -249,8 +250,6 @@ const views = {
     const over = () => sure(T("Let Thuisbios do your series?"), T("Stop the Sonarr container right after this, otherwise both download the same episodes. Bazarr gets its series from Sonarr, so new episodes won't get subtitles from Bazarr any more. You can go back at any time."), T("Switch to Thuisbios"), async () => { await api("PUT", "series", { mode: "on" }); show(); });
     const copy = act(async () => { await api("POST", "series/copy"); show(); });
     const quality = h("select", { onchange: async e => { try { await api("PUT", "series", { profile: +e.target.value }); toast(T("Quality saved.")); } catch (x) { lost(x); } } }, s.profiles.map(p => h("option", { value: p.id, selected: p.id === s.profile }, p.name)));
-    const hours = h("input", { type: "number", min: 1, max: 720, step: 1, required: true, value: s.stalled });
-    const days = h("input", { type: "number", min: 1, max: 365, step: 1, required: true, value: s.share_days });
     const { wishes, reset } = ranking("series", s);
     const state = { on: ["on", T("Thuisbios does your series"), T("It looks for new episodes every 15 minutes and files them in your series folder.")],
       trial: ["waiting", T("Trial: Sonarr works, Thuisbios watches"), T("Thuisbios chooses what it would download and compares that with Sonarr. It doesn't download or change anything.")],
@@ -274,8 +273,6 @@ const views = {
         s.warnings.length > 0 && h("details", {}, h("summary", {}, T`${s.warnings.length} with a warning`), h("ul.list", {}, s.warnings.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.title), h("p.small.dim", {}, S(x.warning))))))),
         h(".row.filters", {}, h("label", {}, T("Quality for new series"), quality))),
       h("section", {}, h(".row.apart", {}, h("h2", {}, T("Order of preferences")), reset), h("p.dim", {}, T("The first line counts most. The next one only decides between releases that are equal in everything above it. This is for new downloads: nothing is replaced only for its subtitles.")), wishes),
-      h("section", {}, h("h2", {}, T("Cleaning up torrents")), h("p.dim", {}, T("Only for torrents that Thuisbios chose itself. If nothing comes in for this many hours, it deletes the torrent and looks for another one. After filing, a torrent is shared until it reaches your ratio, or for at most this many days. Then its files are deleted. Your library keeps its own copy.")),
-        h("form.row.filters", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "series", { stalled: +hours.value, share_days: +days.value }); toast(T("Limits saved.")); } catch (x) { lost(x); } } }, h("label", {}, T("Hours without progress"), hours), h("label", {}, T("Days to share at most"), days), h("button", {}, T("Save limits")))),
       happened(s.log),
       h("section", {}, h("p.dim.small", {}, T("Episode data comes from "), h("a", { href: "https://www.tvmaze.com", target: "_blank", rel: "noreferrer" }, "TVmaze"), T(" (CC BY-SA 4.0), scene numbering from "), h("a", { href: "https://thexem.info", target: "_blank", rel: "noreferrer" }, "TheXEM"), "."))];
   },
@@ -401,6 +398,22 @@ const parts = {
         h("p.dim.small.file", {}, x.built_in ? T("Built into the video") : [x.site || T("Not found by Thuisbios"), x.name || x.file.split("/").pop()].join(": ")), h("p.dim.small.file", {}, T`Video: ${x.release}`), h("p.small.file", {}, x.instead ? T`Replaced by ${x.instead}` : x.result ? S(x.result) : T("Nothing in its place yet.")),
         h("p.dim.small.num", {}, date(x.created * 1000, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))), h("button", { onclick: act(async () => { await api("DELETE", "subtitles/bad/" + x.id); show(); }, T("Counts again.")) }, x.built_in ? T("Not bad after all") : T("Put back")))))),
       s.jobs.length > 0 && h("section", {}, h("h2", {}, T("What happened")), s.jobs.map(hunt))];
+  },
+  async torrents() {
+    const s = await api("GET", "torrents/settings"), l = s.limits;
+    const n = (value, o) => h("input", { type: "number", min: 0, step: "any", required: true, value, ...o }), whole = { min: 1, step: 1 };
+    const save = (path, body) => async e => { e.preventDefault(); try { await api("PUT", path, body()); toast(T("Limits saved.")); } catch (x) { lost(x); } };
+    const form = (submit, rows) => h("form.stack.limits", { onsubmit: submit }, rows.map(([text, input]) => h("label", {}, text, input)), h(".row", {}, h("button", {}, T("Save limits"))));
+    const down = n(l?.down_kb / 1024), up = n(l?.up_kb / 1024), ratio = n(l?.ratio, { max: 1000 }), active = n(l?.active, { ...whole, max: 100 });
+    const hours = n(s.stalled, { ...whole, max: 720 }), days = n(s.share_days, { ...whole, max: 365 });
+    return [heading("torrents"),
+      h("section", {}, h("h2", {}, T("Speed and sharing")), h("p.dim", {}, T("For all torrents, also the ones you add yourself.")),
+        l ? form(save("torrents/settings", () => ({ down_kb: Math.round(down.value * 1024), up_kb: Math.round(up.value * 1024), ratio: +ratio.value, active: +active.value })),
+          [[T("Download speed in MB/s (0 means no limit)"), down], [T("Upload speed in MB/s (0 means no limit)"), up], [T("Stop sharing at this ratio (0 means keep sharing)"), ratio], [T("Downloads at the same time"), active]])
+          : h("p.note", {}, T("You can only see and change these while the VPN is connected."))),
+      h("section", {}, h("h2", {}, T("Cleaning up torrents")), h("p.dim", {}, T("For torrents that Thuisbios chose itself: series, films and releases it only takes the subtitles from. If nothing comes in for this many hours, it deletes the torrent and looks for another one. A finished torrent is shared until it reaches your ratio, or for at most this many days. Then its files are deleted. Your library keeps its own copy. Torrents you added yourself stay until you remove them.")),
+        form(save("torrents/cleaning", () => ({ stalled: +hours.value, share_days: +days.value })), [[T("Hours without progress"), hours], [T("Days to share at most"), days]])),
+      h("section", {}, h(".row.apart", {}, h("h2", {}, T("VPN")), h("button", { onclick: () => location.hash = "torrents" }, T("Open"))), h("p.dim", {}, T("You see and change the VPN on the Torrents page.")))];
   },
   async usenet() {
     const [news, idx] = await Promise.all([api("GET", "nzb/servers"), api("GET", "indexers")]);
@@ -567,13 +580,6 @@ function newTorrent(found) {
     } catch (x) { error.textContent = x.message ?? T("This file can't be read."); go.disabled = false; }
   } }, h("h2", {}, found ? found.title : T("Add torrent")), found ? h("p.dim", {}, [found.source, size(found.size), found.seeds != null && one(found.seeds, "seed")].filter(Boolean).join(", ")) : [h("label", {}, T("Magnet link"), magnet), h("label", {}, T("Or a torrent file"), file)],
     h("p.dim.small", {}, T("Saved in Manual downloads.")), error, h(".row", {}, go, h("button", { type: "button", onclick: () => d.close() }, T("Cancel")))));
-}
-function limits(s) {
-  if (!s) return;
-  const n = (v, o) => h("input", { type: "number", min: 0, step: "any", value: v, ...o }), down = n(s.down_kb / 1024), up = n(s.up_kb / 1024), ratio = n(s.ratio), active = n(s.active, { min: 1, max: 100, step: 1 });
-  const d = modal(h("form.stack", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "torrents/settings", { down_kb: Math.round(down.value * 1024), up_kb: Math.round(up.value * 1024), ratio: +ratio.value, active: +active.value }); d.close(); toast(T("Limits saved.")); show(); } catch (x) { lost(x); } } },
-    h("h2", {}, T("Limits")), h("label", {}, T("Download speed in MB/s (0 means no limit)"), down), h("label", {}, T("Upload speed in MB/s (0 means no limit)"), up), h("label", {}, T("Stop sharing at this ratio (0 means keep sharing)"), ratio), h("label", {}, T("Downloads at the same time"), active),
-    h(".row", {}, h("button.main", {}, T("Save limits")), h("button", { type: "button", onclick: () => d.close() }, T("Cancel")))));
 }
 let logFile = null;
 function logBox() {

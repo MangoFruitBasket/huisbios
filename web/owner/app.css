@@ -77,3 +77,4 @@ code.link { display: block; background: var(--night); padding: .75rem; border-ra
 /* two arrows stay beside the text, also on a phone */
 .list.order > li { flex-wrap: nowrap; }
 .list.order .grow { flex-basis: 0; }
+.limits { max-width: 24rem; margin-top: 1rem; }
