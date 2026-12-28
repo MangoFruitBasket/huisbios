@@ -13,7 +13,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from ..connectors.base import ConnectorError, Library, QueueItem, Title
+from ..connectors.base import ConnectorError, Library, QueueItem, Title, own_days
 from ..diary import note, speed
 from ..posters import Posters
 from ..series import files as shared
@@ -406,11 +406,11 @@ class BuiltinFilms(Library):
             self.later(self.search(g["film_id"]))
 
     async def calendar(self, start, end) -> list[dict]:
-        out = []
+        out, (first, last) = [], own_days(start, end)
         for f in self.every(mine=True):
             for key, text in (("cinema", "In cinemas"), ("digital", "Digital release"), ("disc", "Disc release")):
-                if f[key] and f["monitored"] and start <= (when := datetime.fromisoformat(f[key]).replace(tzinfo=timezone.utc)) <= end:
-                    out.append(self._row(f, text, when.isoformat()))
+                if f[key] and f["monitored"] and first <= f[key][:10] <= last:
+                    out.append(self._row(f, text, f[key][:10]))
         return out + (await r.calendar(start, end) if (r := self.theirs()) else [])
 
     @staticmethod

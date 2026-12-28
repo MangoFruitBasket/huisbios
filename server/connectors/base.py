@@ -16,6 +16,11 @@ class ConnectorError(Exception):
     """A problem with a connected app, in words the owner can act on."""
 
 
+def own_days(start: datetime, end: datetime) -> tuple[str, str]:
+    """The first and last day of a period on your own clock. A film comes out on a day, not at a moment, so today counts until it is over."""
+    return start.astimezone().date().isoformat(), end.astimezone().date().isoformat()
+
+
 @dataclass
 class Title:
     kind: str                      # "series" or "film"

@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
 
-from .base import ConnectorError, Library, QueueItem, Title
+from .base import ConnectorError, Library, QueueItem, Title, own_days
 from .http import Api
 
 
@@ -291,12 +291,12 @@ class Radarr(Arr):
         return q.get("movieId"), f"{m['title']} ({m['year']})" if m.get("year") else m["title"]
 
     async def calendar(self, start, end) -> list[dict]:
-        out = []
-        for m in await self.get("calendar", start=start.isoformat(), end=end.isoformat()):
+        out, (first, last) = [], own_days(start, end)
+        for m in await self.get("calendar", start=f"{first}T00:00:00Z", end=f"{last}T23:59:59Z"):
             for key, text in (("inCinemas", "In cinemas"), ("digitalRelease", "Digital release"),
                               ("physicalRelease", "Disc release")):
                 d = when(m.get(key))
-                if d and start <= d <= end:
+                if d and first <= d.date().isoformat() <= last:
                     out.append({"kind": "film", "title_id": m["id"], "title": m["title"], "detail": text,
                                 "date": m[key], "have": bool(m.get("hasFile"))})
         return out

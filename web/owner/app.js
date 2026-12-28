@@ -667,7 +667,8 @@ function finder(src, protocol) {
 }
 function programme(c) {
   const days = new Map(), today = new Date().toDateString();
-  for (const i of c.items) { const k = new Date(i.date).toDateString(); days.set(k, [...(days.get(k) ?? []), i]); }
+  // a film has a day and no time, and that day is the same everywhere
+  for (const i of c.items) { const k = new Date(i.kind === "film" ? i.date.slice(0, 10) + "T00:00" : i.date).toDateString(); days.set(k, [...(days.get(k) ?? []), i]); }
   const tomorrow = new Date(Date.now() + 864e5).toDateString();
   return [errors(c.errors), days.size ? h("dl.programme", {}, [...days].map(([k, items]) => [
     h("dt", { class: k === today ? "now" : "" }, k === today ? T("Today") : k === tomorrow ? T("Tomorrow") : date(k, { weekday: "long" }), h("span", {}, date(k, { day: "numeric", month: "long" }))),

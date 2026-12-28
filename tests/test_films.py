@@ -444,6 +444,31 @@ async def test_collections(w):
 
 
 @run
+async def test_calendar_goes_by_your_own_day(w):
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setenv("TZ", "Europe/Amsterdam")
+    time.tzset()
+    try:
+        id = await add(w, 11)
+        w.store.run("UPDATE films SET digital='2026-12-28', cinema='2026-11-18', disc=NULL WHERE id=?", id)
+        w.theirs.add(1, 12, "Copper Sky (2011)", digitalRelease="2026-12-28T00:00:00Z")
+        asked = []
+        monkeypatch.setattr(w.radarr, "get", lambda path, **kw: asked.append(kw) or real_list([*w.theirs.movies.values()]))
+        for now, there in (("2026-12-20T12:00", False), ("2026-12-21T12:00", True), ("2026-12-27T00:19", True), ("2026-12-28T00:19", True), ("2026-12-28T22:59", True), ("2026-12-28T23:01", False)):
+            start = datetime.fromisoformat(now + "+00:00")
+            for who in (w.e, w.radarr):
+                assert [(x["detail"], x["date"][:10]) for x in await who.calendar(start, start + timedelta(days=7))] == [("Digital release", "2026-12-28")] * there, (now, who)
+        assert asked[3] == {"start": "2026-12-28T00:00:00Z", "end": "2027-01-04T23:59:59Z"}
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+async def real_list(rows):
+    return rows
+
+
+@run
 async def test_next_to_radarr(w):
     """Switched on without a copy: Radarr goes on with its own films, until its list is copied later."""
     w.theirs.add(1, 12, "Copper Sky (2011)", "x")
