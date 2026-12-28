@@ -19,7 +19,7 @@ from ..moving import Mover
 from ..posters import Posters
 from ..searches import Kept, News, Reuse, Searches, found_earlier, started_by, twice
 from ..store import Store
-from . import align, choose, files, hints, lines, names, subs, tracks
+from . import align, choose, files, hints, lines, names, numbering, subs, tracks
 from .guide import Guide, number_scene
 
 SCHEMA = """
@@ -1531,15 +1531,9 @@ class BuiltinSeries(Library):
         return len(lost)
 
     def compare_numbers(self, id: int, theirs: list[dict]) -> str:
-        """TVmaze and TheTVDB sometimes divide seasons differently. Then ours can't be trusted for this series."""
-        ours = {(e["season"], e["number"]): e["date"] for e in self.parts(id) if e["season"]}
-        wrong = checked = 0
-        for e in theirs:
-            key, day = (e["seasonNumber"], e["episodeNumber"]), e.get("airDate")
-            if key[0] and day and day < time.strftime("%Y-%m-%d"):
-                checked += 1
-                mine = ours.get(key)
-                wrong += not mine or abs((datetime.fromisoformat(mine) - datetime.fromisoformat(day)).days) > 3
-        if checked and wrong > max(2, checked * .05):
+        """TVmaze and TheTVDB sometimes divide seasons or order episodes differently. Then ours can't be trusted for this series."""
+        rows = [{"season": e["seasonNumber"], "number": e["episodeNumber"], "title": e.get("title"), "date": e.get("airDate")} for e in theirs]
+        wrong, checked = numbering.compare(self.parts(id), rows, time.strftime("%Y-%m-%d"))
+        if wrong:
             return f"Numbering differs from Sonarr's for {wrong} of {checked} episodes, so Thuisbios doesn't follow it. Leave this one to Sonarr."
         return ""
