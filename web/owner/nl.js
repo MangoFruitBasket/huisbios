@@ -14,7 +14,7 @@ export const PAGE = {
   "Create account": "Account maken", "Log in": "Inloggen", "Log out": "Uitloggen", "Log out ({})": "Uitloggen ({})", "Create your owner account. You'll connect your apps next.": "Maak je eigen beheerdersaccount. Daarna verbind je je apps.",
   "Password (at least 10 characters)": "Wachtwoord (minstens 10 tekens)", "Use another account": "Een ander account gebruiken", "Name": "Naam", "Password": "Wachtwoord",
   "Search for a film or series to add": "Zoek een film of serie om toe te voegen", "Main": "Hoofdmenu", "More": "Meer", "Loading": "Laden", "Cancel": "Annuleren", "Close": "Sluiten",
-  "Search": "Zoeken", "Open Settings": "Instellingen openen", "Remove": "Verwijderen", "Edit": "Wijzigen", "Open": "Openen", "Saved": "Opgeslagen", "None": "Geen", "All": "Alles",
+  "Search": "Zoeken", "Searching": "Bezig met zoeken", "Open Settings": "Instellingen openen", "Remove": "Verwijderen", "Edit": "Wijzigen", "Open": "Openen", "Saved": "Opgeslagen", "None": "Geen", "All": "Alles",
   // home
   "Connect your apps": "Verbind je apps", "Add Sonarr, Radarr, Prowlarr, NZBGet and Bazarr. You need their address and API key.": "Voeg Sonarr, Radarr, Prowlarr, NZBGet en Bazarr toe. Je hebt hun adres en API-sleutel nodig.",
   "This week": "Deze week", "See all requests": "Alle aanvragen bekijken", "Paused": "Gepauzeerd", "Nothing is downloading.": "Er wordt niets gedownload.", "Server": "Server",
@@ -23,7 +23,7 @@ export const PAGE = {
   // library
   "Filter by title": "Filter op titel", "Status": "Status", "Any status": "Elke status", "Order": "Volgorde", "By title": "Op titel", "Newest first": "Nieuwste eerst", "Largest first": "Grootste eerst", "Smallest first": "Kleinste eerst",
   "No titles match these filters.": "Geen titels gevonden met deze filters.", "Nothing here yet. Search above to add something.": "Hier staat nog niets. Zoek hierboven iets om toe te voegen.",
-  "Show more ({} left)": "Meer tonen (nog {})", "Results for “{}”": "Resultaten voor “{}”", "Nothing found.": "Niets gevonden.",
+  "Show more ({} left)": "Meer tonen (nog {})", "Nothing found.": "Niets gevonden.",
   "Season {}": "Seizoen {}", "{} season {}": "{} seizoen {}", "Specials": "Specials", ", not followed": ", niet gevolgd", "Stop following": "Niet meer volgen", "Follow and search": "Volgen en zoeken", "Manual search": "Handmatig zoeken",
   "Looking for subtitles": "Ondertitels zoeken", "No subtitles": "Geen ondertitels", "Built in: ": "Ingebouwd: ", "Separate file: ": "Los bestand: ", "Built-in subtitles can't be read from this file.": "Ingebouwde ondertitels zijn uit dit bestand niet te lezen.",
   "forced": "geforceerd", "SDH": "voor slechthorenden", "image": "als plaatje", "unknown language": "onbekende taal", "unknown language, “{}”": "onbekende taal, “{}”",

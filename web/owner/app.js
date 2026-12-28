@@ -76,13 +76,14 @@ function gate() {
     inApp && !me.setup && h("button.plain", { type: "button", onclick: leave }, T("Use another account")))));
 }
 function frame() {
-  const input = h("input", { type: "search", placeholder: T("Search for a film or series to add"), "aria-label": T("Search for a film or series to add"), autocomplete: "off" });
+  const input = h("input", { type: "search", placeholder: T("Search for a film or series to add"), "aria-label": T("Search for a film or series to add"), autocomplete: "off",
+    onclick: () => seek(), oninput: () => { const q = input.value; input.value = ""; seek(q); } });
   root.replaceChildren(h("header.mast", {}, logo(me.name),
-    h("form.top", { role: "search", onsubmit: e => { e.preventDefault(); const q = input.value.trim(); if (q) location.hash = "find/" + encodeURIComponent(q); } }, input),
+    h("form.top", { role: "search", onsubmit: e => { e.preventDefault(); seek(); } }, input),
     h("button.plain", { onclick: async () => { await leave(); } }, T("Log out"))),
   h(".frame", {},
     h("aside.side", {},
-      h("nav", { "aria-label": T("Main") }, Object.entries(PAGES).map(([k, v]) => [h("a", { href: "#" + k, class: EXTRA.includes(k) ? "extra" : "", onclick: () => input.value = "" }, h("span.word", {}, v, (k === "downloads" || k === "subtitles") && h("span.bulb", { hidden: true, role: "img", "aria-label": T("Busy") }))),
+      h("nav", { "aria-label": T("Main") }, Object.entries(PAGES).map(([k, v]) => [h("a", { href: "#" + k, class: EXTRA.includes(k) ? "extra" : "" }, h("span.word", {}, v, (k === "downloads" || k === "subtitles") && h("span.bulb", { hidden: true, role: "img", "aria-label": T("Busy") }))),
         k === "downloads" && Object.entries(BELOW).map(([p, l]) => h("a.sub.below", { href: "#" + p }, l)),
         k === "indexers" && Object.entries(NZB).map(([p, l]) => h("a.sub.extra", { href: "#indexers/" + p }, l))]),
         h("button.more", { "aria-expanded": "false", onclick: e => e.currentTarget.setAttribute("aria-expanded", String($(".side nav").classList.toggle("open"))) }, T("More")),
@@ -90,7 +91,7 @@ function frame() {
     h(".page", {},
       // a form that someone is filling in isn't drawn again
       h("main", { id: "main", oninput: e => e.target.form?.setAttribute("data-touched", ""), onsubmit: e => e.target.removeAttribute("data-touched") }))));
-  searched(); lights();
+  lights();
 }
 // On a phone, a light in the menu shows that something is being downloaded or gets subtitles
 let looking;
@@ -105,10 +106,45 @@ async function lights() {
   if ($(".side nav")) looking = setTimeout(lights, 8000);
 }
 const tabs = page => h("nav.tabs", { "aria-label": T("Downloads") }, Object.entries({ downloads: PAGES.downloads, ...BELOW }).map(([k, v]) => h("a", { href: "#" + k, "aria-current": k === page && "page" }, v)));
-// The search box says what the page shows: empty everywhere except with the results
-function searched() {
-  const [page, q] = location.hash.slice(1).split("/"), input = $(".top input");
-  if (input) input.value = page === "find" && q ? decodeURIComponent(q) : "";
+// Searching for something to add: over the page, with the results while you type
+let looks;
+function seek(typed = "") {
+  if (looks) return;
+  let turn = 0, timer, shown = "";
+  const input = h("input", { type: "search", value: typed, placeholder: T("Search for a film or series to add"), "aria-label": T("Search for a film or series to add"), autocomplete: "off", enterKeyHint: "search",
+    oninput: () => { clearTimeout(timer); timer = setTimeout(look, 350); } });
+  const out = h("div.found"), say = h("p.dim", { role: "status" });
+  async function look(again) {
+    clearTimeout(timer);
+    const q = input.value.trim();
+    if (q.length < 2) { turn++; shown = ""; say.textContent = ""; out.classList.remove("old"); return out.replaceChildren(); }
+    if (q === shown && again !== true) return;
+    const mine = ++turn;
+    shown = q; out.classList.add("old");          // what was found before stays, dimmed, until there is something newer
+    if (!out.children.length) say.textContent = T("Searching");
+    try {
+      const r = await api("GET", "search?q=" + encodeURIComponent(q));
+      if (mine !== turn) return;
+      // one list, the best known first; what a part of the search couldn't find stands above it
+      const all = Object.keys(KIND).flatMap(k => r[k].ok ? r[k].data : []).sort((a, b) => b.known - a.known), failed = Object.entries(KIND).filter(([k]) => !r[k].ok);
+      say.textContent = all.length || failed.length ? "" : T("Nothing found.");
+      out.replaceChildren(...failed.map(([k, label]) => h("p.note", {}, h("strong", {}, label + ": "), S(r[k].error))),
+        h(".posters", {}, all.map(t => h("button.film", { onclick: () => t.id ? title(t.kind, t.id) : t.app ? there(t) : add(t) }, kindOn(poster(t), t.kind), h("span.title", {}, t.title),
+          h("span.dim.small", {}, `${t.year ?? ""} `), t.app ? h("span.state", {}, T`Already in ${t.app}`) : t.state && stateOf(t.busy ? "downloading" : t.state)))));
+      out.classList.remove("old");
+      if (again !== true) d.scrollTop = 0;
+    } catch (e) {
+      if (mine !== turn) return;
+      shown = ""; say.textContent = ""; out.classList.remove("old"); lost(e);
+    }
+  }
+  document.activeElement?.blur();                 // otherwise closing puts you back in the search box, with the keyboard open
+  const d = modal(h("form.seek", { role: "search", onsubmit: e => { e.preventDefault(); look(); input.blur(); } }, input, h("button", { type: "button", onclick: () => d.close() }, T("Close"))), say, out);
+  d.classList.add("finder");
+  d.addEventListener("close", () => { clearTimeout(timer); turn++; looks = null; });
+  looks = () => look(true);
+  input.focus();
+  look();
 }
 async function count() {
   const { n } = await api("GET", "pending").catch(() => ({ n: 0 }));
@@ -117,6 +153,7 @@ async function count() {
 }
 async function show() {
   if (!$("#main")) return;
+  looks?.();                                      // something was added from the results
   clearInterval(poll);
   const mine = ++turn, [page, arg] = (location.hash.slice(1) || "home").split("/");
   const here = page === "indexers" ? "#indexers/" + (NZB[arg] ? arg : "torrent") : page === "series" || page === "films" ? "#settings" : "#" + page;
@@ -188,14 +225,6 @@ const views = {
     (async () => { await ask(); do { await new Promise(r => setTimeout(r, 4000)); if (!document.hidden && grid.isConnected) await ask(); } while (grid.isConnected); })();
     return [h(".row.apart.kinds", {}, h("h1", {}, T("Library")), h(".row", {}, Object.entries(KIND).map(([k, v]) => h("button", { class: k === libKind ? "chosen" : "", "aria-pressed": String(k === libKind), onclick: () => { libKind = k; location.hash === "#library" ? show() : location.hash = "library"; } }, v)))),
       h("section", {}, h(".row.filters", {}, name, state, sort)), h("section", {}, grid)];
-  },
-  async find(q) {
-    const r = await api("GET", "search?q=" + encodeURIComponent(q));
-    // one list, the best known first; what a part of the search couldn't find stands above it
-    const all = Object.keys(KIND).flatMap(k => r[k].ok ? r[k].data : []).sort((a, b) => b.known - a.known), failed = Object.entries(KIND).filter(([k]) => !r[k].ok);
-    return [h("h1", {}, T`Results for “${q}”`), h("section", {}, failed.map(([k, label]) => h("p.note", {}, h("strong", {}, label + ": "), S(r[k].error))),
-      all.length ? h(".posters", {}, all.map(t => h("button.film", { onclick: () => t.id ? title(t.kind, t.id) : t.app ? there(t) : add(t) }, kindOn(poster(t), t.kind), h("span.title", {}, t.title),
-        h("span.dim.small", {}, `${t.year ?? ""} `), t.app ? h("span.state", {}, T`Already in ${t.app}`) : t.state && stateOf(t.busy ? "downloading" : t.state)))) : failed.length < 2 && h("p.dim", {}, T("Nothing found.")))];
   },
   async missing() {
     const m = await api("GET", "missing");
@@ -1221,5 +1250,5 @@ async function connection(c) {
     } }, Object.entries(f).map(([k, i]) => h("label", {}, { url: T("Address"), api_key: T("API key"), username: T("Username"), password: T("Password") }[k], i)), place?.fields.map((x, i) => (x.firstChild.data = i ? T("Default folder") : T("Default quality"), x)),
       h(".row", {}, go, on && h("button.plain", { type: "button", onclick: () => sure(T`Disconnect ${eng.label}?`, T`${eng.label} itself keeps running and nothing in it changes.`, T("Disconnect"), async () => { await api("DELETE", "connections/" + c.role); show(); }) }, T("Disconnect")))));
 }
-addEventListener("hashchange", () => { document.querySelectorAll("dialog").forEach(d => d.close()); browser = {}; show(); searched(); });
+addEventListener("hashchange", () => { document.querySelectorAll("dialog").forEach(d => d.close()); browser = {}; show(); });
 shell(); start();
