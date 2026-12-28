@@ -457,7 +457,18 @@ class Subtitles:
         saved, release = self.sites.saved(), self.borrow.setup()
         saved |= {RELEASE: {}} if release["on"] else {}
         return {"most": release["most"], "loans": self.borrow.list(), "sites": [{"id": k, "label": v, "on": k in saved, "username": saved.get(k, {}).get("username", ""), "allowed": saved.get(k, {}).get("allowed", 0), **self.count(k), "bad": self.store.one("SELECT COUNT(*) n FROM subtitle_bad WHERE found LIKE ?", k + ":%")["n"], "resting": k in saved and self.sites.rest.get(k, 0) > time.time()} for k in self.sites.order() for v in [LABELS[k]]],
-                "automatic": self.automatic(), "waiting": self.store.one("SELECT COUNT(*) n FROM subtitle_hunts WHERE next<?", NEVER)["n"], "without": self.without(), "bad": self.reported(), **self.now()}
+                "automatic": self.automatic(), "waiting": self.store.one("SELECT COUNT(*) n FROM subtitle_hunts WHERE next<?", NEVER)["n"], "planned": self.planned(), "without": self.without(), "bad": self.reported(), **self.now()}
+
+    def planned(self) -> list[dict]:
+        """What is looked for again, and when. What goes on right now isn't in it."""
+        saved, busy = self.sites.saved(), {(j.kind, i) for j in self.jobs if j.running for i in j.items}
+        rest = 0 if self.sites.awake() else min((self.sites.rest[k] for k in saved), default=0)        # until then no site gives anything
+        rows = self.store.all("SELECT h.*, COALESCE(s.title || printf(' S%02dE%02d', e.season, e.number), f.title) label FROM subtitle_hunts h LEFT JOIN episodes e ON h.kind='series' AND e.id=h.item LEFT JOIN series s ON s.id=e.series_id "
+                              "LEFT JOIN films f ON h.kind='film' AND f.id=h.item WHERE h.next<? ORDER BY h.next, label", NEVER) if saved else []
+        return [{"label": r["label"], "next": max(r["next"], rest), "check": r["tries"] + 1, "of": len(AGAIN) + 1} for r in rows if r["label"] and (r["kind"], r["item"]) not in busy and not self.borrow.under_way(r["kind"], r["item"])]
+
+    def working(self) -> bool:
+        return any(j.running for j in self.jobs) or bool(self.borrow.list())
 
     def without(self) -> list[str]:
         """What stayed without Dutch subtitles after the last try."""

@@ -6,8 +6,9 @@ const KIND = { series: T("Series"), film: T("Films") };
 const STATE = { available: T("Complete"), partial: T("Partly there"), downloading: T("Downloading"), wanted: T("Missing"), unreleased: T("Not released yet"),
   pending: T("Waiting for you"), approved: T("Approved"), declined: T("Declined"), removed: T("Removed from library") };
 const SCOPE = { all: T("All seasons"), first: T("First season"), last: T("Latest season"), future: T("Only new episodes") };
-const PAGES = { home: T("Home"), library: T("Library"), missing: T("Missing"), downloads: T("Downloads"), torrents: T("Torrents"), nzb: T("NZB"), requests: T("Requests"), indexers: T("Indexers"), settings: T("Settings") };
-const TITLES = { ...PAGES, series: T("Series without Sonarr"), films: T("Films without Radarr") };
+const PAGES = { home: T("Home"), library: T("Library"), missing: T("Missing"), downloads: T("Downloads"), subtitles: T("Subtitles"), requests: T("Requests"), indexers: T("Indexers"), settings: T("Settings") };
+const BELOW = { torrents: T("Torrents"), nzb: T("NZB") };          // pages under Downloads: in the menu on a computer, buttons at the top on a phone
+const TITLES = { ...PAGES, ...BELOW, series: T("Series without Sonarr"), films: T("Films without Radarr") };
 const START = { digital: T("From digital release"), cinema: T("From cinema release"), now: T("Right away") };
 const EDITION = { "": T("No preference"), extended: T("Extended version"), director: T("Director's cut"), imax: "IMAX", theatrical: T("Normal cinema version") };
 const FILM_DATE = { cinema: T("In cinemas"), digital: T("Digital release"), disc: T("Disc release") };
@@ -80,15 +81,29 @@ function frame() {
     h("button.plain", { onclick: async () => { await leave(); } }, T("Log out"))),
   h(".frame", {},
     h("aside.side", {},
-      h("nav", { "aria-label": T("Main") }, Object.entries(PAGES).map(([k, v]) => [h("a", { href: "#" + k, class: EXTRA.includes(k) ? "extra" : "", onclick: () => input.value = "" }, v),
+      h("nav", { "aria-label": T("Main") }, Object.entries(PAGES).map(([k, v]) => [h("a", { href: "#" + k, class: EXTRA.includes(k) ? "extra" : "", onclick: () => input.value = "" }, h("span.word", {}, v, (k === "downloads" || k === "subtitles") && h("span.bulb", { hidden: true, role: "img", "aria-label": T("Busy") }))),
+        k === "downloads" && Object.entries(BELOW).map(([p, l]) => h("a.sub.below", { href: "#" + p }, l)),
         k === "indexers" && Object.entries(NZB).map(([p, l]) => h("a.sub.extra", { href: "#indexers/" + p }, l))]),
         h("button.more", { "aria-expanded": "false", onclick: e => e.currentTarget.setAttribute("aria-expanded", String($(".side nav").classList.toggle("open"))) }, T("More")),
         me.version && h("p.version", {}, T`Version ${me.version}`))),
     h(".page", {},
       // a form that someone is filling in isn't drawn again
       h("main", { id: "main", oninput: e => e.target.form?.setAttribute("data-touched", ""), onsubmit: e => e.target.removeAttribute("data-touched") }))));
-  searched();
+  searched(); lights();
 }
+// On a phone, a light in the menu shows that something is being downloaded or gets subtitles
+let looking;
+async function lights() {
+  if (!document.hidden && matchMedia("(max-width: 52rem)").matches) {
+    try {
+      const now = await api("GET", "activity");
+      for (const [k, on] of Object.entries(now)) { const x = $(`.side a[href="#${k}"] .bulb`); if (x && on != null) x.hidden = !on; }
+    } catch { /* the next time then */ }
+  }
+  clearTimeout(looking);
+  if ($(".side nav")) looking = setTimeout(lights, 8000);
+}
+const tabs = page => h("nav.tabs", { "aria-label": T("Downloads") }, Object.entries({ downloads: PAGES.downloads, ...BELOW }).map(([k, v]) => h("a", { href: "#" + k, "aria-current": k === page && "page" }, v)));
 // The search box says what the page shows: empty everywhere except with the results
 function searched() {
   const [page, q] = location.hash.slice(1).split("/"), input = $(".top input");
@@ -105,6 +120,7 @@ async function show() {
   const mine = ++turn, [page, arg] = (location.hash.slice(1) || "home").split("/");
   const here = page === "indexers" ? "#indexers/" + (NZB[arg] ? arg : "torrent") : page === "series" || page === "films" ? "#settings" : "#" + page;
   for (const a of document.querySelectorAll("nav a")) a.hash === here ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
+  $('.side a[href="#downloads"]').classList.toggle("within", page in BELOW);
   $(".side nav").classList.remove("open"); $(".more").setAttribute("aria-expanded", "false"); $(".more").classList.toggle("chosen", EXTRA.includes(here.slice(1).split("/")[0]));
   count();
   const fresh = async first => {
@@ -191,11 +207,11 @@ const views = {
         i.languages.map(l => h("button", { onclick: act(() => api("POST", "subtitles", { kind: i.kind, id: i.id, series_id: i.series_id, code: l.code, forced: l.forced, hi: l.hi }), T`Bazarr searched for ${S(l.name)} subtitles.`) }, T`Search ${S(l.name)}${l.forced ? T(" (forced)") : l.hi ? T(" (HI)") : ""}`))))];
   },
   async downloads() {
-    const [d, past, subs] = await Promise.all([api("GET", "downloads"), api("GET", "downloads/history").catch(() => []), api("GET", "subtitles").catch(() => null)]), s = d.status;
+    const [d, past] = await Promise.all([api("GET", "downloads"), api("GET", "downloads/history").catch(() => [])]), s = d.status;
     const act2 = (path, body) => act(async () => { await api("POST", path, body); show(); });
     const speeds = [0, 5, 10, 25, 50, 100], now = s && s.limit != null ? s.limit / 1024 : s ? null : 0;
     if (now != null && !speeds.includes(now)) speeds.push(now);
-    return [h(".row.apart", {}, h("h1", {}, T("Downloads")), s && h(".row", {},
+    return [tabs("downloads"), h(".row.apart", {}, h("h1", {}, T("Downloads")), s && h(".row", {},
         h("label.tick", {}, T("Limit"), h("select", { onchange: async e => { try { await api("POST", "downloads/limit", { kb: Math.round(e.target.value * 1024) }); toast(T("Limit changed.")); } catch (x) { lost(x); } e.target.blur(); } },
           now == null && h("option", { value: "", selected: true, disabled: true }, T("Different")), speeds.sort((a, b) => a - b).map(v => h("option", { value: v, selected: v === now }, v ? T`${+v.toFixed(1)} MB/s` : T("None"))))),
         h("button.main", { onclick: act2(s.paused ? "downloads/resume" : "downloads/pause") }, s.paused ? T("Resume all") : T("Pause all")),
@@ -203,13 +219,49 @@ const views = {
       h("section", {}, !d.ok && (d.connected || !s) && h("p.note", {}, S(d.error)), errors(d.errors), s && h("p.dim.num", {}, s.paused ? T`Paused, ${size(s.left)} to go` : T`${pace(s.speed)}, ${size(s.left)} to go`),
         s?.downloaders > 1 && s.limit !== 0 && h("p.dim.small", {}, T("The limit counts for each downloader separately.")),
         d.rows.length ? h("ul.list", {}, d.rows.map(r => download(r, true))) : h("p.dim", {}, T("The queue is empty."))),
-      subs?.jobs.length > 0 && h("section", {}, h("h2", {}, T("Subtitles")), h("p.dim", {}, T("After a download is filed, the search for subtitles shows here.")), subs.jobs.slice(0, 8).map(hunt)),
       past.length > 0 && h("section", {}, h("h2", {}, T("Finished")), h("ul.list", {}, past.map(p => h("li", {}, h(".grow", {}, p.name, h("p.small", { class: p.ok ? "dim" : "bad" }, p.ok ? date(p.date) : T`Failed (${(p.status.split("/")[1] ?? p.status).toLowerCase()}), ${date(p.date)}`)), h("span.num.dim", {}, size(p.size))))))];
+  },
+  // Draws itself again in parts, so that what you opened or looked back at stays
+  async subtitles() {
+    const busy = h("div"), planned = h("div"), log = h("div"), past = new Map(), drawn = new Map();
+    const draw = (box, from, make) => {
+      const text = JSON.stringify(from);
+      if (drawn.get(box) === text) return;
+      drawn.set(box, text);
+      const open = new Set([...box.querySelectorAll("details[open]")].map(x => x.dataset.key));
+      box.replaceChildren(...[make()].flat(9).filter(Boolean));
+      box.querySelectorAll("details").forEach(x => { x.open = open.has(x.dataset.key); });
+    };
+    const list = () => { const rows = [...past.values()].sort((a, b) => b.number - a.number); draw(log, rows, () => rows.length ? rows.map(hunt) : h("p.dim", {}, T("Nothing yet."))); };
+    const check = x => h("li", {}, h(".grow", {}, h("strong", {}, x.label), h("p.dim.small.num", {}, T`Check ${x.check} of ${x.of}`)),
+      h(".when.small", {}, x.next * 1000 <= Date.now() ? T("Soon") : [h("p.num", {}, moment(x.next)), h("p.dim.num", {}, ahead(x.next))]));
+    const fill = async () => {
+      const s = await api("GET", "subtitles"), running = s.jobs.filter(j => j.running), auto = s.automatic.film || s.automatic.series;
+      s.jobs.forEach(j => j.running || past.set(j.number, j));
+      draw(busy, [running, s.loans], () => running.length || s.loans.length ? [running.map(hunt), s.loans.length > 0 && h("ul.list", {}, s.loans.map(loan))] : h("p.dim", {}, T("No subtitles are being searched right now.")));
+      draw(planned, [s.planned, s.without, auto, Math.floor(Date.now() / 60000)], () => [
+        s.planned.length ? h("ul.list", {}, s.planned.slice(0, 20).map(check)) : h("p.dim", {}, auto ? T("No checks are planned.") : T("Thuisbios doesn't look for subtitles by itself now. You turn that on in the settings.")),
+        s.planned.length > 20 && h("details", { "data-key": "rest" }, h("summary", {}, T`Show ${s.planned.length - 20} more`), h("ul.list", {}, s.planned.slice(20).map(check))),
+        s.without.length > 0 && h("details", { "data-key": "without" }, h("summary", {}, T`${s.without.length} without Dutch subtitles after the last try`), h("ul.list", {}, s.without.map(x => h("li", {}, x))))]);
+      list();
+      return s;
+    };
+    const first = await fill();
+    const more = h("button", { onclick: act(async () => {
+      const rows = await api("GET", "subtitles/history?before=" + Math.min(...past.keys()));
+      rows.forEach(j => past.set(j.number, j)); list();
+      if (rows.length < 50) more.replaceWith(h("p.dim.small", {}, T("There is nothing older.")));
+    }) }, T("Show older searches"));
+    (async () => { do { await new Promise(r => setTimeout(r, 3000)); if (!document.hidden && log.isConnected) await fill().catch(() => {}); } while (log.isConnected); })();
+    return [h(".row.apart", {}, h("h1", {}, T("Subtitles")), h("button", { onclick: () => location.hash = "settings/subtitles" }, T("Settings"))),
+      h("section", {}, h("h2", {}, T("Busy now")), busy),
+      h("section", {}, h("h2", {}, T("Planned checks")), h("p.dim", {}, T("When nothing was found for a new download, Thuisbios looks again after 6 hours, and after 1, 3, 7, 14 and 30 days.")), planned),
+      h("section", {}, h("h2", {}, T("What happened")), log, first.jobs.length >= 20 && h(".row", {}, more))];
   },
   async torrents() {
     const vpn = await api("GET", "vpn"), on = vpn.state === "on";
     const [src, list] = await Promise.all([sources ??= api("GET", "browse/sources"), on ? api("GET", "torrents").catch(e => ({ error: e.message })) : null]);
-    const out = [h(".row.apart", {}, h("h1", {}, T("Torrents")), on && h(".row", {}, h("button", { onclick: () => location.hash = "settings/torrents" }, T("Limits")), h("button.main", { onclick: () => newTorrent() }, T("Add torrent")))),
+    const out = [tabs("torrents"), h(".row.apart", {}, h("h1", {}, T("Torrents")), on && h(".row", {}, h("button", { onclick: () => location.hash = "settings/torrents" }, T("Limits")), h("button.main", { onclick: () => newTorrent() }, T("Add torrent")))),
       h("section", {}, vpnBox(vpn))];
     if (on) out.push(h("section", {}, h("h2", {}, T("Your torrents")), list.error ? h("p.note", {}, list.error) : [
       h("p.dim.num", {}, T`${pace(list.status.down)} down, ${pace(list.status.up)} up`, list.slow_until && [". ", h("a", { href: "#settings/torrents" }, T`Slower until ${list.slow_until}`)]),
@@ -223,7 +275,7 @@ const views = {
     const [src, d] = await Promise.all([sources ??= api("GET", "browse/sources"), api("GET", "nzb")]), s = d.status, ready = s.servers.length > 0;
     const set = body => act(async () => { await api("PUT", "nzb/settings", body); show(); });
     browser.usenet ??= finder(src, "usenet");
-    return [h(".row.apart", {}, h("h1", {}, T("NZB")), ready && h(".row", {}, h("button", { onclick: () => nzbLimits(s) }, T("Limits")), h("button", { onclick: set({ paused: !s.paused }) }, s.paused ? T("Resume all") : T("Pause all")), h("button.main", { onclick: () => newNzb() }, T("Add NZB")))),
+    return [tabs("nzb"), h(".row.apart", {}, h("h1", {}, T("NZB")), ready && h(".row", {}, h("button", { onclick: () => nzbLimits(s) }, T("Limits")), h("button", { onclick: set({ paused: !s.paused }) }, s.paused ? T("Resume all") : T("Pause all")), h("button.main", { onclick: () => newNzb() }, T("Add NZB")))),
       !ready ? h("section.empty", {}, h("h2", {}, T("Add your Usenet provider")), h("p", {}, T("Downloads always use SSL, with a checked certificate.")), h("button.main", { onclick: () => editServer() }, T("Add provider"))) : h("section", {},
         s.problem && h("p.note", {}, S(s.problem)), s.servers.filter(x => x.problem).map(x => h("p.note", {}, `${x.host}: ${S(x.problem)}`)),
         h("p.dim.num", {}, s.paused ? T`Paused, ${size(s.left)} to go` : T`${pace(s.speed)}, ${size(s.left)} to go, ${size(s.free)} free`),
@@ -399,14 +451,12 @@ const parts = {
       try { await api("PUT", "subtitles/automatic/" + kind, { on: e.target.checked }); toast(e.target.checked ? T("New downloads get subtitles from now on.") : T("Thuisbios no longer looks by itself.")); } catch (x) { lost(x); e.target.checked = !e.target.checked; } } }), text);
     return [heading("subtitles"),
       h("section", {}, h("h2", {}, T("Look by itself")), h("p.dim", {}, T("After each new download, Thuisbios checks which subtitles there are. Without English ones it finds those first, and then Dutch ones with the timing of the English. What you already have stays as it is.")),
-        box("film", T("For new films")), box("series", T("For new episodes")), !any && h("p.dim.small", {}, T("Connect a site below first.")),
-        s.waiting > 0 && h("p.small", {}, T`Still looking for ${s.waiting}. Thuisbios tries again after 6 hours, and after 1, 3, 7, 14 and 30 days.`),
-        s.without.length > 0 && h("details", {}, h("summary", {}, T`${s.without.length} without Dutch subtitles after the last try`), h("ul.list", {}, s.without.map(x => h("li", {}, x))))),
+        box("film", T("For new films")), box("series", T("For new episodes")), !any && h("p.dim.small", {}, T("Connect a site below first."))),
+      h("section", {}, h(".row.apart", {}, h("h2", {}, T("Searches")), h("button", { onclick: () => location.hash = "subtitles" }, T("Open"))), h("p.dim", {}, T("What is being searched, what is planned and what happened is on the Subtitles page."))),
       h("section", {}, h("h2", {}, T("Subtitle sites")), h("p.dim", {}, T("Thuisbios asks them in this order, and only goes on when the first has nothing that fits. When one has reached its limit for the day, it uses the next one and lets the rest wait in line.")), s.sites.map((x, i) => (x.id === "release" ? otherRelease : subtitleSite)(x, i > 0 && s.sites, s))),
       s.bad.length > 0 && h("section", {}, h("h2", {}, T("Bad subtitles")), h("ul.list", {}, s.bad.map(x => h("li", {}, h(".grow", {}, h("strong", {}, `${x.label}, ${x.language ? LANGUAGE.of(x.language) : T("unknown language")}`), h("p.small", {}, REASON[x.reason]),
         h("p.dim.small.file", {}, x.built_in ? T("Built into the video") : [x.site || T("Not found by Thuisbios"), x.name || x.file.split("/").pop()].join(": ")), h("p.dim.small.file", {}, T`Video: ${x.release}`), h("p.small.file", {}, x.instead ? T`Replaced by ${x.instead}` : x.result ? S(x.result) : T("Nothing in its place yet.")),
-        h("p.dim.small.num", {}, date(x.created * 1000, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))), h("button", { onclick: act(async () => { await api("DELETE", "subtitles/bad/" + x.id); show(); }, T("Counts again.")) }, x.built_in ? T("Not bad after all") : T("Put back")))))),
-      s.jobs.length > 0 && h("section", {}, h("h2", {}, T("What happened")), s.jobs.map(hunt), older(s.jobs.at(-1).number))];
+        h("p.dim.small.num", {}, date(x.created * 1000, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))), h("button", { onclick: act(async () => { await api("DELETE", "subtitles/bad/" + x.id); show(); }, T("Counts again.")) }, x.built_in ? T("Not bad after all") : T("Put back"))))))];
   },
   async torrents() {
     const s = await api("GET", "torrents/settings"), l = s.limits;
@@ -883,6 +933,7 @@ async function previewSeason(id, season, name) {
 }
 // When something was last searched for, what that came to, and what comes next
 const moment = t => date(t * 1000, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", ...(new Date(t * 1000).getFullYear() !== new Date().getFullYear() && { year: "numeric" }) });
+const ahead = t => { const m = Math.max(1, Math.round((t * 1000 - Date.now()) / 60000)), f = new Intl.RelativeTimeFormat(locale); return m < 60 ? f.format(m, "minute") : m < 36 * 60 ? f.format(Math.round(m / 60), "hour") : f.format(Math.round(m / 1440), "day"); };
 const HOW = { itself: T("By itself"), asked: T("By hand"), list: T("Manual search"), news: T("From the newest uploads") };
 const outcome = r => r.state === "taken" ? T`Chosen: ${r.release}` : r.state === "trial" ? T`Would have been chosen: ${r.release}` : !r.found ? r.errors.length ? T("The indexers couldn't be asked.") : T("No releases found.")
   : r.state === "later" ? T("A suitable release was found, but the downloader didn't take it.") : r.fits ? T`${one(r.found, "release")} found, ${r.fits} suitable.` : T`${one(r.found, "release")} found, none suitable.`;
@@ -1099,13 +1150,15 @@ function playerForm(p) {
       h(".row", {}, go, p.on && h("button.plain", { type: "button", onclick: () => sure(T`Disconnect ${p.label}?`, T`${p.label} itself keeps running and nothing in it changes.`, T("Disconnect"), async () => { await api("DELETE", "players/" + p.id); show(); }) }, T("Disconnect")))));
 }
 const askFirst = (p, all) => all && h(".row", {}, h("button", { onclick: act(async () => { await api("PUT", "subtitles/order", { order: [p.id, ...all.map(x => x.id).filter(x => x !== p.id)] }); show(); }, T("Order saved.")) }, p.id === "release" ? T("Ask this first") : T`Ask ${p.label} first`));
+// A release that is being downloaded for its subtitles
+const loan = x => h("li", {}, h(".grow", {}, h("strong", {}, x.label), h("p.dim.small", {}, SEEKING.loan), h("p.small.file", {}, x.release)), h("span.small.num", {}, `${x.size ? Math.min(100, Math.floor(100 * x.done / x.size)) : 0}%`));
 // The third source: only the subtitles out of another release of the same film or episode
 function otherRelease(p, all, s) {
   const most = h("input", { type: "number", required: true, min: .1, max: 200, step: "any", value: s.most });
   return h(".conn", {}, h(".row.apart", {}, h("h3", {}, T("Another release")), h("span", { class: p.on ? "good" : "dim" }, p.on ? T("On") : T("Off"))), askFirst(p, all),
     h("p.dim.small", {}, T("Downloads another release that is known to have Dutch subtitles, takes only those and gives them the timing of your video. Your own video stays. An NZB download is deleted right after, a torrent when it has been shared.")),
     p.total > 0 && h("p.small.num", {}, T`Downloaded today: ${p.today}. In total: ${p.total}.`),
-    s.loans.length > 0 && h("ul.list", {}, s.loans.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.label), h("p.small.file", {}, x.release)), h("span.small.num", {}, `${x.size ? Math.min(100, Math.floor(100 * x.done / x.size)) : 0}%`)))),
+    s.loans.length > 0 && h("ul.list", {}, s.loans.map(loan)),
     h("label.tick", {}, h("input", { type: "checkbox", checked: p.on, onchange: async e => { try { await api("PUT", "subtitles/release", { on: e.target.checked }); show(); } catch (x) { lost(x); } } }), T("Use other releases")),
     h("form", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "subtitles/release", { most: +most.value }); toast(T("Limits saved.")); } catch (x) { lost(x); } } }, h("label", {}, T("At most this many GB"), most), h(".row", {}, h("button", {}, T("Save limits")))));
 }
@@ -1131,26 +1184,12 @@ function hunt(j) {
   const when = j.running ? j.rows.length ? j.of > 1 ? T`Busy with ${j.rows.length} of ${j.of}` : T("Busy") : T("Waiting for its turn") : date(j.ended * 1000, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   const steps = r => h("ol.steps.small", {}, r.steps.map(x => h("li", {}, S(x))));
   return h(".hunt", {}, h(".row.apart", {}, h("strong", {}, j.label), h("span.dim.small.num", {}, [j.automatic ? T("By itself") : T("By hand"), when].join(", "))),
-    h("ul.list", {}, j.rows.map(r => h("li", {}, h(".grow", {}, j.of > 1 && h("strong.small", {}, r.label), r.state === "running" ? steps(r) : [h("p.small", { class: r.state }, S(r.result)), h("details.small", {}, h("summary", {}, T("Show each step")), steps(r))])))));
-}
-// Further back in the history, fifty at a time
-function older(before) {
-  const box = h("div"), more = h("button", { onclick: async () => {
-    more.disabled = true;
-    try {
-      const rows = await api("GET", "subtitles/history?before=" + before);
-      box.append(...rows.map(hunt));
-      if (rows.length) before = rows.at(-1).number;
-      if (rows.length < 50) more.replaceWith(h("p.dim.small", {}, T("There is nothing older.")));
-    } catch (x) { lost(x); }
-    more.disabled = false;
-  } }, T("Show older searches"));
-  return h("div", {}, box, h(".row", {}, more));
+    h("ul.list", {}, j.rows.map((r, i) => h("li", {}, h(".grow", {}, j.of > 1 && h("strong.small", {}, r.label), r.state === "running" ? steps(r) : [h("p.small", { class: r.state }, S(r.result)), h("details.small", { "data-key": `${j.number}/${i}` }, h("summary", {}, T("Show each step")), steps(r))])))));
 }
 // Looks for subtitles while you watch. It goes on when you close this
 async function findSubtitles(kind, id, body, name, done, bad = "") {
   const box = h("div", { "aria-live": "polite" }, h("p.dim", {}, T("Starting"))), fresh = h(".stack");
-  const d = modal(h(".stack", {}, h("h2", {}, body.timing ? T("Align again") : T("Subtitle search")), h("p", {}, name), box, body.timing && fresh, h("p.dim.small", {}, T("You can close this. The search goes on, and Downloads shows how it is going.")), h(".row", {}, h("button", { onclick: () => d.close() }, T("Close")))));
+  const d = modal(h(".stack", {}, h("h2", {}, body.timing ? T("Align again") : T("Subtitle search")), h("p", {}, name), box, body.timing && fresh, h("p.dim.small", {}, T("You can close this. The search goes on, and Subtitles shows how it is going.")), h(".row", {}, h("button", { onclick: () => d.close() }, T("Close")))));
   try {
     const { searching = true } = await api("POST", `library/${kind}/${id}/subtitles${bad}`, body) ?? {};
     if (!searching) box.replaceChildren(h("p", {}, T("Reported. Thuisbios only looks for another one in Dutch or English, and when a subtitle site is connected.")));

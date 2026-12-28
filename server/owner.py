@@ -377,6 +377,15 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     async def pending():
         return store.one("SELECT COUNT(*) n FROM requests WHERE status='pending'")
 
+    @app.get("/api/activity", dependencies=[me])
+    async def activity():
+        """For the lights in the menu. Nothing about downloads when an app takes too long to answer."""
+        try:
+            downloads = await asyncio.wait_for(hub.downloading(), 6)
+        except TimeoutError:
+            downloads = None
+        return {"downloads": downloads, "subtitles": subtitles.working()}
+
     # library
     @app.get("/api/library/{kind}", dependencies=[me])
     async def library(kind: Kind):

@@ -278,10 +278,15 @@ async def test_by_itself_after_a_download(w):
     hunt = lambda: w.store.one("SELECT * FROM subtitle_hunts")
     job = w.s.now()["jobs"][0]
     assert job["automatic"] and job["rows"][0]["result"] == "No Dutch subtitles found yet." and hunt()["tries"] == 1 and AGAIN[0] - 60 < hunt()["next"] - time.time() <= AGAIN[0]
+    assert w.s.public()["planned"] == [{"label": "Paper Harbour", "next": hunt()["next"], "check": 2, "of": 7}] and not w.s.working()
+    w.s.sites.rest = {k: time.time() + 9 * 3600 for k in w.s.sites.saved()}         # no site gives anything before that
+    assert w.s.planned()[0]["next"] == min(w.s.sites.rest.values())
+    w.s.sites.rest = {}
 
     async def later():
         w.store.run("UPDATE subtitle_hunts SET next=1 WHERE next<?", NEVER)
         w.s.look()
+        assert w.s.working() and not w.s.planned()          # it goes on now
         await asyncio.gather(*w.s.tasks)
     # one that doesn't fit isn't downloaded each time again
     w.net.open = [("nl", RELEASE, srt(align.invented(77)[1], "nl"), {})]
@@ -290,7 +295,7 @@ async def test_by_itself_after_a_download(w):
     assert w.net.fetched() == 1 and hunt()["tries"] == 3
     for _ in range(4):
         await later()
-    assert hunt()["next"] == NEVER and w.s.without() == ["Paper Harbour"] and w.e.log()[0]["what"] == LAST and w.s.public()["waiting"] == 0
+    assert hunt()["next"] == NEVER and w.s.without() == ["Paper Harbour"] and w.e.log()[0]["what"] == LAST and w.s.public()["waiting"] == 0 and not w.s.planned()
     # by hand it still works, and then it is off the list
     w.net.open.append(("nl", RELEASE, srt(DUTCH, "nl"), {}))
     assert (await hand(w, id))["state"] == "good" and not hunt()

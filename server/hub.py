@@ -17,6 +17,10 @@ class NotConnected(ConnectorError):
     pass
 
 
+COMING = ("downloading", "finding details")
+WORKING = ("checking", "verifying", "repairing", "unpacking", "moving", "importing")
+
+
 async def outcome(make) -> dict:
     """One app being down must never take the page down with it.
 
@@ -226,6 +230,14 @@ class Hub:
         return {"ok": down["ok"], "error": down.get("error"), "connected": down.get("connected", True),
                 "status": self.together([x["data"]["status"] for x in (down, *mine) if x["ok"]]), "rows": rows,
                 "errors": [q["error"] for q in (*mine, *queues) if not q["ok"] and q["connected"]]}
+
+    async def downloading(self) -> bool:
+        """Whether something really comes in or is being filed: not what waits, is paused or needs you."""
+        async def look():
+            d = await self.downloads()
+            paused = bool(d["status"] and d["status"]["paused"])
+            return any(r["state"].startswith(WORKING) or r["state"] in COMING and not paused for r in d["rows"])
+        return await self.cached("downloading", 6, look)
 
     def own_downloaders(self) -> list:
         """The NZB and torrent downloaders of Thuisbios itself, when they can work."""

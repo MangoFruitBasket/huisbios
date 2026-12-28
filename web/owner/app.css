@@ -3,7 +3,8 @@
 .side nav { display: grid; gap: .25rem; }
 .side nav a { color: var(--dim); text-decoration: none; padding: .65rem .75rem; border-radius: 6px; font-weight: 600; display: flex; justify-content: space-between; }
 .side nav a.sub { padding: .4rem .75rem .4rem 1.75rem; font-weight: 400; }
-.more { display: none; }
+.more, .tabs, .bulb { display: none; }
+.when { text-align: right; } p + div > .list { margin-top: .75rem; }
 .version { font-size: .75rem; color: var(--dim); padding: 0 .75rem; }
 .side nav a:hover { color: var(--screen); }
 .side nav a[aria-current] { background: var(--seat); color: var(--screen); }
@@ -60,13 +61,20 @@ code.link { display: block; background: var(--night); padding: .75rem; border-ra
   .mast, .in-app .mast { padding-inline: 1rem; grid-template-columns: minmax(0, 1fr); row-gap: 1.4rem; padding-bottom: 1.25rem; }
   .in-app .mast { padding-bottom: 0; }
   .mast > button { display: none; }
-  .side nav { grid-template-columns: repeat(7, auto); gap: 0; }
-  .side nav .extra, .version { display: none; }
+  .side nav { grid-template-columns: repeat(6, auto); gap: 0; }
+  .side nav .extra, .side nav .below, .version { display: none; }
   .side nav.open { grid-auto-flow: row; }
   .side nav.open .extra { display: flex; grid-column: 1 / -1; justify-content: start; order: -1; font-size: 1rem; padding: .8rem 1rem; }
   .side nav.open .extra.sub { padding-left: 2rem; }
   .more { display: block; border: 0; padding: .9rem 0; font-size: .75rem; color: var(--dim); }
   .side nav a { font-size: .75rem; justify-content: center; padding: .9rem 0; position: relative; }
+  .side nav a.within { background: var(--seat); color: var(--screen); }
+  .word { position: relative; }
+  .bulb { display: block; position: absolute; z-index: 1; left: calc(100% + .1rem); top: -.2rem; width: .5rem; height: .5rem; border-radius: 50%; background: var(--ticket); box-shadow: 0 0 .4rem var(--ticket); }
+  .tabs { display: grid; grid-template-columns: repeat(3, 1fr); margin-bottom: 1.25rem; border: 1px solid var(--rail); border-radius: 6px; overflow: hidden; }
+  .tabs a { padding: .7rem .25rem; text-align: center; text-decoration: none; font-weight: 600; color: var(--dim); }
+  .tabs a + a { border-left: 1px solid var(--rail); }
+  .tabs a[aria-current] { background: var(--screen); color: var(--night); }
   .side .count { position: absolute; top: 0; right: .25rem; font-size: .7rem; line-height: 1.1rem; min-width: 1.1rem; padding: 0 .25rem; }
   .page { padding-bottom: 7rem; }
   .kinds { display: flex; justify-content: space-between; }
@@ -75,7 +83,7 @@ code.link { display: block; background: var(--night); padding: .75rem; border-ra
   .programme dd { border-top: 0; }
   dialog .head { grid-template-columns: 5rem 1fr; }
 }
-/* seven words in the menu are too wide for the smallest phones */
+/* six words in the menu are too wide for the smallest phones */
 @media (max-width: 24rem) { .side nav a, .more { font-size: .68rem; } }
 @media (max-width: 21.5rem) { .side nav a, .more { font-size: .58rem; } }
 /* two arrows stay beside the text, also on a phone */

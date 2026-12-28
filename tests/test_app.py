@@ -118,6 +118,7 @@ def test_overview_and_downloads(owner):
     assert rows[0]["labels"] == ["The Tide Tables S02E07", "The Tide Tables S02E08"] and rows[0]["id"] == 5
     assert rows[1]["labels"] == [] and rows[2]["id"] is None and rows[2]["problems"]
     assert rows[0]["client"] == "NZBGet" and owner.get("/api/nzb").json()["elsewhere"]["client"].count("NZBGet") == 1       # the NZB page says where they are
+    assert owner.get("/api/activity").json() == {"downloads": True, "subtitles": False} and client(OWNER).get("/api/activity").status_code == 401
     assert owner.post("/api/downloads/pause").status_code == 200
     assert owner.get("/api/downloads").json()["status"]["paused"] is True
     owner.post("/api/downloads/resume")

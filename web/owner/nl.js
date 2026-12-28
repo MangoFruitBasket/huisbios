@@ -286,7 +286,12 @@ export const PAGE = {
   "For new films": "Voor nieuwe films",
   "For new episodes": "Voor nieuwe afleveringen",
   "Connect a site below first.": "Verbind eerst hieronder een site.",
-  "Still looking for {}. Thuisbios tries again after 6 hours, and after 1, 3, 7, 14 and 30 days.": "Nog aan het zoeken voor {}. Thuisbios probeert het opnieuw na 6 uur, en na 1, 3, 7, 14 en 30 dagen.",
+  // the page Subtitles
+  "Busy now": "Nu bezig", "Planned checks": "Geplande controles", "Check {} of {}": "Controle {} van {}", "Soon": "Zo meteen", "Show {} more": "Nog {} tonen", "Searches": "Zoekacties",
+  "No subtitles are being searched right now.": "Er worden nu geen ondertitels gezocht.", "No checks are planned.": "Er zijn geen controles gepland.",
+  "Thuisbios doesn't look for subtitles by itself now. You turn that on in the settings.": "Thuisbios zoekt nu niet vanzelf naar ondertitels. Dat zet je aan bij de instellingen.",
+  "When nothing was found for a new download, Thuisbios looks again after 6 hours, and after 1, 3, 7, 14 and 30 days.": "Is er voor een nieuwe download niets gevonden, dan zoekt Thuisbios opnieuw na 6 uur, en na 1, 3, 7, 14 en 30 dagen.",
+  "What is being searched, what is planned and what happened is on the Subtitles page.": "Wat er wordt gezocht, wat gepland is en wat er is gebeurd, staat op de pagina Ondertitels.",
   "{} without Dutch subtitles after the last try": "{} zonder Nederlandse ondertitels na de laatste poging",
   "Subtitle sites": "Ondertitelsites",
   "Thuisbios asks them in this order, and only goes on when the first has nothing that fits. When one has reached its limit for the day, it uses the next one and lets the rest wait in line.": "Thuisbios vraagt ze in deze volgorde, en gaat alleen verder als de eerste niets heeft dat past. Heeft er een zijn limiet voor de dag bereikt, dan gebruikt het de volgende en wacht de rest in de rij.", "Ask {} first": "Eerst {} vragen",
@@ -326,8 +331,7 @@ export const PAGE = {
   "Bad subtitles": "Slechte ondertitels", "Built into the video": "Ingebouwd in de video", "Not found by Thuisbios": "Niet door Thuisbios gevonden", "Video: {}": "Video: {}", "Replaced by {}": "Vervangen door {}", "Nothing in its place yet.": "Nog niets ervoor in de plaats.",
   "Counts again.": "Telt weer mee.", "Not bad after all": "Toch niet slecht", "Put back": "Terugzetten", "Reported as bad: {}.": "Als slecht gemeld: {}.",
   "Subtitle search": "Ondertitels zoeken",
-  "You can close this. The search goes on, and Downloads shows how it is going.": "Je kunt dit sluiten. Het zoeken gaat door, en bij Downloads zie je hoe het gaat.",
-  "After a download is filed, the search for subtitles shows here.": "Als een download is opgeborgen, zie je hier het zoeken naar ondertitels.",
+  "You can close this. The search goes on, and Subtitles shows how it is going.": "Je kunt dit sluiten. Het zoeken gaat door, en bij Ondertitels zie je hoe het gaat.",
 };
 
 // What the server says, matched in S of words.js. Change a sentence there and this one has to follow; tests/test_language.py finds what is missing.
