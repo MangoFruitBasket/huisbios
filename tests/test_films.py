@@ -725,3 +725,159 @@ async def test_gap_makes_it_search(w):
     assert w.e.due() == [id] and w.e.looked(id)["next"]["state"] == "soon"
     await w.e.upkeep()
     assert w.e.due() == []
+
+
+# ---- the results of a search are used again for an hour
+HARBOUR = [f"Paper.Harbour.2019.1080p.{x}" for x in ("BluRay.x264-A", "WEB-DL.H264-B", "WEBRip.x264-C")]
+
+
+def fail(w, name=None):
+    for c in (w.nzb, w.vpn):
+        for j in c:
+            if name in (None, j["name"]):
+                j["state"] = "failed"
+
+
+def older(w, seconds):
+    """As if the searches were that long ago."""
+    k = w.e.kept
+    k.asked = {q: (at - seconds, rows) for q, (at, rows) in k.asked.items()}
+    k.seen = {q: (at - seconds, r) for q, (at, r) in k.seen.items()}
+
+
+@run
+async def test_failures_go_down_the_list_until_it_is_empty(w):
+    w.browser.rows = [row(t) for t in HARBOUR]
+    id = await add(w, 10)
+    asked = len(w.browser.asked)
+    assert taken(w) == HARBOUR[:1] and asked
+    older(w, 12 * 60)
+    for n in (1, 2):
+        fail(w)
+        await round_(w)
+        assert taken(w) == [HARBOUR[n]] and len(w.browser.asked) == asked           # no new search, and never the same one again
+        last = w.e.past.last([id])[id]
+        assert last["state"] == "taken" and last["earlier"] == pytest.approx(time.time() - 720, abs=20)
+        assert w.e.log()[0]["detail"] == f"{HARBOUR[n]} from Test. Found earlier, 12 min ago."
+    fail(w)
+    await round_(w)
+    assert not taken(w) and len(w.browser.asked) == asked * 2           # the list is empty: one new search, right away
+    assert w.e.past.last([id])[id]["state"] == "unsuitable" and w.e.past.last([id])[id]["earlier"] is None
+    # and that one can find something new
+    w.browser.rows.append(row("Paper.Harbour.2019.1080p.WEB-DL.H264-NEW"))
+    await w.e.search_now(id)
+    await settle(w.e)
+    assert taken(w) == ["Paper.Harbour.2019.1080p.WEB-DL.H264-NEW"] and w.e.past.last([id])[id]["earlier"] is None
+
+
+@run
+async def test_after_an_hour_or_a_restart_there_is_a_new_search(w):
+    w.browser.rows = [row(t) for t in HARBOUR]
+    await add(w, 10)
+    asked = len(w.browser.asked)
+    older(w, 3601)
+    fail(w)
+    await round_(w)
+    assert taken(w) == [HARBOUR[1]] and len(w.browser.asked) == asked * 2
+    w.e = BuiltinFilms(w.store, w.browser, w.vpn, w.nzb, lambda: w.radarr, str(w.root), w.told.append)
+    fail(w)
+    await round_(w)
+    assert taken(w) == [HARBOUR[2]] and len(w.browser.asked) == asked * 3
+
+
+@run
+async def test_the_list_is_judged_by_what_counts_now(w):
+    w.browser.rows = [row(HARBOUR[0]), row("Paper.Harbour.2019.1080p.WEB-DL.H264-B", 9), row("Paper.Harbour.2019.1080p.WEBRip.x264-C", 5)]
+    id = await add(w, 10)
+    asked = len(w.browser.asked)
+    w.store.put("film_sizes", {"1080": 3.0})            # GB per hour: the second one is too large from now on
+    fail(w)
+    await round_(w)
+    assert taken(w) == [HARBOUR[2]] and len(w.browser.asked) == asked
+    # it came in some other way: nothing is downloaded and nobody is asked
+    video(w.root / w.e.one(id)["path"] / "Paper Harbour (2019) Bluray-1080p.mkv")
+    await w.e.look_at_file(id)
+    assert w.e.one(id)["file"]
+    fail(w)
+    await round_(w)
+    assert not taken(w) and len(w.browser.asked) == asked
+
+
+@run
+async def test_a_search_that_missed_an_indexer_is_not_kept(w):
+    w.browser.rows = [row(HARBOUR[0]), row(HARBOUR[1]), row(HARBOUR[2], protocol="torrent")]
+    find, wrong, asked = w.browser.find, {"torrent"}, []
+
+    async def half(source, query, category, protocol):
+        asked.append(protocol)
+        return (await find(source, query, category, protocol))[0], ["Harbour site: down"] if protocol in wrong else []
+    w.browser.find = half
+    await add(w, 10)
+    wrong.clear()
+    asked.clear()
+    fail(w)
+    await round_(w)
+    assert taken(w) == [HARBOUR[1]] and set(asked) == {"torrent"}           # only the part that wasn't whole is asked again
+    # another indexer, or other settings of one: another search
+    asked.clear()
+    w.browser.indexers = lambda: [{"id": p, "name": p, "on": True, "protocol": p} | ({"vpn": True} if p == "usenet" else {}) for p in ("usenet", "torrent")]
+    fail(w)
+    await round_(w)
+    assert taken(w) == [HARBOUR[2]] and set(asked) == {"usenet"}
+
+
+@run
+async def test_links_that_expired(w):
+    w.browser.rows = [row(t, url="old") for t in HARBOUR]
+    fetch = w.browser.nzb_of
+
+    async def nzb_of(r):
+        if r["url"] == "expired":
+            raise ConnectorError("This link has expired.")
+        return await fetch(r)
+    w.browser.nzb_of = nzb_of
+    id = await add(w, 10)
+    asked = len(w.browser.asked)
+    for _, rows in w.e.kept.asked.values():
+        for r in rows:
+            r["url"] = "expired"
+    w.browser.rows = [row(t, url="new") for t in HARBOUR]
+    fail(w)
+    await round_(w)
+    assert taken(w) == [HARBOUR[1]] and len(w.browser.asked) == asked * 2 and w.e.past.last([id])[id]["earlier"] is None
+
+
+@run
+async def test_the_library_button_uses_the_list_and_the_manual_search_does_not(w):
+    w.browser.rows = [row(t) for t in HARBOUR]
+    id = await add(w, 10)
+    asked = len(w.browser.asked)
+    await w.e.search_now(id)                    # while it downloads: nothing happens
+    await settle(w.e)
+    assert taken(w) == HARBOUR[:1] and len(w.browser.asked) == asked
+    g = w.store.one("SELECT id FROM film_grabs")["id"]
+    await w.e.drop(g, True)                     # "try another one"
+    await settle(w.e)
+    assert HARBOUR[1] in taken(w) and len(w.browser.asked) == asked
+    await w.e.drop(w.store.one("SELECT id FROM film_grabs")["id"], False)
+    w.e.refuse({"release": HARBOUR[1], "source": "Test"}, "test")
+    await w.e.search_now(id)
+    await settle(w.e)
+    last = w.e.past.last([id])[id]
+    assert HARBOUR[2] in taken(w) and len(w.browser.asked) == asked and last["how"] == "asked" and last["earlier"]
+    await w.e.by_hand(id)
+    assert len(w.browser.asked) == asked * 2
+
+
+@run
+async def test_what_came_out_since_the_search_counts_too(w):
+    w.browser.rows = [row(HARBOUR[1]), row(HARBOUR[2])]
+    id = await add(w, 10)
+    asked = len(w.browser.asked)
+    w.browser.rows.append(row(HARBOUR[0]))
+    await w.e.news()                            # sees it, but the film is being downloaded
+    assert taken(w) == [HARBOUR[1]]
+    news = len(w.browser.asked) - asked
+    fail(w)
+    await round_(w)
+    assert taken(w) == [HARBOUR[0]] and len(w.browser.asked) == asked + news and w.e.past.last([id])[id]["earlier"]

@@ -20,7 +20,7 @@ from ..series import files as shared
 from ..series import hints, names, subs, tracks
 from ..series.choose import CHOICES
 from ..series.engine import HALF_DAY, INCOMING, QUARTER, RETRY, SHARE_DAYS, SHARED, STALLED, STRAY, BuiltinSeries
-from ..searches import News, Searches, started_by
+from ..searches import Kept, News, Reuse, Searches, found_earlier, started_by, twice
 from ..store import Store
 from . import choose, files
 from .info import Films
@@ -60,6 +60,7 @@ class BuiltinFilms(Library):
         with store.lock:
             store.db.executescript(SCHEMA)
         self.past, self.latest = Searches(store, "film_searches", "films"), News(store, "films_news")
+        self.kept = Kept(browser)
         self.disk, self.tidying, self.sweeping, self.comparing, self.tasks = asyncio.Lock(), asyncio.Lock(), asyncio.Lock(), asyncio.Lock(), set()
         self.searching: set[int] = set()
         self.stopped: set[int] = set()
@@ -317,7 +318,7 @@ class BuiltinFilms(Library):
         if r := self.at_radarr(id):
             return await r.search_now(id)
         self.one(id)
-        self.later(started_by("asked", self.search(id)))
+        self.later(started_by("asked", self.search(id, again=True)))
 
     async def releases(self, id, season=None, episode_id=None) -> list[dict]:
         return (await self.by_hand(id))[0]
@@ -406,7 +407,7 @@ class BuiltinFilms(Library):
         await self.clear_up()
         if retry:
             self.refuse(g, "You chose to try another one.")
-            self.later(self.search(g["film_id"]))
+            self.later(self.search(g["film_id"], again=True))
 
     async def calendar(self, start, end) -> list[dict]:
         out, (first, last) = [], own_days(start, end)
@@ -521,35 +522,42 @@ class BuiltinFilms(Library):
         titles = [BuiltinSeries.plain_title({"title": t}) for t in (f["title"], f["original"]) if t]
         return list(dict.fromkeys(f"{t} {f['year'] or ''}".strip() for t in titles if any(c.isascii() and c.isalnum() for c in t)))
 
-    async def find(self, query: str) -> tuple[list[dict], list[str]]:
+    async def find(self, query: str, reuse: Reuse | None = None) -> tuple[list[dict], list[str]]:
         rows, errors = [], []
         for protocol in ("usenet", "torrent"):
             if not any(x["on"] and x["protocol"] == protocol for x in self.browser.indexers()):
                 continue
-            t, before = time.monotonic(), len(rows)
+            if (known := self.kept.get(query, protocol, reuse)) is not None:
+                rows += known
+                continue
+            t, before, asked = time.monotonic(), len(rows), time.time()
             try:
                 r, e = await self.browser.find("all", query, "films", protocol)
                 rows, errors = rows + r, errors + e
+                if not e:                   # without the answer of one indexer it isn't the whole choice
+                    self.kept.put(query, protocol, asked, r)
             except ConnectorError as e:
                 errors.append(str(e))
             note("searched for a film", protocol=protocol, query=query or "(newest)", results=len(rows) - before, seconds=round(time.monotonic() - t, 1), errors=errors[-3:])
         return rows, errors
 
-    async def look(self, f: dict, by_hand: bool = False, more: list[dict] = []) -> tuple[list[choose.Choice], list[str]]:
+    async def look(self, f: dict, by_hand: bool = False, more: list[dict] = [], reuse: Reuse | None = None) -> tuple[list[choose.Choice], list[str]]:
         seen, errors = {(r["title"], r.get("source")): r for r in more}, []
         for q in self.questions(f):
-            rows, e = await self.find(q)
+            rows, e = await self.find(q, reuse)
             errors += e
             for r in rows:
                 seen.setdefault((r["title"], r.get("source")), r)
+        for r in self.kept.newest(reuse):
+            seen.setdefault((r["title"], r.get("source")), r)
         every = [f] if by_hand else self.every()
         choices = [self.judge(r, every, f if by_hand else None, by_hand) for r in seen.values()]
         if not by_hand:                 # what is clearly another film says nothing about this one
             choices = [c for c in choices if c.film and c.film["id"] == f["id"]]
         return sorted(choices, key=lambda c: (c.ok, c.score or (-1,)), reverse=True), list(dict.fromkeys(errors))
 
-    async def search(self, id: int, more: list[dict] = []) -> bool:
-        """Looks for one film, when it is time. Says whether something was taken."""
+    async def search(self, id: int, more: list[dict] = [], again: bool = False) -> bool:
+        """Looks for one film, when it is time. Says whether something was taken. With again the results of the last hour come first."""
         if id in self.searching:
             return False
         self.searching.add(id)
@@ -560,8 +568,13 @@ class BuiltinFilms(Library):
                 return False
             # stays on the list until it is settled, so a restart doesn't lose it
             self.store.run("UPDATE films SET retry=?, tries=tries+1 WHERE id=?", time.time() + min(3600, 60 * 2 ** min(f["tries"], 6)), id)
-            choices, errors = await self.look(f, more=more)
-            got = await self.best(choices)
+            choices, errors = [], []
+
+            async def work(reuse: Reuse | None) -> bool:
+                nonlocal choices, errors
+                choices, errors = await self.look(f, more=more, reuse=reuse)
+                return await self.best(choices)
+            got = await twice(work, again)
             if not got and (errors and not choices or any(c.ok for c in choices)):         # nobody could be asked, or a downloader is still starting
                 if not f["tries"]:
                     self.note(f["title"], "The search is tried again later", " ".join(errors) or "The downloader didn't take it.", bool(f["keeper"]))
@@ -597,7 +610,7 @@ class BuiltinFilms(Library):
             job = await self.download(c.row)
         self.begin(f["id"], c.row["title"], c.row["protocol"], job, c.row.get("source") or "", c.row["size"], state, by_hand)
         self.past.add(f["id"], "trial" if state == "trial" else "taken", row=c.row, how="list" if by_hand else "")
-        self.note(f["title"], "Would download it" if state == "trial" else "Downloading the film", f"{c.row['title']} from {c.row.get('source')}" + (". You chose this one." if by_hand else ""), state == "trial")
+        self.note(f["title"], "Would download it" if state == "trial" else "Downloading the film", f"{c.row['title']} from {c.row.get('source')}" + (". You chose this one." if by_hand else found_earlier(c.row)), state == "trial")
 
     def begin(self, film: int, release: str, protocol: str, job: str, source: str, size: int, state: str = "downloading", manual: bool = False) -> None:
         id, now = max(FIRST, (self.store.one("SELECT MAX(id) n FROM film_grabs")["n"] or 0) + 1), time.time()
@@ -706,7 +719,7 @@ class BuiltinFilms(Library):
         self.note(f["title"], "Download failed" + (", looking for another" if self.works else ""), f"{g['release']}: {why}")
         if self.works:
             self.store.run("UPDATE films SET retry=? WHERE id=?", time.time() + 60, f["id"])         # also when the search below doesn't get to run
-            self.later(self.search(f["id"]))
+            self.later(self.search(f["id"], again=True))
 
     async def bring_in(self, g: dict, source: Path, move: bool) -> None:
         f = self.one(g["film_id"])
@@ -859,6 +872,7 @@ class BuiltinFilms(Library):
             return
         rows, _ = await self.latest.check(self.browser, "films")
         self.next_news = self.latest.next()
+        self.kept.saw(rows)
         good: dict[int, list[dict]] = {}
         for n, r in enumerate(rows):
             if n % 20 == 19:
