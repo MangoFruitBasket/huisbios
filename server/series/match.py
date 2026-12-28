@@ -223,7 +223,20 @@ def _chances(starts: list[float], also: list[float], later: list[bool], good: Sa
             back[i][j, last] = _add(back[i].get((j, last), NEVER), on)
             if k and l and (chance := front[i][j, last] + on - whole) > -12:
                 out[i][j] = out[i].get(j, 0) + exp(chance)
+                for x in range(i + 1, i + k):       # a sentence that is in the same line of the other one isn't said before that line
+                    if later[x]:
+                        out[x][j] = out[x].get(j, 0) + exp(chance)
     return out
+
+
+def _from(chances: dict[int, float], good: Said) -> float | None:
+    """The latest moment before which it is surely not said."""
+    total = 0.0
+    for j in sorted(chances, reverse=True):
+        total += chances[j]
+        if total >= CERTAIN:
+            return good[j][0]
+    return None
 
 
 def _apart(said: Said, times: list[tuple[float, float]]) -> list[tuple[float, float]]:
@@ -288,8 +301,12 @@ def place(said: Said, good: Said, dutch: bool = True, also: dict[int, float] | N
     later = [k > 0 and whose[k] == whose[k - 1] for k in range(len(whose))]
     a, b = _Side([(0, 0, x) for x in parts]), _Side(good)
     links = _links(a.words, b.words, dutch)
-    likely = [max(((chance, j) for j, chance in x.items()), default=(0.0, -1)) for x in _chances(starts, other, later, good, a, b, links)]
+    chances = _chances(starts, other, later, good, a, b, links)
+    likely = [max(((chance, j) for j, chance in x.items()), default=(0.0, -1)) for x in chances]
     spots = {k: good[j][0] for k, (chance, j) in enumerate(likely) if chance >= CERTAIN}
+    for k in range(len(parts)):
+        if later[k] and k not in spots:             # exactly where isn't certain, but from when on it can be
+            spots |= {k: t for t in [_from(chances[k], good)] if t is not None}
     sure = {whose[k]: t - said[whose[k]][0] for k, t in spots.items() if not later[k]}
     out, result = [], Placed([], sure=len(sure) / max(1, len(said)))
     known = sorted(sure)

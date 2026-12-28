@@ -259,3 +259,18 @@ def test_a_moved_line_makes_room():
     said = [(1.0, 3.0, "a"), (6.0, 8.0, "b"), (8.0, 9.0, "c")]
     assert match._apart(said, [(1.0, 3.0), (2.0, 4.0), (8.0, 9.0)]) == [(1.0, 1.96), (2.0, 4.0), (8.0, 9.0)]
     assert match.place([(1, 2, "a")], []).lines == [(1, 2, "a")]
+
+
+def test_two_speakers_in_one_line_of_the_other():
+    """From when a sentence is said can be certain while its exact line isn't: here the answer shares a line with another."""
+    from server.series import match
+    en, nl = spoken(4)
+    k = next(k for k in range(50, 400) if en[k][0] - en[k - 1][1] > 5)
+    t = en[k][0]
+    en[k:k + 3] = [(t, t + 2, "out of what? Pride?"), (t + 2.1, t + 5, "- Snobbery?\n- No. The person"), (t + 5.1, t + 6, "that she becomes.")]
+    nl[k:k + 3] = [(t, t + 6, "Trots? Snobisme?\n-Nee, de persoon die ze dan wordt.")]
+    after = [x for x in en[k + 3:] if x[0] > t + 7]
+    en[k + 3:], nl[k + 1:] = after, [x for x in nl[k + 1:] if x[0] > t + 7]
+    made = match.place(nl, en).made[k]
+    assert made[-1][2].startswith("Nee") and t + 2 <= made[-1][0] <= t + 5.2
+    assert match._from({3: .5, 4: .46, 9: .04}, [(j, j + 1, "") for j in range(10)]) == 3 and match._from({3: .5}, [(j, j + 1, "") for j in range(10)]) is None
