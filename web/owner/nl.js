@@ -538,6 +538,7 @@ export const SERVER = {
   "There is no text to compare with, but there are pictures: {} lines ({w}). Their times are used.": "Er is geen tekst om mee te vergelijken, maar wel plaatjes: {} regels ({}). Hun tijden worden gebruikt.",
   "Compares with the English file beside the video. Whether that one is in time can't be checked.": "Vergelijkt met het Engelse bestand naast de video. Of dat zelf op tijd loopt, is niet te controleren.",
   "The English file was up to {} seconds off from the video. That is corrected first.": "Het Engelse bestand zat er tot {} seconden naast. Dat wordt eerst hersteld.",
+  "The text in the video is up to {} seconds off from its picture subtitles. Their times are used.": "De tekst in de video zit er tot {} seconden naast vergeleken met de plaatjes-ondertitels. Hun tijden worden gebruikt.",
   "The English file beside the video doesn't fit this video, so it isn't used.": "Het Engelse bestand naast de video past niet bij deze video en wordt dus niet gebruikt.",
   "The English file is corrected too: {}": "Het Engelse bestand is ook hersteld: {}",
   "Certain of their place: {} of the lines.": "Zeker van hun plek: {} van de regels.",

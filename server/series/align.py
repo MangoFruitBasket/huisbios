@@ -192,23 +192,22 @@ def repair(said: match.Said, good: match.Said, dutch: bool = True) -> tuple[Fit 
     return fit, placed
 
 
-def check(said: match.Said, seen: list[tuple[str, match.Said]]) -> tuple[match.Said, float, str] | None:
-    """A subtitle that others are going to be timed with, compared with what is in the video itself. Gives it with the right
-    times, how far it was off and what it was compared with. Nothing when it fits none of them."""
+def check(said: match.Said, seen: list[tuple[str, match.Said]]) -> list[tuple[match.Said, float, float]]:
+    """A subtitle that others are going to be timed with, compared with what is in the video itself. For each of those: this
+    one with the times of that, how far it was off and how well it fits. No lines when it doesn't fit."""
     spoken = [x[:2] for x in said if re.search(r"\w", match._said(x[2]))]     # a sound is described by only one of them
-    best = None
-    for language, good in seen:
+    out = []
+    for _, good in seen:
         fit = align(spoken, [x[:2] for x in good])
-        if fit and fit.sure and (not best or fit.score > best[0].score):
-            best = fit, language
-    if not best:
-        return None
-    fit, language = best
-    # the shifts count from a line on, and here there are more lines
-    starts = [spoken[i][0] for i, _ in fit.parts]
-    by = lambda t: next((s for a, (_, s) in reversed([*zip(starts, fit.parts)]) if a <= t), fit.parts[0][1])
-    out = [(a * fit.speed + by(a), b * fit.speed + by(a), x) for a, b, x in said]
-    return out, max(abs(x[0] - y[0]) for x, y in zip(out, said)), language
+        if not fit or not fit.sure:
+            out.append(([], 0.0, fit.score if fit else 0.0))
+            continue
+        # the shifts count from a line on, and here there are more lines
+        starts = [spoken[i][0] for i, _ in fit.parts]
+        by = lambda t: next((s for a, (_, s) in reversed([*zip(starts, fit.parts)]) if a <= t), fit.parts[0][1])
+        moved = [(a * fit.speed + by(a), b * fit.speed + by(a), x) for a, b, x in said]
+        out.append((moved, max(abs(x[0] - y[0]) for x, y in zip(moved, said)), fit.score))
+    return out
 
 
 def _words(text: str) -> frozenset[str]:

@@ -323,6 +323,6 @@ def test_what_others_are_timed_with_is_checked():
     english, dutch = align.invented(5)
     said = [(a + 17, b + 17, "words") for a, b in english]
     said = sorted([*said, *((a + 18, a + 19, "(DOOR SLAMS)") for a, _ in english[::9])])
-    good, moved, by = align.check(said, [("nl", [(*x, "") for x in dutch])])
-    assert by == "nl" and abs(moved - 17) < .2 and max(abs(a[0] - b[0]) for a, b in zip([x for x in good if x[2] == "words"], english)) < .2
-    assert not align.check(said, [("nl", [(*x, "") for x in align.invented(77)[1]])])
+    (good, moved, score), = align.check(said, [("nl", [(*x, "") for x in dutch])])
+    assert score > .5 and abs(moved - 17) < .2 and max(abs(a[0] - b[0]) for a, b in zip([x for x in good if x[2] == "words"], english)) < .2
+    assert not align.check(said, [("nl", [(*x, "") for x in align.invented(77)[1]])])[0][0]

@@ -334,13 +334,13 @@ def of_pictures(video: Path, numbers: set[int]) -> dict[int, Said]:
     return out
 
 
-def witnesses(video: Path, skip: frozenset[int] = frozenset(), most: int = 4) -> list[tuple[str, Said]]:
+def witnesses(video: Path, skip: frozenset[int] = frozenset(), pictures: bool = False, most: int = 3) -> list[tuple[str, Said]]:
     """What is built in and tells when there is speech, to check another subtitle with: language and lines. Pictures count,
-    because for this only the times matter. Only what can be read in seconds."""
+    because for this only the times matter, and with pictures nothing else is given. Only what can be read in seconds."""
     full = [(n, t) for i, (n, t) in enumerate(in_video(video)) if not t["forced"] and i not in skip and not re.search(r"comment", t["name"], re.I)]
     order = lambda x: (not x[1]["language"].startswith("en"), not x[1]["language"].startswith("nl"), x[1]["hi"])
     seen = sorted((x for x in full if x[1]["image"]), key=order)[:most]
-    text = sorted((x for x in full if not x[1]["image"]), key=order)[:most]
+    text = [] if pictures else sorted((x for x in full if not x[1]["image"]), key=order)[:most]
     try:
         found = of_pictures(video, {n for n, _ in seen}) | (of_video(video, {n for n, _ in text}, quick=True) if text else {})
     except Unreadable:

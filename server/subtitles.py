@@ -987,7 +987,7 @@ class Subtitles:
             skip = frozenset(i for i, x in enumerate(there["built_in"] or []) if x.get("bad"))
             # what took long is kept, for as long as nothing changes that is read here: beside the video that is only English
             at, english = want.video.stat(), {x["file"] for x in there["separate"] if x["language"].startswith("en")}
-            state = json.dumps([2, at.st_size, at.st_mtime, sorted(skip), sorted((x.name, x.stat().st_mtime) for x in files.beside(want.video) if x.name in english)])
+            state = json.dumps([3, at.st_size, at.st_mtime, sorted(skip), sorted((x.name, x.stat().st_mtime) for x in files.beside(want.video) if x.name in english)])
             if kept := self.store.one("SELECT language, said FROM subtitle_lines WHERE video=? AND state=?", self.where(want), state):
                 kept_ = json.loads(kept["said"])
                 good, want.timed_to = [tuple(x) for x in kept_["said"]], kept_["timed_to"]
@@ -1013,8 +1013,7 @@ class Subtitles:
     async def checked(self, want: Wanted, language: str, good: lines.Said, file: str, skip: frozenset[int], step) -> tuple[str, lines.Said]:
         """What others are going to be timed with, compared with what is in the video itself. A file beside it can be of another
         release, and then everything that is timed with it would be wrong in the same way. Without words there are still the pictures."""
-        # text in the video itself is trusted
-        seen = [] if good and not file else [x for x in await asyncio.to_thread(lines.witnesses, want.video, skip) if len(x[1]) >= max(LEAST, len(good) // 4)]
+        seen = [x for x in await asyncio.to_thread(lines.witnesses, want.video, skip, bool(good) and not file) if len(x[1]) >= max(LEAST, len(good) // 4)]
         want.timed_to = {"language": language, "file": file, "lines": len(good), "compared": [[x, len(said)] for x, said in seen]}
         if file and (row := self.store.one("SELECT found, name FROM subtitle_seen WHERE video=? AND file=?", self.where(want), str((want.video.parent / file).relative_to(want.root)))):
             want.timed_to |= {"found": row["found"], "names": [row["name"]]}
@@ -1027,16 +1026,21 @@ class Subtitles:
         elif not seen:
             if file:
                 step("Compares with the English file beside the video. Whether that one is in time can't be checked.")
-        elif found := await asyncio.to_thread(align.check, good, seen):
-            better, moved, by = found
-            want.timed_to |= {"moved": round(moved, 2), "checked": by}
-            if moved >= align.NEAR:
-                good = better
-                step(f"The English file was up to {moved:.1f} seconds off from the video. That is corrected first.")
         else:
-            language, good = seen[0]
-            want.timed_to |= {"language": language, "lines": len(good), "refused": True}
-            step("The English file beside the video doesn't fit this video, so it isn't used.")
+            found = await asyncio.to_thread(align.check, good, seen)
+            want.timed_to["compared"] = [[x, len(said), round(score, 2), round(moved, 2) if better else None] for (x, said), (better, moved, score) in zip(seen, found)]
+            fit = [x for x in found if x[0]]
+            better, moved, _ = max(fit, key=lambda x: x[2], default=([], 0.0, 0.0))
+            # a file has to prove itself, but text in the video only gives way when all the pictures say so
+            wrong = moved >= align.NEAR if file else bool(fit) and min(x[1] for x in fit) >= match.EARLY
+            if wrong:
+                good = better
+                want.timed_to["moved"] = round(moved, 2)
+                step(f"The English file was up to {moved:.1f} seconds off from the video. That is corrected first." if file else f"The text in the video is up to {moved:.1f} seconds off from its picture subtitles. Their times are used.")
+            elif file and not fit:
+                language, good = seen[0]
+                want.timed_to |= {"language": language, "lines": len(good), "refused": True}
+                step("The English file beside the video doesn't fit this video, so it isn't used.")
         note("subtitles: timed with", video=want.video.name, **want.timed_to)
         return language, good
 

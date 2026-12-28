@@ -632,3 +632,28 @@ async def test_the_english_file_is_checked_with_the_video(w):
     seen[0] = []
     steps, to = await again(17)
     assert any("can't be checked" in x for x in steps) and "moved" not in to
+
+
+@run
+async def test_text_in_the_video_is_checked_with_its_pictures(w):
+    """The Terminator: the built-in English text was seconds early, and the pictures from the disc were right."""
+    id, path = await film(w, eng=text(ENGLISH, "en", -8))
+    w.store.put("subtitle_sites", {})
+    nl = path.with_suffix(".nl.srt")
+    pictures = lambda by, times=DUTCH: [(a + by, b + by, "") for a, b in times]
+
+    async def again(*seen):
+        nl.write_bytes(srt(DUTCH, "nl", 9))
+        w.store.run("DELETE FROM subtitle_lines")
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr("server.series.lines.witnesses", lambda video, skip, only: [("en", x) for x in seen] if only else [])
+            await w.s.by_hand("film", id, timing=True)
+            await asyncio.gather(*w.s.tasks)
+        return w.s.now("film", id)["jobs"][0]["rows"][0]["steps"], json.loads(w.s.reports(most=1))["timed_to"]
+    early = [(a - 8, b - 8) for a, b in DUTCH]
+    steps, to = await again(pictures(0), pictures(.1, ENGLISH))
+    assert any(x.startswith("The text in the video is up to 8") for x in steps) and off(nl, DUTCH) < .4 and len(to["compared"]) == 2 and abs(to["moved"] - 8) < .3
+    # one that agrees with the text is enough to leave it, and so is one that fits nothing
+    for seen in ((pictures(0), pictures(-8)), (pictures(0, align.invented(77)[1]),), ()):
+        steps, to = await again(*seen)
+        assert "moved" not in to and off(nl, early) < .4 and {p.name for p in path.parent.iterdir()} == {path.name, nl.name}
