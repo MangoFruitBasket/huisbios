@@ -182,12 +182,33 @@ def repair(said: match.Said, good: match.Said, dutch: bool = True) -> tuple[Fit 
     fit = align([x[:2] for x in said], [x[:2] for x in good])
     if not fit or not fit.sure:
         return fit, None
+    if not any(x[2].strip() for x in good):         # pictures
+        return fit, match.shifted([(*t, x[2]) for t, x in zip(fit.apply([x[:2] for x in said]), said)], fit.score)
     # where one shift changes into the next is only known roughly
     also = {}
     for (_, before), (i, after) in zip(fit.parts, fit.parts[1:]):
         also |= {k: after - before for k in range(max(0, i - AROUND), i)} | {k: before - after for k in range(i, min(len(said), i + AROUND))}
     placed = match.place([(*t, x[2]) for t, x in zip(fit.apply([x[:2] for x in said]), said)], good, dutch, also)
     return fit, placed
+
+
+def check(said: match.Said, seen: list[tuple[str, match.Said]]) -> tuple[match.Said, float, str] | None:
+    """A subtitle that others are going to be timed with, compared with what is in the video itself. Gives it with the right
+    times, how far it was off and what it was compared with. Nothing when it fits none of them."""
+    spoken = [x[:2] for x in said if re.search(r"\w", match._said(x[2]))]     # a sound is described by only one of them
+    best = None
+    for language, good in seen:
+        fit = align(spoken, [x[:2] for x in good])
+        if fit and fit.sure and (not best or fit.score > best[0].score):
+            best = fit, language
+    if not best:
+        return None
+    fit, language = best
+    # the shifts count from a line on, and here there are more lines
+    starts = [spoken[i][0] for i, _ in fit.parts]
+    by = lambda t: next((s for a, (_, s) in reversed([*zip(starts, fit.parts)]) if a <= t), fit.parts[0][1])
+    out = [(a * fit.speed + by(a), b * fit.speed + by(a), x) for a, b, x in said]
+    return out, max(abs(x[0] - y[0]) for x, y in zip(out, said)), language
 
 
 def _words(text: str) -> frozenset[str]:

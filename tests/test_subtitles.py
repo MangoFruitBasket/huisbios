@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from server.series import align, lines, tracks
+from server.series import align, lines, match, tracks
 
 HERE = Path(__file__).parent / "subtitles"
 
@@ -184,7 +184,7 @@ def test_index_of_the_lines(tmp_path):
     p = make(tracks_=(2,))
     assert lines.of_video(p, {1, 2}) == good and lines.of_video(p, {1, 2}, quick=True) == {1: [], 2: good[2]}
     parts.clear()
-    assert lines.for_timing(p, 20, going=parts.append) == ("en", [x for x in good[2]]) and not parts
+    assert lines.for_timing(p, 20, going=parts.append) == ("en", [x for x in good[2]], "") and not parts
 
 
 def test_stops_reading(tmp_path):
@@ -286,3 +286,43 @@ def test_a_split_line_can_be_read(end, until, place, says):
     pieces = ["Geef me nog dertig minuten, alsjeblieft." * (2 if place == 1.2 else 1), "Bedankt."]
     made = _parted(0, end, "\n-".join(pieces).replace("-Bedankt", "Bedankt"), pieces, [0, place], until)
     assert len(made) == 1 if says is None else made[1][:2] == pytest.approx(says) and made[0][1] == pytest.approx(says[0] - .04)
+
+
+def test_no_line_goes_past_a_long_silence():
+    """An answer that the other one doesn't have isn't looked for minutes later, and nothing waits on screen for it."""
+    en, nl = spoken(4)
+    late = lambda rows: [(a + (120 if i >= 250 else 0), b + (120 if i >= 250 else 0), x) for i, (a, b, x) in enumerate(rows)]
+    en, nl = late(en), late(nl)
+    a, b, x = nl[249]
+    nl[249] = a, b, x.strip() + ". Rennen."
+    placed = match.place(nl, en)
+    assert placed.most < 7 and max(b - a for a, b, _ in placed.lines) < 8 and max(b for _, b, _ in placed.made[249]) < en[249][1] + 7
+
+
+def test_pictures(tmp_path):
+    """Pictures have no words, but do tell when there is speech. They are packed, and an empty one ends what was there."""
+    n = lambda x: x.to_bytes(4)
+    pgs = lambda some, state=0x80: zlib.compress(b"\x16\0\x0b" + bytes([7, 128, 4, 56, 16, 0, 0, state, 0, 0, some]) + bytes(3000))
+    block = lambda at, data: el("a3", b"\x81" + at.to_bytes(2) + b"\0" + data)
+    entries = el("1654ae6b", el("ae", el("d7", b"\1"), el("83", b"\x11"), el("86", b"S_HDMV/PGS"), el("6d80", el("6240", el("5034")))))
+    clusters, places, at = [], [], 0
+    for c in range(25):
+        parts = [el("e7", n(c * 10_000)), block(500, pgs(1)), block(900, pgs(1, 0x40)), block(2000, pgs(0, 0)), block(4000, pgs(1)), block(6000, pgs(0, 0))]
+        places += [(c, at, sum(map(len, parts[:i]))) for i in range(1, 6)]
+        clusters.append(el("1f43b675", *parts))
+        at += len(clusters[-1])
+    seek = lambda where: el("114d9b74", el("4dbb", el("53ab", bytes.fromhex("1c53bb6b")), el("53ac", n(where))))
+    first = len(seek(0)) + len(entries)
+    index = el("1c53bb6b", *(el("bb", el("b3", n(c * 10_000)), el("b7", el("f7", b"\1"), el("f1", n(first + a)), el("f0", n(i)))) for c, a, i in places))
+    p = mkv(tmp_path, seek(first + at), entries, *clusters, index)
+    want = [x for c in range(25) for x in ((c * 10 + .5, c * 10 + 2.0, ""), (c * 10 + 4.0, c * 10 + 6.0, ""))]
+    assert lines.of_pictures(p, {1}) == {1: want} and lines.witnesses(p) == [("en", want)] and lines.for_timing(p) == ("", [], "")
+
+
+def test_what_others_are_timed_with_is_checked():
+    english, dutch = align.invented(5)
+    said = [(a + 17, b + 17, "words") for a, b in english]
+    said = sorted([*said, *((a + 18, a + 19, "(DOOR SLAMS)") for a, _ in english[::9])])
+    good, moved, by = align.check(said, [("nl", [(*x, "") for x in dutch])])
+    assert by == "nl" and abs(moved - 17) < .2 and max(abs(a[0] - b[0]) for a, b in zip([x for x in good if x[2] == "words"], english)) < .2
+    assert not align.check(said, [("nl", [(*x, "") for x in align.invented(77)[1]])])

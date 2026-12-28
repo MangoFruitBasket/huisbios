@@ -88,6 +88,11 @@ class Placed:
         return self.weakest >= FIRM
 
 
+def shifted(said: Said, sure: float) -> Placed:
+    """Only the shift, when there are no words to compare."""
+    return Placed([x[:2] for x in said], [[x] for x in said], sure, 1.0, why=[{"what": "shift", "by": 0.0, "likely": []} for _ in said])
+
+
 def _said(text: str) -> str:
     return re.sub(r"<[^>]*>|\{[^}]*\}|\[[^]]*\]|\([^)]*\)", " ", re.sub(r"\\[Nnh]", " ", text))
 

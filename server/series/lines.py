@@ -280,9 +280,77 @@ def to_srt(said: Said) -> str:
     return "".join(f"{i}\n{clock(a)} --> {clock(b)}\n{words(x)}\n\n" for i, (a, b, x) in enumerate((x for x in said if x[1] > 0 and words(x[2])), 1))
 
 
-def for_timing(video: Path, least: int = 20, skip: frozenset[int] = frozenset(), going=lambda part: None) -> tuple[str, Said]:
+def of_pictures(video: Path, numbers: set[int]) -> dict[int, Said]:
+    """When subtitles that are pictures are on screen, without words. Only what the index knows, so this takes seconds."""
+    out: dict[int, Said] = {n: [] for n in numbers}
+    if video.suffix.lower() not in tracks.MATROSKA or not numbers:
+        return out
+    try:
+        with video.open("rb", buffering=65536) as f:
+            (base, end), *place = find_tracks(f, os.fstat(f.fileno()).st_size)
+            known = {}
+            for n, _, got in _entries(f, *place):
+                if n in numbers:
+                    try:
+                        known[n] = _unpack(got.get(0x6D80, b"")), got.get(0x86, b"").startswith(b"S_HDMV/PGS")
+                    except Unreadable:          # encrypted
+                        pass
+            scale, places = _index(f, base, end, set(known))
+            shown: dict[int, list[tuple[float, bool]]] = {n: [] for n in known}
+            for number, cluster, inside_ in sorted(places, key=lambda x: x[1:]):
+                f.seek(base + cluster)
+                id, start, size = next(_elements(f, end), (0, 0, 0))
+                if id != CLUSTER or size < 0:
+                    raise Unreadable
+                now = next((int.from_bytes(_content(f, n)) for k, _, n in _elements(f, start + size) if k == 0xE7), 0)
+                f.seek(start + inside_)
+                id, at, n = next(_elements(f, start + size), (0, 0, 0))
+                if id == 0xA0:
+                    f.seek(at)
+                    id, at, n = next((x for x in _elements(f, at + n) if x[0] == 0xA1), (0, 0, 0))
+                if id not in (0xA1, 0xA3):
+                    continue
+                f.seek(at)
+                block = f.read(min(n, 512))
+                skip = 1 if block[0] & 0x80 else 2
+                unpack, pgs = known[number]
+                t = (now + int.from_bytes(block[skip:skip + 2], signed=True)) * scale / 1e9
+                data = unpack(block[skip + 3:]) if pgs else b""
+                if pgs and (len(data) < 14 or data[0] != 0x16):
+                    continue
+                shown[number].append((t, not pgs or data[13] > 0, not pgs or data[10] == 0x80))
+    except (OSError, IndexError):
+        raise Unreadable from None
+    for n, moments in shown.items():
+        on = None                   # since when there is something on screen. The same picture can come by again
+        for t, some, new in sorted(moments):
+            if on is not None and (new or not some) and t > on:
+                out[n].append((on, t if not some else min(t, on + 6), ""))
+                on = None
+            if some and on is None:
+                on = t
+        if on is not None:
+            out[n].append((on, on + 2, ""))
+    return out
+
+
+def witnesses(video: Path, skip: frozenset[int] = frozenset(), most: int = 4) -> list[tuple[str, Said]]:
+    """What is built in and tells when there is speech, to check another subtitle with: language and lines. Pictures count,
+    because for this only the times matter. Only what can be read in seconds."""
+    full = [(n, t) for i, (n, t) in enumerate(in_video(video)) if not t["forced"] and i not in skip and not re.search(r"comment", t["name"], re.I)]
+    order = lambda x: (not x[1]["language"].startswith("en"), not x[1]["language"].startswith("nl"), x[1]["hi"])
+    seen = sorted((x for x in full if x[1]["image"]), key=order)[:most]
+    text = sorted((x for x in full if not x[1]["image"]), key=order)[:most]
+    try:
+        found = of_pictures(video, {n for n, _ in seen}) | (of_video(video, {n for n, _ in text}, quick=True) if text else {})
+    except Unreadable:
+        return []
+    return [(t["language"], said) for n, t in [*text, *seen] if (said := found.get(n))]
+
+
+def for_timing(video: Path, least: int = 20, skip: frozenset[int] = frozenset(), going=lambda part: None) -> tuple[str, Said, str]:
     """A full subtitle with text that runs along with this video, to time another one with: English when there is one,
-    and otherwise whatever is built in. Gives its language and lines, or nothing. Skips the built-in ones at these places."""
+    and otherwise whatever is built in. Gives its language, its lines and the name of the file when it is one, or nothing. Skips the built-in ones at these places."""
     full = lambda t: not t["forced"] and not t["image"]
     found = [(not t["language"].startswith("en"), t["hi"], 0, i, n, t["language"]) for i, (n, t) in enumerate(in_video(video)) if full(t) and i not in skip]
     found += [(False, t["hi"], 1, i, video.parent / t["file"], t["language"]) for i, t in enumerate(tracks.separate(video)) if full(t) and t["language"].startswith("en") and Path(t["file"]).suffix.lower() in WITH_TEXT]
@@ -295,8 +363,8 @@ def for_timing(video: Path, least: int = 20, skip: frozenset[int] = frozenset(),
                 read_ = of_video(video, numbers, going, quick)
             said = of_file(at) if beside else read_.get(at, [])
             if len(said) >= least:
-                return language, said
-    return "", []
+                return language, said, at.name if beside else ""
+    return "", [], ""
 
 
 def pair(video: Path, first: str = "nl", second: str = "en") -> list[tuple[str, Said]]:

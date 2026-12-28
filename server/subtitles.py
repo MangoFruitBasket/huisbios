@@ -88,6 +88,7 @@ class Wanted:
     only: str = ""              # only this language, to replace a bad one
     loan: dict | None = None    # the other release that was downloaded for this
     placed: list[str] = field(default_factory=list)
+    timed_to: dict = field(default_factory=dict)        # what the timing is taken from, and how that was checked
 
 
 @dataclass
@@ -880,6 +881,7 @@ class Subtitles:
         if not english and (new := await one("en")):
             await self.place(want, *new, step)
             good, added = new[1], "English subtitles added. "
+            want.timed_to = {"language": "en", "file": "", "found": new[0].key, "names": new[0].names[:3], "points": new[0].points, "hash": new[0].hash, "checked": want.timed_to if want.timed_to.get("lines") else None}
         if want.only == "en":
             return bool(added), added.strip() or "No other English subtitles that fit."
         if new := await one("nl"):
@@ -904,6 +906,10 @@ class Subtitles:
         if not good:
             return False, "There is nothing in the video to compare the timing with."
         done = same = 0
+        if (name := want.timed_to.get("file", "")).lower().endswith(".srt") and want.timed_to.get("moved", 0) >= align.NEAR:
+            path = want.video.parent / name
+            note("subtitles: English file corrected", file=name, moved=want.timed_to["moved"], bin=await self.swap(want, path, lines.to_srt(good).encode()))
+            step(f"The English file is corrected too: {name}")
         for name in mine:
             path = want.video.parent / name
             step(f"Aligning again: {name}")
@@ -924,25 +930,28 @@ class Subtitles:
                 step("The same result as what was there, so nothing has changed.")
                 same += 1
                 continue
-
-            def work() -> str:
-                fresh = path.with_name(f".{path.name}.partial")
-                try:
-                    fresh.write_bytes(text)
-                    shutil.copymode(path, fresh)
-                    gone = files.to_bin(path, want.root)
-                except OSError:
-                    fresh.unlink(missing_ok=True)
-                    raise
-                fresh.rename(path)
-                return str(gone.relative_to(want.root))
-            async with want.engine.disk:
-                try:
-                    gone = await asyncio.to_thread(work)
-                except OSError as e:
-                    raise ConnectorError(f"The subtitle can't be placed: {e.strerror or e}") from None
+            gone = await self.swap(want, path, text)
             note("subtitles: aligned again", file=str(path.relative_to(want.root)), bin=gone)
         return (True, "Aligned again, with the same result. Nothing has changed.") if done and done == same else (True, "Dutch subtitles aligned again.") if done else (False, "Not aligned: too little of it surely fits this video.")
+
+    async def swap(self, want: Wanted, path: Path, text: bytes) -> str:
+        """Another content for a file. The old one goes to the bin."""
+        def work() -> str:
+            fresh = path.with_name(f".{path.name}.partial")
+            try:
+                fresh.write_bytes(text)
+                shutil.copymode(path, fresh)
+                gone = files.to_bin(path, want.root)
+            except OSError:
+                fresh.unlink(missing_ok=True)
+                raise
+            fresh.rename(path)
+            return str(gone.relative_to(want.root))
+        async with want.engine.disk:
+            try:
+                return await asyncio.to_thread(work)
+            except OSError as e:
+                raise ConnectorError(f"The subtitle can't be placed: {e.strerror or e}") from None
 
     def report(self, want: Wanted, f: Found, said: lines.Said, good: lines.Said, fit: align.Fit | None, placed: match.Placed | None) -> None:
         """Everything about one alignment, also one that was refused, to find out afterwards why a line is where it is."""
@@ -950,7 +959,7 @@ class Subtitles:
         body = {"video": want.video.name, "label": want.label, "release": want.release, "found": f.key, "names": f.names[:3], "language": f.language, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "version": os.environ.get("HUISBIOS_VERSION", "unknown"),
                 "used": bool(placed and placed.fits), "fit": fit and {"speed": fit.speed, "parts": fit.parts, "score": fit.score, "weakest": fit.weakest},
                 "placed": placed and {k: getattr(placed, k) for k in ("sure", "weakest", "own", "along", "split", "most")},
-                "original": short(said), "reference": short(good), "lines": [why | {"now": short(made)} for why, made in zip(placed.why, placed.made)] if placed else []}
+                "timed_to": want.timed_to, "original": short(said), "reference": short(good), "lines": [why | {"now": short(made)} for why, made in zip(placed.why, placed.made)] if placed else []}
         made = hashlib.sha256(lines.to_srt(placed.lines).encode()).hexdigest() if placed and placed.fits else ""
         self.store.run("INSERT INTO subtitle_reports (created,kind,item,made,body) VALUES (?,?,?,?,?)", time.time(), want.kind, want.item, made, zlib.compress(json.dumps(body, ensure_ascii=False).encode()))
         self.store.run("DELETE FROM subtitle_reports WHERE id NOT IN (SELECT id FROM subtitle_reports ORDER BY id DESC LIMIT ?)", REPORTS)
@@ -978,14 +987,17 @@ class Subtitles:
             skip = frozenset(i for i, x in enumerate(there["built_in"] or []) if x.get("bad"))
             # what took long is kept, for as long as nothing changes that is read here: beside the video that is only English
             at, english = want.video.stat(), {x["file"] for x in there["separate"] if x["language"].startswith("en")}
-            state = json.dumps([at.st_size, at.st_mtime, sorted(skip), sorted((x.name, x.stat().st_mtime) for x in files.beside(want.video) if x.name in english)])
+            state = json.dumps([2, at.st_size, at.st_mtime, sorted(skip), sorted((x.name, x.stat().st_mtime) for x in files.beside(want.video) if x.name in english)])
             if kept := self.store.one("SELECT language, said FROM subtitle_lines WHERE video=? AND state=?", self.where(want), state):
-                good = [tuple(x) for x in json.loads(kept["said"])]
+                kept_ = json.loads(kept["said"])
+                good, want.timed_to = [tuple(x) for x in kept_["said"]], kept_["timed_to"]
                 step(f"This video was read before: {len(good)} lines ({kept['language'].upper()}).")
                 return good
-            language, good = await asyncio.to_thread(lines.for_timing, want.video, LEAST, skip, going)
+            language, good, file = await asyncio.to_thread(lines.for_timing, want.video, LEAST, skip, going)
+            read = len(good)
+            language, good = await self.checked(want, language, good, file, skip, step)
             if time.monotonic() - started > SLOW and good:
-                self.store.run("INSERT OR REPLACE INTO subtitle_lines VALUES (?,?,?,?,?)", self.where(want), state, language, json.dumps(good), time.time())
+                self.store.run("INSERT OR REPLACE INTO subtitle_lines VALUES (?,?,?,?,?)", self.where(want), state, language, json.dumps({"said": good, "timed_to": want.timed_to}), time.time())
                 self.store.run("DELETE FROM subtitle_lines WHERE created<?", time.time() - 60 * 24 * HOUR)
         except tracks.Unreadable:
             return []
@@ -994,9 +1006,39 @@ class Subtitles:
             step(f"Stopped reading after {LONG // 60} minutes. Only subtitles made for this release can be used now.")
             return []
         note("subtitles: read the video", video=want.video.name, size=want.video.stat().st_size, seconds=round(time.monotonic() - started, 1), lines=len(good))
-        if good:
-            step(f"Took the text out of the video: {len(good)} lines ({language.upper()}).")
+        if read and not file:
+            step(f"Took the text out of the video: {read} lines ({language.upper()}).")
         return good
+
+    async def checked(self, want: Wanted, language: str, good: lines.Said, file: str, skip: frozenset[int], step) -> tuple[str, lines.Said]:
+        """What others are going to be timed with, compared with what is in the video itself. A file beside it can be of another
+        release, and then everything that is timed with it would be wrong in the same way. Without words there are still the pictures."""
+        # text in the video itself is trusted
+        seen = [] if good and not file else [x for x in await asyncio.to_thread(lines.witnesses, want.video, skip) if len(x[1]) >= max(LEAST, len(good) // 4)]
+        want.timed_to = {"language": language, "file": file, "lines": len(good), "compared": [[x, len(said)] for x, said in seen]}
+        if file and (row := self.store.one("SELECT found, name FROM subtitle_seen WHERE video=? AND file=?", self.where(want), str((want.video.parent / file).relative_to(want.root)))):
+            want.timed_to |= {"found": row["found"], "names": [row["name"]]}
+        if not good:
+            if not seen:
+                return "", []
+            language, good = seen[0]
+            step(f"There is no text to compare with, but there are pictures: {len(good)} lines ({language.upper()}). Their times are used.")
+            want.timed_to |= {"language": language, "lines": len(good), "pictures": True}
+        elif not seen:
+            if file:
+                step("Compares with the English file beside the video. Whether that one is in time can't be checked.")
+        elif found := await asyncio.to_thread(align.check, good, seen):
+            better, moved, by = found
+            want.timed_to |= {"moved": round(moved, 2), "checked": by}
+            if moved >= align.NEAR:
+                good = better
+                step(f"The English file was up to {moved:.1f} seconds off from the video. That is corrected first.")
+        else:
+            language, good = seen[0]
+            want.timed_to |= {"language": language, "lines": len(good), "refused": True}
+            step("The English file beside the video doesn't fit this video, so it isn't used.")
+        note("subtitles: timed with", video=want.video.name, **want.timed_to)
+        return language, good
 
     async def another(self, want: Wanted, good: lines.Said, step, automatic: bool, more: bool) -> bool:
         """Downloads another release that has Dutch subtitles, to take only those. That takes a while, so it goes on later."""
@@ -1074,7 +1116,8 @@ class Subtitles:
             step(f"Lines that were off by themselves: {several} of {len(said)}, up to {placed.most:.1f} seconds.")
         if placed.split:
             step(f"Lines split because the rest is said later: {placed.split}.")
-        step(f"Certain of their place: {placed.sure:.0%} of the lines.")
+        if any(x[2] for x in good):
+            step(f"Certain of their place: {placed.sure:.0%} of the lines.")
         note("subtitles: timing", **about, speed=round(fit.speed, 4), moved=round(moved, 2), parts=[[round(said[i][0] * fit.speed + by), round(by, 2)] for i, by in fit.parts], own=placed.own, along=placed.along, split=placed.split, most=round(placed.most, 1))
         return placed
 

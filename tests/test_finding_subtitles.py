@@ -594,3 +594,41 @@ async def test_aligning_again(w):
     assert (await again())["state"] == "bad" and file.read_bytes() == other and not json.loads(w.s.reports(most=1))["used"]
     file.unlink()
     assert (await again())["result"] == "There is no Dutch srt file beside this video."
+
+
+@run
+async def test_the_english_file_is_checked_with_the_video(w):
+    """An English file of another release fits every Dutch one that is timed with it, and all of it is wrong on screen."""
+    id, path = await film(w)
+    w.store.put("subtitle_sites", {})
+    nl, en = path.with_suffix(".nl.srt"), path.with_suffix(".en.srt")
+    seen = [[("nl", [(*x, "") for x in DUTCH])]]
+
+    async def again(by):
+        nl.write_bytes(srt(DUTCH, "nl", 9))
+        en.write_bytes(srt(ENGLISH, "en", by))
+        await w.s.by_hand("film", id, timing=True)
+        await asyncio.gather(*w.s.tasks)
+        return w.s.now("film", id)["jobs"][0]["rows"][0]["steps"], json.loads(w.s.reports(most=1))["timed_to"]
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr("server.series.lines.witnesses", lambda *a: seen[0])
+        steps, to = await again(17)
+        assert any(x.startswith("The English file was up to 17") for x in steps) and off(nl, DUTCH) < .3 and off(en, ENGLISH) < .3 and to["file"] == en.name and abs(to["moved"] - 17) < .3
+        steps, to = await again(0)
+        assert not any("corrected" in x for x in steps) and off(nl, DUTCH) < .3 and en.read_bytes() == srt(ENGLISH, "en")
+        en_other = srt(align.invented(77)[0], "en")
+        nl.write_bytes(srt(DUTCH, "nl", 9))
+        en.write_bytes(en_other)
+        await w.s.by_hand("film", id, timing=True)
+        await asyncio.gather(*w.s.tasks)
+        assert off(nl, DUTCH) < .3 and en.read_bytes() == en_other and json.loads(w.s.reports(most=1))["timed_to"]["refused"]
+        # only pictures: an English one of any release can be tried then, because it can be checked
+        nl.unlink(), en.unlink()
+        w.store.put("subtitle_sites", {"opensubtitles": {"api_key": "open-key", "username": "sam", "password": " pass "}})
+        w.net.open = [("en", "Paper.Harbour.2019.WEB-OTHER", srt(ENGLISH, "en", 30), {}), ("nl", "Paper.Harbour.2019.HDTV-Z", srt(DUTCH, "nl", -12), {})]
+        assert (await hand(w, id))["result"] == "English subtitles added. Dutch subtitles added." and off(nl, DUTCH) < .3 and off(en, ENGLISH) < .3
+        to = json.loads(w.s.reports(most=1))["timed_to"]
+        assert to["found"] == "opensubtitles:0" and to["checked"]["pictures"]
+    seen[0] = []
+    steps, to = await again(17)
+    assert any("can't be checked" in x for x in steps) and "moved" not in to
