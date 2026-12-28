@@ -786,6 +786,7 @@ class BuiltinSeries(Library):
 
     def plans(self, s: dict, eps: list[dict]) -> dict[int, dict]:
         """What happens next for each episode, and from when. The same rules as in search_owed and _upkeep."""
+        missed = self.latest.missed_until()
         out, now, busy, owed = {}, time.time(), self.under_way(), self.store.get("series_owed", {}) if self.mode == "on" else {}
         wanted = lambda e: s["monitored"] and e["monitored"] and e["season"] and e["aired"] and not e["file"]
         # while an episode is new and missing, its series gets a round every day, and older missing ones go along
@@ -807,6 +808,9 @@ class BuiltinSeries(Library):
                     at = owed[str(e["id"])][0]
                 else:
                     at = min((t for first, end in rounds if (t := max(first, e["searched"] + 86400)) <= end and end > now), default=None)
+                    if e["searched"] < missed:
+                        again = max(missed, e["searched"] + 86400)
+                        at = again if at is None else min(at, again)
                 if at is not None:
                     state = "planned" if at > now else "soon"
             out[e["id"]] = {"state": state, "at": at}
@@ -816,7 +820,7 @@ class BuiltinSeries(Library):
         """When each episode was last searched for, what that came to, and what comes next."""
         s, eps = self.one(id), self.parts(id)
         last, plans = self.past.last(e["id"] for e in eps), self.plans(s, eps)
-        return {"items": {e["id"]: {"at": e["searched"] or None, "last": last.get(e["id"]), "next": plans[e["id"]]} for e in eps}, "news": self.latest.about(self.next_news), "indexers": any(x["on"] for x in self.browser.indexers())}
+        return {"items": {e["id"]: {"at": e["searched"] or None, "last": last.get(e["id"]), "next": plans[e["id"]]} for e in eps}, "news": self.latest.about(self.browser), "indexers": any(x["on"] for x in self.browser.indexers())}
 
     async def search_owed(self) -> None:
         owed = self.store.get("series_owed", {})
@@ -1245,13 +1249,12 @@ class BuiltinSeries(Library):
 
     async def _news(self) -> None:
         """The latest uploads of all indexers, held against what is wanted."""
-        rows, errors = await self.find("")
-        if wait := self.latest.seen(len(rows), errors):
-            self.next_news = time.monotonic() + wait
-        if errors and not rows:         # nobody could be asked
-            return
+        rows, _ = await self.latest.check(self.browser, "series")
+        self.next_news = self.latest.next()
         every, cache, good = self.every(), {}, {}
-        for r in rows:
+        for n, r in enumerate(rows):
+            if n % 20 == 19:
+                await asyncio.sleep(0)          # after a long time off there can be many
             c = self.judge(r, every, cache)
             if c.ok:
                 good.setdefault(tuple(e["id"] for e in c.episodes), []).append(c)
@@ -1298,6 +1301,15 @@ class BuiltinSeries(Library):
         for r in old[:10]:
             ids = [e["id"] for e in self.parts(r["series_id"]) if e["aired"] and not e["file"] and e["monitored"] and time.time() - e["searched"] > 86400]
             await self.search(r["series_id"], only=ids)
+        # an upload may have gone by unseen: then everything that is missing is searched for once, a few at a time
+        if missed := self.latest.missed_until():
+            rest: dict[int, list[int]] = {}
+            for e in self.store.all("SELECT e.id, e.series_id, e.stamp, e.date FROM episodes e JOIN series s ON s.id=e.series_id WHERE e.monitored AND s.monitored AND e.file IS NULL AND e.season>0 AND e.searched < ? "
+                                    "ORDER BY COALESCE(e.stamp, e.date) DESC", min(missed, time.time() - 86400)):
+                if aired(e) and e["id"] not in self.under_way() and sum(map(len, rest.values())) < 10:
+                    rest.setdefault(e["series_id"], []).append(e["id"])
+            for id, ids in rest.items():
+                await self.search(id, only=ids)
         if self.mode == "on" and self.root.is_dir():
             async with self.disk:
                 gone = await asyncio.to_thread(files.empty_bin, self.root)

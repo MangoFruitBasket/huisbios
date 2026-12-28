@@ -14,6 +14,7 @@ from server.connectors.arr import Radarr
 from server.films import choose, files, info
 from server.films.engine import FIRST, BuiltinFilms
 from server.players import Players
+from server.searches import News
 from server.posters import Posters
 from server.series import files as shared
 from server.series import names
@@ -565,18 +566,18 @@ async def test_what_a_search_came_to(w):
     assert (x["last"]["state"], x["last"]["times"], x["last"]["errors"]) == ("later", 3, ["The indexer isn't answering."]) and len(w.e.past.of(id)) == 3
     assert x["next"]["at"] < time.time() + 3600
     await w.e.news()
-    about = lambda: w.e.latest.about(w.e.next_news)
+    about = lambda: w.e.latest.about(w.browser)
     assert not about()["failed"] and not about()["at"] and not about()["errors"] and about()["next"] == pytest.approx(time.time() + 15, abs=5)          # just started
     for _ in range(3):
         await w.e.news()
-    assert about()["failed"] and about()["errors"] and about()["next"] == pytest.approx(time.time() + 120, abs=5)
+    assert about()["failed"] and len(about()["errors"]) == 2 and about()["next"] == pytest.approx(time.time() + 120, abs=5)
     w.browser.find = find
     w.browser.rows = [row("Paper.Harbour.2019.1080p.WEB-DL.x264-D", 6)]
     await w.e.news()
     again = BuiltinFilms(w.store, w.browser, w.vpn, w.nzb, lambda: w.radarr, str(w.root), w.told.append)            # after a restart
     x = again.looked(id)
     assert (x["last"]["state"], x["last"]["how"], x["last"]["release"]) == ("taken", "news", "Paper.Harbour.2019.1080p.WEB-DL.x264-D")
-    assert x["next"]["state"] == "busy" and x["news"]["found"] == 1 and not x["news"]["failed"]
+    assert x["next"]["state"] == "busy" and x["news"]["at"] and x["news"]["new"] is None and not x["news"]["failed"]
     await w.e.remove(id, False)
     assert w.e.past.of(id) == []
     w.e.past.add(id, "nothing")             # removed while a search was going
@@ -592,10 +593,135 @@ async def test_plan_is_what_happens(w):
             assert (w.e.looked(id)["next"]["state"] == "soon") == (id in w.e.due()) == (days > (1 if added == 1 else 14))
 
 
+
+class Uploads:
+    """Indexers with a list that grows: one that can be read on, one that always gives its newest thirty, and one that says it can be read on and can't."""
+
+    def __init__(self):
+        self.lists, self.asked, self.broken = {"pages": [], "fixed": [], "liar": []}, [], {}
+        self.count = 0
+
+    def indexers(self):
+        return [{"id": k, "name": k, "on": k in self.on, "protocol": "usenet"} for k in self.lists]
+
+    def upload(self, name, n):
+        for _ in range(n):
+            self.count += 1
+            self.lists[name].insert(0, {"guid": f"g{self.count}", "title": "The Same Name", "size": 1})
+
+    async def newest(self, x, category, offset=0):
+        self.asked.append((x["id"], offset))
+        if offset >= self.broken.get(x["id"], 1e9):
+            raise ConnectorError("Request limit reached")
+        rows = self.lists[x["id"]]
+        return (rows[offset:offset + 100], True) if x["id"] == "pages" else (rows[:30], x["id"] == "liar")
+
+
+@pytest.fixture
+def u(w):
+    w.u = Uploads()
+    w.new = lambda: News(w.store, "films_news")
+    w.n = w.new()
+    return w
+
+
+def later(w, hours):
+    """As if the last check was longer ago."""
+    seen = w.store.get("films_news_seen")
+    for s in seen.values():
+        s["at"] -= hours * 3600
+    w.store.put("films_news_seen", seen)
+
+
+def with_uploads(test):
+    def go(u):
+        asyncio.run(test(u))
+    go.__name__ = test.__name__
+    return go
+
+
+@with_uploads
+async def test_reads_on_until_what_was_seen(w):
+    w.u.on = {"pages"}
+    w.u.upload("pages", 500)
+    rows, answered = await w.n.check(w.u, "films")
+    assert len(rows) == 100 and answered and w.n.about(w.u)["new"] is None and w.u.asked == [("pages", 0)]         # nothing to compare with yet
+    w.u.upload("pages", 7)
+    await w.n.check(w.u, "films")
+    assert w.n.about(w.u)["new"] == 7 and len(w.u.asked) == 2
+    await w.n.check(w.u, "films")
+    assert w.n.about(w.u)["new"] == 0
+    # a night off, and the first try after the start fails
+    w.u.upload("pages", 730)
+    later(w, 9)
+    w.n = w.new()
+    w.u.broken["pages"] = 0
+    assert not (await w.n.check(w.u, "films"))[1]
+    w.u.broken.clear()
+    rows, _ = await w.n.check(w.u, "films")
+    assert {r["guid"] for r in w.u.lists["pages"][:730]} <= {r["guid"] for r in rows}
+    assert w.n.about(w.u)["new"] == 730 and not w.n.about(w.u)["gaps"] and not w.n.missed_until()
+    # halfway the limit of the indexer: what came in counts, and the next time it goes on until the same point
+    w.u.upload("pages", 350)
+    w.u.broken["pages"] = 100
+    assert len((await w.n.check(w.u, "films"))[0]) == 100 and w.n.about(w.u)["errors"] == ["pages: Request limit reached"]
+    w.u.broken.clear()
+    rows, _ = await w.n.check(w.u, "films")
+    assert {r["guid"] for r in w.u.lists["pages"][:350]} <= {r["guid"] for r in rows} and not w.n.missed_until()
+    # more than it wants to read
+    w.u.upload("pages", 2500)
+    await w.n.check(w.u, "films")
+    assert [g["name"] for g in w.n.about(w.u)["gaps"]] == ["pages"] and w.n.missed_until() == pytest.approx(time.time(), abs=5)
+
+
+@with_uploads
+async def test_lists_that_cannot_be_read_on(w):
+    for name in ("fixed", "liar"):
+        w.u.asked.clear()
+        w.u.on, w.n = {name}, w.new()
+        w.u.upload(name, 40)
+        await w.n.check(w.u, "films")
+        if name == "liar":              # only known once more is asked of it
+            later(w, 8)
+            w.u.upload(name, 31)
+            await w.n.check(w.u, "films")
+            assert w.u.asked[-2:] == [("liar", 0), ("liar", 30)]
+        later(w, .25)
+        w.u.upload(name, 20)
+        await w.n.check(w.u, "films")
+        assert len(w.n.about(w.u)["gaps"]) == (name == "liar") and w.n.next() - time.monotonic() == pytest.approx(540, abs=10)      # two thirds was new in a quarter: sooner next time
+        later(w, .15)
+        w.u.upload(name, 2)
+        await w.n.check(w.u, "films")
+        assert w.n.next() - time.monotonic() == pytest.approx(900, abs=10)
+        later(w, 8)
+        w.u.upload(name, 31)
+        await w.n.check(w.u, "films")
+        assert [g["name"] for g in w.n.about(w.u)["gaps"]] == [name]
+
+
+@with_uploads
+async def test_only_the_one_that_failed_is_asked_again(w):
+    w.u.on, w.u.broken = {"pages", "fixed"}, {"fixed": 0}
+    w.u.upload("pages", 5)
+    await w.n.check(w.u, "films")
+    assert w.n.next() - time.monotonic() == pytest.approx(15, abs=5) and not w.n.about(w.u)["errors"]           # just started
+    w.u.asked.clear()
+    waits = []
+    for _ in range(7):
+        w.n.due["fixed"] = 0
+        await w.n.check(w.u, "films")
+        waits.append(round(w.n.next() - time.monotonic()))
+    assert set(w.u.asked) == {("fixed", 0)} and waits == [30, 60, 120, 240, 480, 900, 900]
+    assert w.n.about(w.u)["errors"] == ["fixed: Request limit reached"]
+
+
 @run
-async def test_retry_of_the_newest_uploads(w):
-    n = w.e.latest
-    assert [n.seen(0, ["off"]) for _ in range(8)] == [15, 30, 60, 120, 240, 480, 900, 900]
-    assert n.seen(5, []) is None and n.seen(0, ["off"]) == 15           # counted from the start again
-    assert n.seen(5, []) is None
-    assert [n.seen(5, ["one is off"]) for _ in range(3)] == [60, None, None]        # part of it came in: once more, and then the usual time
+async def test_gap_makes_it_search(w):
+    id = await add(w, 10)
+    w.store.run("UPDATE films SET searched=?, added=? WHERE id=?", time.time() - 3 * 86400, time.time() - 60 * 86400, id)
+    assert w.e.due() == []
+    w.store.put("films_news_seen", {"usenet": {"at": 0, "new": 1, "unfinished": 0, "ids": [], "gap": {"from": time.time() - 7200, "to": time.time() - 60}}})
+    assert w.e.due() == [id] and w.e.looked(id)["next"]["state"] == "soon"
+    await w.e.upkeep()
+    assert w.e.due() == []

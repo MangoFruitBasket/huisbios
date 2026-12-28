@@ -131,3 +131,21 @@ def test_selectors():
     doc = {"a": [{"b": 1, "c": None}, {"b": 2, "tags": ["x"]}]}
     assert sites.token(doc, "a[1].b") == 2 and sites.token(doc, "$.a[0].b") == 1 and sites.token(doc, "$") == doc and sites.token(doc, "a[5].b") is None
     assert sites.json_match(doc["a"][1], ":has(tags):not(c)") and not sites.json_match(doc["a"][0], ":has(tags)") and sites.json_match(doc["a"][1], ":has(b:contains(2))")
+
+
+def test_newest_of_an_indexer():
+    """A feed that can be read on is asked for the next page, with the number that every upload has there."""
+    from server.torrent.browse import Browser
+    b, asked = Browser.__new__(Browser), []
+
+    async def read(x, url):
+        asked.append(url)
+        return b"<rss><channel><item><title>One</title><guid>https://x/1</guid><link>https://x/get/1</link></item></channel></rss>"
+    b.read = read
+    x = {"id": "a", "name": "A", "kind": "newznab", "protocol": "usenet", "url": "https://x/api", "vpn": False, "api_key": "k"}
+    rows, more = asyncio.run(b.newest(x, "series", 200))
+    assert more and rows[0]["guid"] == "https://x/1" and rows[0]["protocol"] == "usenet" and rows[0]["source"] == "A"
+    assert "offset=200" in asked[0] and "limit=100" in asked[0] and "cat=5000" in asked[0]
+    asyncio.run(b.search_one(x, "words", 5000))
+    assert "offset" not in asked[1]
+    assert not asyncio.run(b.newest(x | {"kind": "rss"}, "films"))[1]

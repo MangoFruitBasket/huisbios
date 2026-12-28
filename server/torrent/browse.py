@@ -65,7 +65,7 @@ def parse_feed(data: bytes) -> list[dict]:
         except (ValueError, TypeError):
             date = None
         seeds, peers = number(attr.get("seeders")), number(attr.get("peers"))
-        out.append({"title": (i.findtext("title") or "Untitled").strip()[:400], "magnet": magnet, "url": web, "date": date, "seeds": seeds,
+        out.append({"guid": (i.findtext("guid") or "").strip(), "title": (i.findtext("title") or "Untitled").strip()[:400], "magnet": magnet, "url": web, "date": date, "seeds": seeds,
                     "leeches": max(peers - (seeds or 0), 0) if peers is not None else None, "grabs": number(attr.get("grabs")),
                     "locked": (attr.get("password") or "0") not in ("0", ""),
                     "subs": [a.get("value", "") for tag in ATTR for a in i.iter(tag) if a.get("name") == "subs"],
@@ -218,7 +218,15 @@ class Browser:
     async def read(self, x: dict, url: str) -> bytes:
         return base64.b64decode((await self.open(url, x["vpn"])).get("data", ""))
 
-    async def search_one(self, x: dict, query: str, category: int | None) -> list[dict]:
+    async def newest(self, x: dict, category: str, offset: int = 0) -> tuple[list[dict], bool]:
+        """The latest uploads of one indexer, and whether it can give the ones before those."""
+        if x["kind"] == "prowlarr":
+            rows = await self.hub.use("indexers").search("", CATEGORIES[category], [x["prowlarr_id"]], x["protocol"])
+        else:
+            rows = await self.search_one(x, "", CATEGORIES[category], offset)
+        return [r | {"protocol": x["protocol"]} for r in rows], x["kind"] in ("newznab", "torznab")
+
+    async def search_one(self, x: dict, query: str, category: int | None, offset: int | None = None) -> list[dict]:
         if x["kind"] == "rss":
             words = query.casefold().split()
             rows = [r for r in parse_feed(await self.read(x, x["url"])) if all(w in r["title"].casefold() for w in words)]
@@ -228,7 +236,7 @@ class Browser:
             rows = [r | {"site": x["site"], "home": x["url"]} for r in rows if not r["url"] or at_home(x["url"]) or not at_home(r["url"]) or r["magnet"]]
         else:
             # extended: everything the indexer knows of an upload, such as its subtitles
-            extra = {"t": "search", "q": query} | ({"cat": category} if category else {}) | ({"apikey": x["api_key"]} if x.get("api_key") else {}) | {"extended": 1}
+            extra = {"t": "search", "q": query} | ({"cat": category} if category else {}) | ({"apikey": x["api_key"]} if x.get("api_key") else {}) | {"extended": 1} | ({"limit": 100, "offset": offset} if offset is not None else {})
             rows = parse_feed(await self.read(x, add_query(x["url"], **extra)))
         return [r | {"source": x["name"], "vpn": x["vpn"]} for r in rows]
 

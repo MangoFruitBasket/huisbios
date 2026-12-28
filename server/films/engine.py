@@ -855,14 +855,14 @@ class BuiltinFilms(Library):
         """The latest uploads of all indexers, held against what is wanted."""
         every = self.every()
         if not any(f["monitored"] and not choose.finished(f) and choose.started(f) for f in every):
+            self.latest.forget()
             return
-        rows, errors = await self.find("")
-        if wait := self.latest.seen(len(rows), errors):
-            self.next_news = time.monotonic() + wait
-        if errors and not rows:         # nobody could be asked
-            return
+        rows, _ = await self.latest.check(self.browser, "films")
+        self.next_news = self.latest.next()
         good: dict[int, list[dict]] = {}
-        for r in rows:
+        for n, r in enumerate(rows):
+            if n % 20 == 19:
+                await asyncio.sleep(0)          # after a long time off there can be many
             c = self.judge(r, every)
             if c.ok:
                 good.setdefault(c.film["id"], []).append(r)
@@ -873,14 +873,15 @@ class BuiltinFilms(Library):
         for f in self.store.all("SELECT id FROM films WHERE retry IS NOT NULL AND retry <= ? LIMIT 5", time.time()):
             await self.search(f["id"])
 
-    @staticmethod
-    def own_search(f: dict) -> float:
+    def own_search(self, f: dict, missed: float | None = None) -> float:
         """From when a film that is out gets a search of its own again: right when it comes out, then every day for a month, and after that now and then."""
         since = choose.starts(f).timestamp()
         if f["searched"] < since and since > f["added"]:
             return since
         wait = DAY if time.time() - max(since, f["added"]) < 30 * DAY else 14 * DAY
-        return f["searched"] + (30 * DAY if f["file"] else wait)
+        at = f["searched"] + (30 * DAY if f["file"] else wait)
+        missed = self.latest.missed_until() if missed is None else missed
+        return min(at, max(missed, f["searched"] + DAY)) if f["searched"] < missed else at          # an upload may have gone by unseen
 
     def plan(self, f: dict) -> dict:
         """What happens next for a film, and from when."""
@@ -903,15 +904,15 @@ class BuiltinFilms(Library):
         if id < FIRST:
             return None
         f = self.one(id)
-        return {"at": f["searched"] or None, "last": self.past.last([id]).get(id), "next": self.plan(f), "news": self.latest.about(self.next_news), "indexers": any(x["on"] for x in self.browser.indexers())}
+        return {"at": f["searched"] or None, "last": self.past.last([id]).get(id), "next": self.plan(f), "news": self.latest.about(self.browser), "indexers": any(x["on"] for x in self.browser.indexers())}
 
     def due(self) -> list[int]:
         """Films that get a search of their own now."""
-        out, now = [], time.time()
+        out, now, missed = [], time.time(), self.latest.missed_until()
         for f in self.every():
             if not f["monitored"] or choose.finished(f) or not choose.started(f) or f["retry"] is not None:
                 continue
-            if self.own_search(f) < now:
+            if self.own_search(f, missed) < now:
                 out.append((f["searched"], f["id"]))
         return [id for _, id in sorted(out)]
 

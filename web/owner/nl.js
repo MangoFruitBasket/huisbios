@@ -291,7 +291,7 @@ export const PAGE = {
   "Busy": "Bezig",
   "Waiting for its turn": "Wacht op zijn beurt",
   "By itself": "Vanzelf",
-  "release": "release", "releases": "releases", "upload": "upload", "uploads": "uploads", "From the newest uploads": "Uit de nieuwste uploads", "Search history": "Eerdere zoekacties", "tried {} times": "{} keer geprobeerd",
+  "release": "release", "releases": "releases", "new upload": "nieuwe upload", "new uploads": "nieuwe uploads", "Last time: {}.": "Laatste keer: {}.", "Between {} and {} not every upload of {} could be seen. That is why Thuisbios searches once more for everything that is missing.": "Tussen {} en {} waren niet alle uploads van {} te zien. Daarom zoekt Thuisbios nog een keer naar alles wat ontbreekt.", "From the newest uploads": "Uit de nieuwste uploads", "Search history": "Eerdere zoekacties", "tried {} times": "{} keer geprobeerd",
   "Chosen: {}": "Gekozen: {}", "Would have been chosen: {}": "Zou gekozen zijn: {}", "Best: {}": "Beste: {}", "The indexers couldn't be asked.": "De indexers waren niet te bereiken.",
   "A suitable release was found, but the downloader didn't take it.": "Er was een geschikte release, maar de downloader nam hem niet aan.", "{} found, {} suitable.": "{} gevonden, {} geschikt.", "{} found, none suitable.": "{} gevonden, geen geschikt.",
   "Last searched {}. {}": "Laatst gezocht op {}. {}", "Last searched {}": "Laatst gezocht op {}", "Not searched for yet": "Nog niet gezocht",

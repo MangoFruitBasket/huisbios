@@ -81,7 +81,13 @@ class Browser:
         self.rows, self.found, self.asked, self.broken = [], {}, [], set()
 
     def indexers(self):
-        return [{"on": True, "protocol": "usenet"}, {"on": True, "protocol": "torrent"}]
+        return [{"id": p, "name": p, "on": True, "protocol": p} for p in ("usenet", "torrent")]
+
+    async def newest(self, x, category, offset=0):
+        rows, errors = await self.find("all", "", category, x["protocol"])
+        if errors:
+            raise ConnectorError(errors[0])
+        return rows[offset:], False
 
     async def find(self, source, query, category, protocol):
         self.asked.append(query)
@@ -1287,7 +1293,7 @@ async def test_what_a_search_came_to(w):
     w.browser.rows = [row("Signal.Box.S01E03.1080p.WEB-DL-NEW")]
     await w.e.news()
     w.e = w.new()               # also after a restart
-    assert (items()[ids[3]]["last"]["state"], items()[ids[3]]["last"]["how"]) == ("taken", "news") and w.e.looked(id)["news"]["found"] == 1
+    assert (items()[ids[3]]["last"]["state"], items()[ids[3]]["last"]["how"]) == ("taken", "news") and w.e.looked(id)["news"]["at"]
     assert {i["episode_id"]: i["looked"]["last"]["state"] for i in (await w.e.missing())["items"]}[ids[2]] == "shown"
 
 
@@ -1302,11 +1308,15 @@ async def test_plan_is_what_happens(w):
         asked.extend(only)
     w.e.search = search
     # days since each came out, days since each was searched for
-    for out, looked in (((-15, -8, -1), (2, 2, 2)), ((-15, -8, -1), (2, .5, .5)), ((-30, -20, -15), (2, 2, 2)), ((-30, -20, -.1), (2, 2, 2)), ((-30, -20, -3), (.5, 2, 2)), ((-30, -20, -3), (2, 2, .5)), ((-30, -20, 2), (5, 5, 5))):
+    cases = (((-15, -8, -1), (2, 2, 2)), ((-15, -8, -1), (2, .5, .5)), ((-30, -20, -15), (2, 2, 2)), ((-30, -20, -.1), (2, 2, 2)), ((-30, -20, -3), (.5, 2, 2)), ((-30, -20, -3), (2, 2, .5)), ((-30, -20, 2), (5, 5, 5)))
+    gap = {"usenet": {"at": 0, "new": 1, "unfinished": 0, "ids": [], "gap": {"from": time.time() - 7200, "to": time.time() - 60}}}
+    for out, looked, seen in [(*c, s) for c in cases for s in ({}, gap)]:
+        w.store.put("series_news_seen", seen)
         for n, a, b in zip((1, 2, 3), out, looked):
             w.store.run("UPDATE episodes SET stamp=?, date=?, searched=? WHERE id=?", stamp(a), stamp(a)[:10], time.time() - b * 86400, ids[n])
         promised = {i for i, x in w.e.looked(id)["items"].items() if x["next"]["state"] == "soon"}
         asked.clear()
         w.store.run("UPDATE series SET refreshed=?", time.time())
         await w.e.upkeep()
-        assert set(asked) == promised, (out, looked)
+        assert set(asked) == promised, (out, looked, seen)
+        assert not seen or promised == {ids[n] for n, a, b in zip((1, 2, 3), out, looked) if a < 0 and b > 1}
