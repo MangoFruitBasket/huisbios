@@ -167,7 +167,8 @@ def arr(name, plural, table, new, key):
 
     @app.delete(f"/api/v3/{plural}/{{id}}")
     async def delete(id: int, deleteFiles: bool = False):
-        table.pop(id)
+        if not table.pop(id, None):
+            return JSONResponse({"message": "NotFound"}, 404)
         app.state.log.append(["DELETE", id, deleteFiles])
 
     @app.post("/api/v3/command")
@@ -217,6 +218,12 @@ sonarr.state.queue = [queued(71, EPISODES[1], "ABCDEF01"), queued(72, EPISODES[2
 @sonarr.get("/api/v3/episode")
 async def episodes(seriesId: int):
     return [e for e in EPISODES if e["seriesId"] == seriesId]
+
+
+@sonarr.put("/api/v3/episode/monitor")
+async def monitor(request: Request):
+    sonarr.state.log.append(["MONITOR", await request.json()])
+    return []
 
 
 @sonarr.get("/api/v3/episodefile")

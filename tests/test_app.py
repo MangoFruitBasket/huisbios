@@ -159,6 +159,18 @@ def test_library(owner, world):
         assert db.execute("SELECT user_id, kind FROM added WHERE ref='tmdb:602'").fetchall() == [(1, "film")]
     assert owner.delete(f"/api/library/film/{r.json()['id']}").status_code == 200
     assert log("radarr")[-1][2] is False        # files stay unless asked otherwise
+    # several at once
+    assert owner.post("/api/library/film/search", json={"wanted": {"1": None, "2": None}}).status_code == 200
+    assert [x[1]["movieIds"] for x in log("radarr") if x[0] == "COMMAND"][-2:] == [[1], [2]]
+    assert owner.post("/api/library/series/search", json={"wanted": {"2": [12, 13], "3": None}}).status_code == 200
+    assert [x[1] for x in log("sonarr") if x[0] == "COMMAND"][-2:] == [{"name": "SeriesSearch", "seriesId": 3}, {"name": "EpisodeSearch", "episodeIds": [12, 13]}]
+    assert owner.post("/api/library/series/unfollow", json={"episodes": [12, 13]}).status_code == 200
+    assert log("sonarr")[-1] == ["MONITOR", {"episodeIds": [12, 13], "monitored": False}]
+    gone = owner.post("/api/library/film", json={"ref": "tmdb:602", "profile": 7}).json()["id"]
+    r = owner.post("/api/library/film/remove", json={"ids": [987, gone]}).json()
+    assert r["done"] == [gone] and [x["id"] for x in r["left"]] == [987] and log("radarr")[-1] == ["DELETE", gone, False]
+    assert owner.post("/api/library/film/remove", json={"ids": []}).status_code == 422 and client(OWNER).post("/api/library/film/remove", json={"ids": [1]}).status_code == 401
+    assert not any(t["bin"] for t in owner.get("/api/library/film").json())         # Radarr deletes for good
     m = owner.get("/api/missing").json()
     sub = m["subtitles"]["data"]["items"][0]
     lang = sub["languages"][0]

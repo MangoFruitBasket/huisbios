@@ -19,6 +19,7 @@ from .address import HomeAddress
 from .connectors import ENGINES, ConnectorError
 from .diary import about, measure, note, scrub, secrets_of
 from .films import choose as film_choose
+from .films.engine import FIRST
 from .hub import KINDS, Hub, outcome
 from .players import Players
 from .push import Push, private
@@ -82,6 +83,19 @@ class Add(BaseModel):
 class Move(BaseModel):
     refs: list[Annotated[str, Field(pattern=r"^(tvdb|tmdb):[1-9]\d{0,9}$")]] = Field(min_length=1, max_length=10_000)
     action: Literal["over", "back", "keep", "drop"] = "over"
+
+
+class Removing(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=10_000)
+    files: bool = False
+
+
+class SearchMany(BaseModel):
+    wanted: dict[int, list[int] | None] = Field(min_length=1, max_length=10_000)          # title → episodes, or everything that is missing
+
+
+class Unfollow(BaseModel):
+    episodes: list[int] = Field(min_length=1, max_length=10_000)
 
 
 class SearchNow(BaseModel):
@@ -399,10 +413,14 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         return {"downloads": downloads, "subtitles": subtitles.working()}
 
     # library
+    def has_bin(kind: str, id: int) -> bool:
+        """Whether removed files can be put back. Sonarr and Radarr delete them for good."""
+        return hub.built_in(kind) and (kind == "series" or id >= FIRST)
+
     @app.get("/api/library/{kind}", dependencies=[me])
     async def library(kind: Kind):
         titles, busy = await asyncio.gather(hub.titles(kind), hub.busy(kind))
-        return [{k: v for k, v in t.dict().items() if k not in ("overview", "seasons", "dates")} | {"busy": t.id in busy}
+        return [{k: v for k, v in t.dict().items() if k not in ("overview", "seasons", "dates")} | {"busy": t.id in busy, "bin": has_bin(kind, t.id)}
                 for t in titles]
 
     @app.get("/api/search", dependencies=[me])
@@ -443,6 +461,33 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     async def remove(kind: Kind, id: int, files: bool = False):
         await hub.library(kind).remove(id, files)
         hub.forget(kind)
+
+    @app.post("/api/library/{kind}/remove", dependencies=[me])
+    async def remove_many(kind: Kind, body: Removing):
+        """What can't be removed doesn't stop the rest."""
+        names, done, left = {t.id: t.title for t in await hub.titles(kind)}, [], []
+        note("removing several titles", kind=kind, count=len(body.ids), files=body.files)
+        try:
+            for id in dict.fromkeys(body.ids):
+                try:
+                    await hub.library(kind).remove(id, body.files)
+                    done.append(id)
+                except (ConnectorError, OSError) as e:
+                    note("not removed", kind=kind, id=id, why=str(e))
+                    left.append({"id": id, "title": names.get(id, "?"), "why": str(e)})
+        finally:
+            hub.forget(kind)
+        return {"done": done, "left": left}
+
+    @app.post("/api/library/{kind}/search", dependencies=[me])
+    async def search_many(kind: Kind, body: SearchMany):
+        note("searching for several titles", kind=kind, count=len(body.wanted))
+        await hub.library(kind).search_many(body.wanted)
+
+    @app.post("/api/library/series/unfollow", dependencies=[me])
+    async def unfollow(body: Unfollow):
+        await hub.library("series").unfollow(body.episodes)
+        hub.forget("series")
 
     @app.post("/api/library/{kind}/{id}/search", dependencies=[me])
     async def search_now(kind: Kind, id: int, body: SearchNow):
@@ -493,6 +538,9 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         async def subtitles():
             return await hub.use("subtitles").wanted() if hub.config("subtitles") else None
         found = await asyncio.gather(*(outcome(lambda k=k: hub.library(k).missing()) for k in KINDS), outcome(subtitles))
+        for k, r in zip(KINDS, found):
+            for i in r["data"]["items"] if r["ok"] else []:
+                i["bin"] = has_bin(k, i["title_id"])
         return dict(zip((*KINDS, "subtitles"), found))
 
     @app.post("/api/subtitles", dependencies=[me])

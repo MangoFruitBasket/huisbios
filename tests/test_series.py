@@ -1414,3 +1414,21 @@ async def test_best_known_series_comes_first(w):
     w.e.guide.web = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=[{"show": s} for s in rows])))
     found = await w.e.lookup("lantern")
     assert [t.ref for t in found] == ["tvdb:14", "tvdb:12", "tvdb:11", "tvdb:15"] and found[1].known == 93
+
+
+@run
+async def test_ticked_episodes(w):
+    id = await add(w, 1001)
+    missing = (await w.e.missing())["items"]
+    assert len(missing) > 2
+    a, b, c = (x["episode_id"] for x in missing[:3])
+    w.store.run("UPDATE episodes SET searched=0")
+    await w.e.search_many({id: [a]})
+    await w.e.search_many({id: [b]})
+    assert w.e.line.waiting == {str(id): [min(a, b), max(a, b)]}
+    await settle(w.e)
+    searched = {r["id"] for r in w.store.all("SELECT id FROM episodes WHERE searched > 0")}
+    assert searched == {a, b} and w.e.line.waiting == {}
+    await w.e.unfollow([a, c])
+    assert {a, c}.isdisjoint({x["episode_id"] for x in (await w.e.missing())["items"]}) and b in {x["episode_id"] for x in (await w.e.missing())["items"]}
+    assert w.e.log()[0]["what"] == "You stopped following episodes"

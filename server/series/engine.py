@@ -17,7 +17,7 @@ from ..connectors.torrents import COMPLETE
 from ..diary import note, speed
 from ..moving import Mover
 from ..posters import Posters
-from ..searches import Kept, News, Reuse, Searches, found_earlier, started_by, twice
+from ..searches import Kept, Line, News, Reuse, Searches, found_earlier, started_by, twice
 from ..stats import about_grab, record
 from ..store import Store
 from . import align, choose, files, hints, lines, names, numbering, subs, tracks
@@ -81,7 +81,7 @@ class BuiltinSeries(Library):
             if "wanted_language" not in {r[1] for r in store.db.execute("PRAGMA table_info(series)")}:
                 store.db.execute("ALTER TABLE series ADD COLUMN wanted_language TEXT NOT NULL DEFAULT ''")      # empty: the original version
         self.past, self.latest = Searches(store, "episode_searches", "episodes"), News(store, "series_news")
-        self.kept = Kept(browser)
+        self.kept, self.line = Kept(browser), Line(self)
         self.disk, self.tidying, self.sweeping, self.tasks = asyncio.Lock(), asyncio.Lock(), asyncio.Lock(), set()
         self.aligning = asyncio.Lock()
         self.searching: set[int] = set()
@@ -319,6 +319,24 @@ class BuiltinSeries(Library):
     async def search_now(self, id, season=None) -> None:
         self.one(id)
         self.later(started_by("asked", self.search(id, season, again=True)))
+
+    async def search_many(self, wanted) -> None:
+        self.line.add(wanted)
+
+    async def search_ticked(self, id: int, only: list[int] | None = None) -> None:
+        self.one(id)
+        if only is None:
+            await self.lift(id)
+        await started_by("asked", self.search(id, only=only, again=True))
+
+    async def unfollow(self, episodes) -> None:
+        by: dict[str, list[str]] = {}
+        for id in episodes:
+            if e := self.store.one("SELECT e.season, e.number, s.title FROM episodes e JOIN series s ON s.id=e.series_id WHERE e.id=?", id):
+                self.store.run("UPDATE episodes SET monitored=0 WHERE id=?", id)
+                by.setdefault(e["title"], []).append(f"S{e['season']:02}E{e['number']:02}")
+        for title, codes in by.items():
+            self.note(title, "You stopped following episodes", ", ".join(sorted(codes)))
 
     async def episodes(self, id) -> list[dict]:
         return [{"id": e["id"], "season": e["season"], "number": e["number"], "title": e["title"], "date": e["stamp"] or e["date"], "have": bool(e["file"]), "monitored": e["monitored"]}
@@ -801,6 +819,7 @@ class BuiltinSeries(Library):
     def plans(self, s: dict, eps: list[dict]) -> dict[int, dict]:
         """What happens next for each episode, and from when. The same rules as in search_owed and _upkeep."""
         missed = self.latest.missed_until()
+        ticked = self.line.waiting.get(str(s["id"]), [])           # None is everything
         out, now, busy, owed = {}, time.time(), self.under_way(), self.store.get("series_owed", {}) if self.mode == "on" else {}
         wanted = lambda e: s["monitored"] and e["monitored"] and e["season"] and e["aired"] and not e["file"]
         # while an episode is new and missing, its series gets a round every day, and older missing ones go along
@@ -817,6 +836,8 @@ class BuiltinSeries(Library):
                 state, at = "waiting", airs(e)
             elif s["id"] in self.searching and str(e["id"]) in owed:
                 state = "now"
+            elif ticked is None or e["id"] in ticked:
+                state = "soon"
             else:
                 if str(e["id"]) in owed:
                     at = owed[str(e["id"])][0]
@@ -1363,6 +1384,7 @@ class BuiltinSeries(Library):
                     owed = time.monotonic() + 30
                     self.later(self.mover.recover())
                     self.later(self.search_owed())
+                    self.line.go()
                 if self.mode == "on" and time.monotonic() > sweep:
                     sweep = time.monotonic() + QUARTER * 2
                     self.later(self.sweep())

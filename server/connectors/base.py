@@ -128,6 +128,15 @@ class Library(Connector):
     async def remove(self, id: int, delete_files: bool) -> None: ...
     @abc.abstractmethod
     async def search_now(self, id: int, season: int | None = None) -> None: ...
+    async def search_many(self, wanted: dict[int, list[int] | None]) -> None:
+        """Several titles, each with the episodes to search for, or None for everything that is missing."""
+        for id in wanted:
+            await self.lift(id)
+            await self.search_now(id)
+
+    async def unfollow(self, episodes: list[int]) -> None:
+        raise ConnectorError("Only series have episodes.")
+
     @abc.abstractmethod
     async def releases(self, id: int, season: int | None = None,
                        episode_id: int | None = None) -> list[dict]: ...

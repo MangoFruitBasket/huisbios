@@ -85,6 +85,48 @@ def found_earlier(row: dict) -> str:
     return f". Found earlier, {max(1, round((time.time() - row['kept']) / 60))} min ago." if row.get("kept") else ""
 
 
+class Line:
+    """What was ticked together, searched one after the other so that the indexers aren't flooded. Written down, so a restart doesn't lose the rest."""
+
+    def __init__(self, engine):
+        self.engine, self.store, self.key, self.going = engine, engine.store, f"{engine.kind}_line", False
+
+    @property
+    def waiting(self) -> dict[str, list[int] | None]:
+        """By title: the episodes to search for, or None for everything that is missing."""
+        return self.store.get(self.key, {})
+
+    def add(self, wanted: dict[int, list[int] | None]) -> None:
+        line = self.waiting
+        for id, only in wanted.items():
+            before = line.get(str(id), [])
+            line[str(id)] = None if only is None or before is None else sorted({*before, *only})
+        self.store.put(self.key, line)
+        self.go()
+
+    def go(self) -> None:
+        if not self.going and self.waiting:
+            self.going = True
+            self.engine.later(self._run())
+
+    async def _run(self) -> None:
+        try:
+            while line := self.waiting:
+                if self.engine.mode == "off":           # switched back in the meantime: the other app searches now
+                    self.store.put(self.key, {})
+                    break
+                id = next(iter(line))
+                only = line.pop(id)
+                self.store.put(self.key, line)          # what is cut off from here on comes back by itself, like every search
+                try:
+                    await self.engine.search_ticked(int(id), only)
+                except ConnectorError as e:             # removed while it was waiting
+                    note("skipped in the line of searches", kind=self.engine.kind, id=id, why=str(e))
+                await asyncio.sleep(2)
+        finally:
+            self.going = False
+
+
 class Searches:
     """state is taken, trial (would have been taken), unsuitable, nothing, later (couldn't be done, comes back by itself) or shown (only a list for you)."""
 

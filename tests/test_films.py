@@ -944,3 +944,39 @@ async def test_films_and_series_can_be_compared(w):
     pages(w, [hit(1, "Lantern", 20000, 20), hit(2, "Lantern Cop", 20, 1)])
     known, obscure = [t.known for t in await w.e.lookup("Lantern")]
     assert known > 95 + exact("lantern", "Lantern") > 100 > 60 > obscure and fame(None, None) == 0        # a series is near 100 when nearly everybody knows it
+
+
+@run
+async def test_several_are_searched_one_after_the_other(w):
+    ids = [await add(w, n) for n in (10, 11)]
+    w.store.run("UPDATE films SET start='now'")
+    at_once, most, order, real = 0, 0, [], w.e.search
+
+    async def search(id, **kw):
+        nonlocal at_once, most
+        at_once += 1
+        most = max(most, at_once)
+        order.append((id, w.e.looked(ids[1])["next"]["state"]))
+        try:
+            return await real(id, **kw)
+        finally:
+            at_once -= 1
+    w.e.search = search
+    w.store.run("UPDATE films SET searched=?", time.time())
+    await w.e.search_many({ids[0]: None, FIRST + 999: None, ids[1]: None})
+    await w.e.search_many({ids[1]: None})              # pressed twice
+    await settle(w.e)
+    assert most == 1 and [id for id, _ in order] == ids
+    assert order[0][1] == "soon" and w.e.line.waiting == {}
+    assert w.e.past.of(ids[0])[0]["how"] == "asked"
+    # a restart halfway: the rest is still there
+    w.store.put("film_line", {str(ids[0]): None})
+    again = BuiltinFilms(w.store, w.browser, w.vpn, w.nzb, lambda: w.radarr, str(w.root), w.told.append)
+    done = []
+
+    async def seen(id, **kw):
+        done.append(id)
+    again.search = seen
+    again.line.go()
+    await settle(again)
+    assert done == [ids[0]]

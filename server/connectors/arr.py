@@ -240,6 +240,14 @@ class Sonarr(Arr):
         else:
             await self.command("SeasonSearch", seriesId=id, seasonNumber=season)
 
+    async def search_many(self, wanted) -> None:
+        await super().search_many({id: None for id, only in wanted.items() if only is None})
+        if episodes := [e for only in wanted.values() for e in only or []]:
+            await self.command("EpisodeSearch", episodeIds=episodes)
+
+    async def unfollow(self, episodes) -> None:
+        await self.send("PUT", "episode/monitor", {"episodeIds": episodes, "monitored": False})
+
     async def releases(self, id, season=None, episode_id=None) -> list[dict]:
         if episode_id is not None:
             return await self._releases(episodeId=episode_id)

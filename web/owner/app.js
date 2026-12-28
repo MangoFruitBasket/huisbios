@@ -31,7 +31,7 @@ const SETTINGS = {
 };
 const NZB = { torrent: T("Torrents"), usenet: T("NZB") };
 const EXTRA = ["missing", "indexers", "settings"];      // behind More on a phone
-let me, turn = 0, poll, libKind = "series";
+let me, turn = 0, poll, libKind = "series", drawn = null;
 
 const size = b => { if (!b) return "0 GB"; const u = ["B", "KB", "MB", "GB", "TB"]; const i = Math.min(4, Math.floor(Math.log(b) / Math.log(1024))); return `${(b / 1024 ** i).toFixed(i > 2 && b / 1024 ** i < 100 ? 1 : 0)} ${u[i]}`; };
 const pace = b => b >= 1 ? `${size(b)}/s` : "0 MB/s";
@@ -92,6 +92,7 @@ function frame() {
     h(".page", {},
       // a form that someone is filling in isn't drawn again
       h("main", { id: "main", oninput: e => e.target.form?.setAttribute("data-touched", ""), onsubmit: e => e.target.removeAttribute("data-touched") }))));
+  drawn = null;
   lights();
 }
 // On a phone, a light in the menu shows that something is being downloaded or gets subtitles
@@ -153,8 +154,11 @@ async function count() {
   const a = $('nav a[href="#requests"]'); if (!a) return;
   a.querySelector(".count")?.remove(); if (n) a.append(h("span.count", { "aria-label": T`${n} waiting` }, n));
 }
-async function show() {
+// The same page again, after doing something on it, stays as it is until the new one is there: also how far you had scrolled
+async function show(anew = false) {
   if (!$("#main")) return;
+  const same = !anew && drawn === location.hash, top = scrollY;
+  drawn = location.hash;
   looks?.();                                      // something was added from the results
   clearInterval(poll);
   const mine = ++turn, [page, arg] = (location.hash.slice(1) || "home").split("/");
@@ -169,14 +173,17 @@ async function show() {
       if (mine !== turn) return;
       if (!first && ($("dialog[open], #main details[open]") || $("#main").contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName) || $("#main form[data-touched]"))) return;
       $("#main").replaceChildren(...[out].flat(9).filter(Boolean));
+      if (first && same) scrollTo(0, top);
     } catch (e) {
       if (mine !== turn) return;
       if (e.status === 401) return start();
       if (first) $("#main").replaceChildren(h("h1", {}, TITLES[page] ?? T("Search")), h("section", {}, h("p.note", {}, e.message), /not connected/.test(e.text) && h("p", {}, h("a", { href: "#settings/apps" }, T("Open Settings")))));
     }
   };
-  $("#main").replaceChildren(h("p.dim", { role: "status" }, T("Loading")));
+  if (!same) $("#main").replaceChildren(h("p.dim", { role: "status" }, T("Loading")));
+  $("#main").inert = same;                        // no second press on what is about to change
   await fresh(true);
+  if (mine === turn && $("#main")) $("#main").inert = false;
   const every = { home: 15000, downloads: 4000, torrents: 3000, nzb: 2000, series: 4000, films: 4000, requests: 30000 }[arg === "move" ? "" : page];          // the page to move titles keeps what you ticked
   if (every && mine === turn) poll = setInterval(() => { if (!document.hidden) { fresh(false); if (page !== "downloads") count(); } }, every);
 }
@@ -203,40 +210,63 @@ const views = {
   async library(kind) {
     if (KIND[kind]) libKind = kind;
     const all = await api("GET", "library/" + libKind);
-    const name = h("input", { type: "search", placeholder: T("Filter by title"), "aria-label": T("Filter by title"), oninput: draw });
-    const state = h("select", { "aria-label": T("Status"), onchange: draw }, h("option", { value: "" }, T("Any status")), ["available", "partial", "wanted", "unreleased"].map(s => h("option", { value: s }, STATE[s])));
-    const sort = h("select", { "aria-label": T("Order"), onchange: draw }, h("option", { value: "title" }, T("By title")), h("option", { value: "added" }, T("Newest first")), h("option", { value: "size" }, T("Largest first")));
-    const grid = h("div"), labels = new Map(), shown = libKind; let limit = 120, now = { busy: {}, have: {} };
+    // what you chose here stays until you go to another page
+    if (browser.library?.kind !== libKind) browser.library = { kind: libKind, name: "", state: "", sort: "title", limit: 120, chosen: new Map(), on: false };
+    const kept = browser.library;
+    const name = h("input", { type: "search", value: kept.name, placeholder: T("Filter by title"), "aria-label": T("Filter by title"), oninput: draw });
+    const state = h("select", { "aria-label": T("Status"), onchange: draw }, h("option", { value: "" }, T("Any status")), ["available", "partial", "wanted", "unreleased"].map(s => h("option", { value: s, selected: s === kept.state }, STATE[s])));
+    const sort = h("select", { "aria-label": T("Order"), onchange: draw }, [["title", T("By title")], ["added", T("Newest first")], ["size", T("Largest first")]].map(([k, v]) => h("option", { value: k, selected: k === kept.sort }, v)));
+    const grid = h("div"), labels = new Map(), shown = libKind; let rows = [], now = { busy: {}, have: {} };
     // on the poster: the subtitles that are there, and that Thuisbios looks for them. Only these labels change, so the page stays where it was
     const mark = () => labels.forEach((x, id) => x.replaceChildren(now.busy[id] ? h("span.seeking", {}, SEEKING[now.busy[id]]) : "",
       ...(now.have[id] ?? []).map(l => h("span.lang", { role: "img", "aria-label": LANGS[l][1], title: LANGS[l][1] }, LANGS[l][0]))));
     const marked = t => { const p = poster(t), x = h("span.marks"); labels.set(t.id, x); p.append(x); return p; };
     const ask = async () => { try { now = await api("GET", "subtitles/posters/" + shown); mark(); } catch { /* the next time then */ } };
+    const picks = picking(kept, all, { open: () => rows, count: n => shown === "film" ? one(n, "film") : one(n, "series", "series|many"), draw: () => draw(),
+      tools: [[T("Search"), "", list => searchMany(shown, list, kept)], [T("Remove"), "danger", list => removeMany(shown, list, kept)]] });
+    const tile = t => {
+      const b = h("button.film", { "aria-pressed": kept.on ? String(kept.chosen.has(t.id)) : null, onclick: () => { if (!kept.on) return title(t.kind, t.id); picks.flip(t); b.setAttribute("aria-pressed", String(kept.chosen.has(t.id))); } }, marked(t), h("span.title", {}, t.title),
+        stateOf(t.busy ? "downloading" : t.state), t.kind === "series" && t.total > 0 && h("span.dim.small.num", {}, ` ${t.have}/${t.total}`));
+      return b;
+    };
     function draw(e) {
-      if (e) limit = 120;
+      if (e) kept.limit = 120;
+      Object.assign(kept, { name: name.value, state: state.value, sort: sort.value });
+      const limit = kept.limit;
       labels.clear();
       const q = name.value.toLowerCase();
-      const rows = all.filter(t => t.title.toLowerCase().includes(q) && (!state.value || t.state === state.value))
+      rows = all.filter(t => t.title.toLowerCase().includes(q) && (!state.value || t.state === state.value))
         .sort(sort.value === "size" ? (a, b) => b.size - a.size : sort.value === "added" ? (a, b) => (b.added ?? "").localeCompare(a.added ?? "") : (a, b) => a.title.localeCompare(b.title));
-      grid.replaceChildren(rows.length ? h(".posters", {}, rows.slice(0, limit).map(t => h("button.film", { onclick: () => title(t.kind, t.id) }, marked(t), h("span.title", {}, t.title),
-        stateOf(t.busy ? "downloading" : t.state), t.kind === "series" && t.total > 0 && h("span.dim.small.num", {}, ` ${t.have}/${t.total}`)))) : h("p.dim", {}, all.length ? T("No titles match these filters.") : T("Nothing here yet. Search above to add something.")),
-        rows.length > limit ? h("p", {}, h("button", { onclick: () => { limit += 240; draw(); } }, T`Show more (${rows.length - limit} left)`)) : "");
-      mark();
+      grid.replaceChildren(rows.length ? h(".posters", {}, rows.slice(0, limit).map(tile)) : h("p.dim", {}, all.length ? T("No titles match these filters.") : T("Nothing here yet. Search above to add something.")),
+        rows.length > limit ? h("p", {}, h("button", { onclick: () => { kept.limit += 240; draw(); } }, T`Show more (${rows.length - limit} left)`)) : "");
+      mark(); picks.tell();
     }
     draw();
     (async () => { await ask(); do { await new Promise(r => setTimeout(r, 4000)); if (!document.hidden && grid.isConnected) await ask(); } while (grid.isConnected); })();
-    return [h(".row.apart.kinds", {}, h("h1", {}, T("Library")), h(".row", {}, Object.entries(KIND).map(([k, v]) => h("button", { class: k === libKind ? "chosen" : "", "aria-pressed": String(k === libKind), onclick: () => { libKind = k; location.hash === "#library" ? show() : location.hash = "library"; } }, v)))),
-      h("section", {}, h(".row.filters", {}, name, state, sort)), h("section", {}, grid)];
+    return [h(".row.apart.kinds", {}, h("h1", {}, T("Library")), h(".row", {}, Object.entries(KIND).map(([k, v]) => h("button", { class: k === libKind ? "chosen" : "", "aria-pressed": String(k === libKind), onclick: () => { libKind = k; location.hash === "#library" ? show(true) : location.hash = "library"; } }, v)))),
+      h("section", {}, h(".row.filters", {}, name, state, sort, all.length > 0 && picks.start)), h("section", {}, grid, picks.bar)];
   },
   async missing() {
-    const m = await api("GET", "missing");
-    const block = (k, label, row) => h("section", {}, h("h2", {}, label), !m[k].ok ? h("p.note", {}, S(m[k].error)) : !m[k].data ? h("p.dim", {}, T("Bazarr is not connected yet.")) : [
+    const m = await api("GET", "missing"), kept = browser.missing ??= { series: { chosen: new Map(), on: false }, film: { chosen: new Map(), on: false } };
+    const block = (k, label, row, start, bar) => h("section", {}, h(".row.apart", {}, h("h2", {}, label), start), !m[k].ok ? h("p.note", {}, S(m[k].error)) : !m[k].data ? h("p.dim", {}, T("Bazarr is not connected yet.")) : [
       h("p.dim.small", {}, m[k].data.total > m[k].data.items.length ? T`${m[k].data.total} in total, showing ${m[k].data.items.length}.` : T`${m[k].data.total} in total.`),
-      m[k].data.items.length > 0 && h("ul.list", {}, m[k].data.items.map(row))]);
-    const video = i => h("li", {}, h(".grow", {}, h("strong", {}, i.title), h("p.dim.small", {}, i.detail, i.date && `, ${date(i.date)}`),
+      m[k].data.items.length > 0 && h("ul.list", {}, m[k].data.items.map(row)), bar]);
+    const video = i => h("li", {}, h(".grow", {}, h("button.plain.others", { onclick: () => title(i.kind, i.title_id) }, h("strong", {}, i.title)), h("p.dim.small", {}, i.detail, i.date && `, ${date(i.date)}`),
         i.looked && h("p.dim.small", {}, h("button.plain.others", { onclick: () => searches(i.kind, i.title_id, i.episode_id, `${i.title} ${i.detail}`) }, lastSearch(i.looked)))),
       h("button", { onclick: () => releases(i.kind, i.title_id, i.episode_id ? { episode: i.episode_id } : {}, `${i.title} ${i.detail}`) }, T("Manual search")));
-    return [h("h1", {}, T("Missing")), block("series", T("Episodes"), video), block("film", T("Films"), video),
+    // a list to tick takes the place of the usual one
+    const part = (k, label, count, tools) => {
+      const all = m[k].ok ? m[k].data.items.map(i => ({ ...i, id: i.episode_id ?? i.title_id, name: `${i.title} ${i.detail}`.trim() })) : [];
+      const picks = picking(kept[k], all, { open: () => all, count, tools, draw: () => { const now = make(); box.replaceWith(now); box = now; picks.tell(); } });
+      const tick = i => h("li", {}, h("label.tick", {}, h("input", { type: "checkbox", checked: kept[k].chosen.has(i.id), onchange: () => picks.flip(i) }), h("span.grow", {}, h("strong", {}, i.title), h("span.dim.small", {}, i.detail, i.date && `, ${date(i.date)}`))));
+      const make = () => { const s = block(k, label, i => kept[k].on ? tick(all.find(x => x.id === (i.episode_id ?? i.title_id))) : video(i), all.length > 0 && picks.start, all.length > 0 && picks.bar); if (kept[k].on) s.querySelector(".list")?.classList.add("picks"); return s; };
+      let box = make();
+      picks.tell();
+      return box;
+    };
+    return [h("h1", {}, T("Missing")),
+      part("series", T("Episodes"), n => one(n, "episode"), [[T("Search"), "", list => searchMany("series", list, kept.series)], [T("Stop following"), "danger", list => stopFollowing(list, kept.series)]]),
+      part("film", T("Films"), n => one(n, "film"), [[T("Search"), "", list => searchMany("film", list, kept.film)], [T("Remove"), "danger", list => removeMany("film", list, kept.film)]]),
       block("subtitles", T("Subtitles"), i => h("li", {}, h(".grow", {}, h("strong", {}, i.title), i.detail && h("p.dim.small", {}, i.detail)),
         i.languages.map(l => h("button", { onclick: act(() => api("POST", "subtitles", { kind: i.kind, id: i.id, series_id: i.series_id, code: l.code, forced: l.forced, hi: l.hi }), T`Bazarr searched for ${S(l.name)} subtitles.`) }, T`Search ${S(l.name)}${l.forced ? T(" (forced)") : l.hi ? T(" (HI)") : ""}`))))];
   },
@@ -430,6 +460,53 @@ const views = {
       h("a", { href: k === "series" || k === "films" ? "#" + k : "#settings/" + k }, h("strong", {}, name), h("span.dim.small", {}, about))))];
   },
 };
+
+// Ticking several titles or episodes, to do something with all of them. kept has what is chosen, so that a new drawing of the page keeps it.
+function picking(kept, all, { open, count, draw, tools }) {
+  const there = new Map(all.map(x => [x.id, x]));
+  for (const id of [...kept.chosen.keys()]) there.has(id) ? kept.chosen.set(id, there.get(id)) : kept.chosen.delete(id);
+  if (!all.length) kept.on = false;
+  const turn = on => { kept.on = on; kept.chosen.clear(); draw(); if (!on) start.focus({ preventScroll: true }); };
+  const start = h("button", { onclick: () => turn(true) }, T("Select"));
+  const every = h("input", { type: "checkbox", onchange: () => { for (const x of open()) every.checked ? kept.chosen.set(x.id, x) : kept.chosen.delete(x.id); draw(); } });
+  const total = h("p", { role: "status" }), press = tools.map(([text, look, work]) => h("button", { class: look, onclick: () => work([...kept.chosen.values()]) }, text));
+  const bar = h(".choice.many", {}, h(".row.apart", {}, total, h("label.tick", {}, every, T("Choose all"))), h(".row", {}, press, h("button.plain", { onclick: () => turn(false) }, T("Cancel"))));
+  const tell = () => {
+    const rows = open(), n = rows.filter(x => kept.chosen.has(x.id)).length;
+    bar.hidden = !kept.on; start.hidden = kept.on; bar.toggleAttribute("data-picking", kept.on);
+    every.checked = n > 0 && n === rows.length; every.indeterminate = n > 0 && n < rows.length; every.disabled = !rows.length;
+    for (const x of press) x.disabled = !kept.chosen.size;
+    total.textContent = kept.chosen.size ? T`${count(kept.chosen.size)} chosen` : T("Nothing chosen yet");
+  };
+  return { start, bar, tell, flip: x => { kept.chosen.has(x.id) ? kept.chosen.delete(x.id) : kept.chosen.set(x.id, x); tell(); } };
+}
+const finished = kept => { kept.chosen.clear(); kept.on = false; show(); };
+const names = list => h("ul.names.small", { tabIndex: 0 }, list.map(x => h("li", {}, x.name ?? (x.year ? `${x.title} (${x.year})` : x.title))));
+// Without a dialog for a few: nothing is lost by searching
+function searchMany(kind, list, kept) {
+  const count = n => list[0].episode_id ? one(n, "episode") : kind === "film" ? one(n, "film") : one(n, "series", "series|many");
+  const wanted = {};
+  for (const x of list) x.episode_id ? (wanted[x.title_id] ??= []).push(x.episode_id) : wanted[x.id] = null;
+  const go = async () => { await api("POST", `library/${kind}/search`, { wanted }); finished(kept); return T`Searching for ${count(list.length)}, one after the other. You can leave this page.`; };
+  if (list.length > 20) return sure(T`Search for ${count(list.length)}?`, T("Thuisbios does them one after the other, so this can take hours. What you have already or isn't out yet is skipped. Indexers often allow a limited number of searches per day."), T("Search"), go);
+  go().then(toast, lost);
+}
+function removeMany(kind, list, kept) {
+  const count = n => kind === "film" ? one(n, "film") : one(n, "series", "series|many"), files = h("input", { type: "checkbox" });
+  const d = modal(h(".stack", {}, h("h2", {}, T`Remove ${count(list.length)}?`), names(list), h("p", {}, T("They leave your library, and nothing looks for them any more. The files stay where they are, unless you choose otherwise.")),
+    h("label.tick", {}, files, list.every(x => x.bin) ? kind === "film" ? T("Also remove the files. They stay in the bin for 7 days.") : T("Also remove the files. They stay in the bin for 30 days.") : T("Also delete the files. This can't be undone.")),
+    h(".row", {}, h("button.danger", { onclick: act(async () => {
+      const { done, left } = await api("POST", `library/${kind}/remove`, { ids: list.map(x => x.title_id ?? x.id), files: files.checked });
+      d.close(); finished(kept);
+      if (left.length) { const e = modal(h(".stack", {}, h("h2", {}, T`${count(left.length)} not removed`), h("ul.list", {}, left.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.title), h("p.small", {}, S(x.why)))))), h(".row", {}, h("button", { onclick: () => e.close() }, T("Close"))))); }
+      else toast(T`Removed: ${count(done.length)}.`);
+    }) }, T`Remove ${count(list.length)}`), h("button", { onclick: () => d.close() }, T("Cancel")))));
+}
+function stopFollowing(list, kept) {
+  const n = one(list.length, "episode");
+  const d = modal(h(".stack", {}, h("h2", {}, T`Stop following ${n}?`), names(list), h("p", {}, T("Thuisbios no longer looks for them and they leave this page. The series and your files stay. You can follow a season again on the page of the series.")),
+    h(".row", {}, h("button.danger", { onclick: act(async () => { await api("POST", "library/series/unfollow", { episodes: list.map(x => x.episode_id) }); d.close(); finished(kept); }, T`No longer following ${n}.`) }, T("Stop following")), h("button", { onclick: () => d.close() }, T("Cancel")))));
+}
 
 // Choose what Thuisbios takes over from Sonarr or Radarr. Until then it isn't in the library.
 async function moving(kind) {

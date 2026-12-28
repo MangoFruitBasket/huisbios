@@ -21,7 +21,7 @@ from ..series import files as shared
 from ..series import hints, names, subs, tracks
 from ..series.choose import CHOICES
 from ..series.engine import HALF_DAY, INCOMING, QUARTER, RETRY, SHARE_DAYS, SHARED, STALLED, STRAY, BuiltinSeries
-from ..searches import Kept, News, Reuse, Searches, found_earlier, started_by, twice
+from ..searches import Kept, Line, News, Reuse, Searches, found_earlier, started_by, twice
 from ..stats import about_grab, record
 from ..store import Store
 from . import choose, files
@@ -63,7 +63,7 @@ class BuiltinFilms(Library):
         with store.lock:
             store.db.executescript(SCHEMA)
         self.past, self.latest = Searches(store, "film_searches", "films"), News(store, "films_news")
-        self.kept = Kept(browser)
+        self.kept, self.line = Kept(browser), Line(self)
         self.disk, self.tidying, self.sweeping, self.comparing, self.tasks = asyncio.Lock(), asyncio.Lock(), asyncio.Lock(), asyncio.Lock(), set()
         self.searching: set[int] = set()
         self.stopped: set[int] = set()
@@ -327,6 +327,15 @@ class BuiltinFilms(Library):
             return await r.search_now(id)
         self.one(id)
         self.later(started_by("asked", self.search(id, again=True)))
+
+    async def search_many(self, wanted) -> None:
+        self.line.add(wanted)
+
+    async def search_ticked(self, id: int, only: list[int] | None = None) -> None:
+        await self.lift(id)
+        if r := self.at_radarr(id):
+            return await r.search_now(id)
+        await started_by("asked", self.search(id, again=True))
 
     async def releases(self, id, season=None, episode_id=None) -> list[dict]:
         return (await self.by_hand(id))[0]
@@ -922,7 +931,7 @@ class BuiltinFilms(Library):
         if not choose.started(f):
             when = choose.starts(f)
             return {"state": "waiting", "at": when and when.timestamp()}
-        at = f["retry"] if f["retry"] is not None else self.own_search(f)
+        at = 0 if str(f["id"]) in self.line.waiting else f["retry"] if f["retry"] is not None else self.own_search(f)
         return {"state": "planned" if at > time.time() else "soon", "at": at}
 
     def looked(self, id: int) -> dict | None:
@@ -992,6 +1001,7 @@ class BuiltinFilms(Library):
                         owed = now + 30
                         self.later(self.mover.recover())
                         self.later(self.search_owed())
+                        self.line.go()
                     if now > sweep:
                         sweep = now + QUARTER * 2
                         self.later(self.sweep())

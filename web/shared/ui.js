@@ -97,7 +97,7 @@ addEventListener("submit", e => { for (const x of e.target.elements) if (typed.h
 function busy() {
   const still = (performance.now() - active) / 1000;
   for (const x of typed.keys()) if (!x.isConnected || x.type !== "checkbox" && !x.value) typed.delete(x);
-  if (asking || still < 60 && !document.hidden || $("dialog[open], .toast") || [...typed.values()].includes(false)) return true;
+  if (asking || $("[data-picking]") && still < 1800 || still < 60 && !document.hidden || $("dialog[open], .toast") || [...typed.values()].includes(false)) return true;
   // someone may still be reading what they opened or searched for
   return still < 300 && (typed.size > 0 || Boolean($("#main details[open]")));
 }
