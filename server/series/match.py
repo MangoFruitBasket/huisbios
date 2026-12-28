@@ -182,6 +182,8 @@ def _chances(starts: list[float], also: list[float], later: list[bool], good: Sa
         """A line starts with the other one, or is as far from it as the line before was, or neither."""
         return log((1 - STRAY - SAME) * _bell(gap / 10, LOOSE) + SAME * _bell((gap - last) / 10, LOOSE / 2) + STRAY / (2 * REACH))
     moment = cache(moment)
+    # the way is wide enough to pass a long silence, but no line belongs on the other side of it
+    near = lambda i, gap, last: abs(gap - last) <= 10 * REACH if later[i] else min(abs(gap), abs(gap - 10 * (also[i] - starts[i]))) <= 10 * REACH
     guess = cache(lambda gap: log((1 - STRAY) * _bell(gap / 10, GUESS) + STRAY / (2 * REACH)))
     # a place is how many of the other lines were passed, and how far off the last line was, in tenths of a second
     front: list[dict[tuple[int, int], float]] = [{} for _ in range(n + 1)]
@@ -202,6 +204,8 @@ def _chances(starts: list[float], also: list[float], later: list[bool], good: Sa
                 value = worth(i, k, j, l)
                 gap = round((theirs[j] - starts[i]) * 10) if k and l else None
                 for last, x in here:
+                    if gap is not None and not near(i, gap, last):
+                        continue
                     new = last if gap is None or later[i] else gap
                     more = value + (0.0 if gap is None else guess(gap - last) if later[i] else moment(gap, last))
                     steps[i].append((j, last, k, l, new, more))
@@ -277,7 +281,8 @@ def _parted(a: float, b: float, text: str, pieces: list[str], places: list[float
         t = min(max(places[k], soonest), latest)
         if t < soonest or abs(t - places[k]) > GIVE:
             continue
-        out.append((at, t - .04, _alone(_joined(text, pieces, first, k))))
+        # the first one goes when it always did, and doesn't wait on screen for the second
+        out.append((at, min(t - .04, max(b, at + _reading(pieces[first:k]))), _alone(_joined(text, pieces, first, k))))
         at, first = t, k
     if not out:
         return [(a, b, text)]
