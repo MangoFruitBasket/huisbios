@@ -125,3 +125,13 @@ async def test_downloads_are_written_down(w):
     w.store.run("DELETE FROM events")
     w.store.put("stats_filled", None)
     assert Stats(w.store).about(None, None)["total"] == before
+
+
+def test_starts_when_the_past_cannot_be_read(tmp_path, monkeypatch):
+    def broken(self):
+        record(self.store, "grab", "film", "Half")
+        raise KeyError("odd row")
+    store = Store(tmp_path / "x.db")
+    monkeypatch.setattr(Stats, "look_back", broken)
+    Stats(store)
+    assert not store.get("stats_filled") and not store.all("SELECT * FROM events")

@@ -65,9 +65,12 @@ class Stats:
         self.looked: dict[str, float] = {}
         self.problems: dict[str, str] = {}
         if not store.get("stats_filled"):
-            with store.transaction():
-                self.look_back()
-                store.put("stats_filled", time.time())
+            try:
+                with store.transaction():
+                    self.look_back()
+                    store.put("stats_filled", time.time())
+            except Exception as e:              # the app starts without it, and tries again the next time
+                note.failed("statistics: what happened before", e)
 
     # ---- what happened before this was kept
     def look_back(self) -> None:
