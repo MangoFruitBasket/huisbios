@@ -64,13 +64,13 @@ def test_history_of_sonarr_counts_once(tmp_path):
     s, seen = Stats(Store(tmp_path)), []
     s.apps = lambda app=history(rows, seen): [app]
     asyncio.run(s.copy())
-    rows += [h | {"id": n, "eventType": "downloadFailed", "downloadId": "K", "date": stamp(3), "data": {"message": "Broken"}} for n in (9, 10)]
+    rows += [h | {"id": n, "eventType": "downloadFailed", "downloadId": "K", "date": stamp(3), "data": {"Message": "Broken"}} for n in (9, 10)]
     s.apps = lambda app=history(rows, seen): [app]
     asyncio.run(s.copy())
     x = s.about(None, None)
     assert seen[1] > seen[0] and not s.problems
     assert (x["total"]["grab"], x["total"]["series"], x["total"]["failed"], x["total"]["size"], x["total"]["shows"]) == (1, 3, 1, 300, 1)
-    assert [(i["name"], i["protocol"], i["grab"]) for i in x["indexers"]] == [("Geek", "usenet", 1), ("", "", 0)]
+    assert [(i["name"], i["protocol"], i["grab"]) for i in x["indexers"]] == [("Geek", "usenet", 1), ("", "", 0)] and x["failed"][0]["why"] == "Broken"
     # an answer of another shape doesn't stop the page
     s.apps = lambda app=history([{"date": stamp(1), "eventType": "grabbed"}], seen): [app]
     asyncio.run(s.copy())

@@ -148,7 +148,7 @@ class Stats:
                 together.setdefault((what, one or f"#{h['id']}"), []).append(h)
         with self.store.transaction():
             for (what, one), group in together.items():
-                h, data = group[0], group[0].get("data") or {}
+                h, data = group[0], {k.lower(): v for k, v in (group[0].get("data") or {}).items()}
                 job = h.get("downloadId") or ""
                 g = job and what != "grab" and self.store.one("SELECT * FROM events WHERE app=? AND what='grab' AND job=? ORDER BY id DESC LIMIT 1", name, job) or {"source": "", "protocol": "", "size": 0, "n": 1}
                 size = int(data.get("size") or 0) or g["size"] // (g["n"] if what == "filed" else 1)
