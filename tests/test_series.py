@@ -381,12 +381,27 @@ async def test_scene_numbers(w):
     # TheXEM being away changes nothing
     w.web.down = True
     w.store.put("xem", w.e.guide.kept() | {"at": 0})
+    w.e.guide.xem_kept = None
     await w.e.refresh(id)
     assert codes(judged(w, "Kaze.no.Machi.S02E03.1080p.WEB-DL-GRP")) == [(1, 15)]
     # a file that we named ourselves is not translated again
     video(w.root / "Kaze no Machi (2021)/Season 1", "Kaze no Machi - S01E15 - 015 - Part 15 of 1 WEBDL-1080p.mkv")
     await w.e.look_at_files(id)
     assert set(have(w, id)) == {(1, 15)}
+
+
+@run
+async def test_the_list_of_names_is_read_once(w):
+    """With many series, reading it again for each of them let the app stand still for so long that the VPN was thought to be gone."""
+    await add(w, 1004)
+    await add(w, 1001)
+    w.e = w.new()                   # after a restart it comes from the database
+    read, get = [], w.store.get
+    w.store.get = lambda key, *a: read.append(key) or get(key, *a)
+    assert codes(judged(w, "[Group] Kaze no Machi Zoku - 03 [1080p].mkv")) == [(1, 15)]
+    for n in range(1, 9):
+        judged(w, f"Something.Else.S01E0{n}.1080p.WEB-DL-GRP")
+    assert read.count("xem") == 1
 
 
 @run

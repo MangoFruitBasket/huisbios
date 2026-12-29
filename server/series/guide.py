@@ -27,6 +27,7 @@ class Guide:
         self.store = store
         self.web = httpx.AsyncClient(timeout=30, follow_redirects=True, headers=AGENT)
         self.gate, self.next = asyncio.Lock(), 0.0
+        self.xem_kept: dict | None = None
 
     async def maze(self, path: str, **params):
         """TVmaze allows about two questions a second."""
@@ -105,7 +106,10 @@ class Guide:
         return body.get("data") or []
 
     def kept(self) -> dict:
-        return self.store.get("xem", {"at": 0, "ids": [], "names": {}})
+        """Read from the database once: every upload is held against the names of every series, and it is a long list."""
+        if self.xem_kept is None:
+            self.xem_kept = self.store.get("xem", {"at": 0, "ids": [], "names": {}})
+        return self.xem_kept
 
     async def renew_xem(self) -> None:
         """Once a day: which series have their own scene numbering, and other names per season."""
@@ -117,7 +121,8 @@ class Guide:
             pairs = [[name, int(season)] for row in rows if isinstance(row, dict) for name, season in row.items() if str(season).lstrip("-").isdigit()]
             # the same exception Sonarr makes, for Fate/Zero
             names[str(tvdb)] = [p for p in pairs if not (str(tvdb) == "79151" and p[1] > 1)]
-        self.store.put("xem", {"at": time.time(), "ids": ids, "names": names})
+        self.xem_kept = {"at": time.time(), "ids": ids, "names": names}
+        self.store.put("xem", self.xem_kept)
 
     async def scene_map(self, tvdb: int) -> list[dict] | None:
         """[{scene: {season, episode, absolute}, tvdb: {...}}], or None when this series needs none."""
