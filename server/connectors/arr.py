@@ -224,6 +224,8 @@ class Sonarr(Arr):
         for x in s["seasons"]:
             if x["seasonNumber"] == season:
                 x["monitored"] = on
+            elif on and not s["monitored"]:         # only the season that was asked for, not the others that were on when the series went off
+                x["monitored"] = False
         if on:
             s["monitored"] = True
         await self.send("PUT", f"series/{id}", s)

@@ -1218,11 +1218,30 @@ async function searches(kind, id, episode, name) {
   if (!mine) return;
   const d = modal(h(".stack", {}, h("h2", {}, name), searchInfo(kind, id, episode, mine, l.news, l.indexers), h(".row", {}, h("button", { onclick: () => d.close() }, T("Close")))));
 }
+// Whether a title as a whole is followed, with the button to change that
+function followed(kind, id, t, again) {
+  const series = kind === "series";
+  if (!series && t.monitored && t.have) return;
+  const put = (body, said) => act(async () => { await api("PUT", `library/${kind}/${id}/follow`, body); again(); }, said);
+  const missing = t.episodes.filter(e => e.season > 0 && e.monitored && !e.have && e.date && new Date(e.date) <= new Date());
+  const ask = () => {
+    const seasons = [...new Set(missing.map(e => e.season))].sort((a, b) => a - b);
+    const pick = (body, said) => act(async () => { await api("PUT", `library/${kind}/${id}/follow`, body); d.close(); again(); }, said);
+    const d = modal(h(".stack", {}, h("h2", {}, T`Follow ${t.title}?`), h("p", {}, T("New episodes are looked for from now on. These older ones are missing:")),
+      h("ul", {}, seasons.map(n => h("li", {}, `${T`Season ${n}`}: ${one(missing.filter(e => e.season === n).length, "episode")}`))),
+      h(".row", {}, h("button.main", { onclick: pick({ on: true }, T`You follow ${t.title}.`) }, T("Only new episodes")), h("button", { onclick: pick({ on: true, missing: true }, T("Search started.")) }, T("Also search the missing ones")), h("button", { onclick: () => d.close() }, T("Cancel")))));
+  };
+  const why = series ? t.monitored ? t.seasons.some(s => s.number && s.monitored) ? T("New episodes are looked for automatically.") : T("Only new seasons are looked for, because no season below is followed.") : T("New and missing episodes aren't looked for.") : t.monitored ? T("This film is looked for automatically.") : T("This film isn't looked for.");
+  return h(".row.apart", {}, h(".grow", {}, h("strong", {}, t.monitored ? T("Followed") : T("Not followed")), h("p.dim.small", {}, why)),
+    t.monitored ? h("button", { onclick: put({ on: false }, T`No longer following ${t.title}.`) }, T("Stop following"))
+      : h("button", { onclick: series && missing.length ? ask : put({ on: true, missing: !series && t.state === "wanted" }, T`You follow ${t.title}.`) }, T("Follow")));
+}
 async function title(kind, id) {
   let t; try { t = await api("GET", `library/${kind}/${id}`); } catch (e) { return lost(e); }
   const files = h("input", { type: "checkbox" });
   const choice = (rows, now, body, text) => h("select", { onchange: async e => { try { await api("PUT", `${kind === "film" ? "films" : "series"}/${id}`, body(e.target.value)); toast(text); } catch (x) { lost(x); } } }, rows.map(([k, v]) => h("option", { value: k, selected: k === now }, v)));
   const season = s => {
+    const on = t.monitored && s.monitored;          // a series that isn't followed keeps what was chosen for its seasons, but nothing is looked for
     const eps = t.episodes.filter(e => e.season === s.number).sort((a, b) => b.number - a.number), subs = new Map(eps.map(e => [e.id, h("div.subs.small.dim")]));
     // reading the files can wake up a disk, so only for a season that someone opens
     let part;
@@ -1236,8 +1255,8 @@ async function title(kind, id) {
       catch (x) { say(""); delete part.dataset.read; lost(x); }
     };
     const again = () => { delete part.dataset.read; look({ target: part }); };
-    return h("details", { ontoggle: look }, h("summary", {}, s.number ? T`Season ${s.number}` : T("Specials"), h("span.dim.num", {}, `  ${s.have}/${s.total}${s.monitored ? "" : T(", not followed")}`)),
-      h(".row", {}, h("button", { onclick: act(async () => { await api("PUT", `library/series/${id}/season/${s.number}`, { on: !s.monitored }); d.close(); title(kind, id); }) }, s.monitored ? T("Stop following") : T("Follow and search")),
+    return h("details", { ontoggle: look }, h("summary", {}, s.number ? T`Season ${s.number}` : T("Specials"), h("span.dim.num", {}, `  ${s.have}/${s.total}${on ? "" : T(", not followed")}`)),
+      h(".row", {}, h("button", { onclick: act(async () => { await api("PUT", `library/series/${id}/season/${s.number}`, { on: !on }); d.close(); title(kind, id); }) }, on ? T("Stop following") : T("Follow and search")),
         h("button", { onclick: () => releases(kind, id, { season: s.number }, T`${t.title} season ${s.number}`) }, T("Manual search")),
         t.own && s.number > 0 && h("button", { onclick: () => previewSeason(id, s.number, T`${t.title} season ${s.number}`) }, T("Preview choice")),
         t.own && s.have > 0 && h("button", { onclick: () => findSubtitles(kind, id, { season: s.number }, T`${t.title} season ${s.number}`, again) }, T("Subtitle search")),
@@ -1269,8 +1288,8 @@ async function title(kind, id) {
     }
   };
   if (kind === "film" || t.own) setTimeout(follow);
-  const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.year, size(t.size)].filter(Boolean).join(", ")), stateOf(t.busy ? "downloading" : t.state), mine, dates(t))), live, h("p", {}, t.overview),
-    h(".row", {}, h("button.main", { onclick: act(() => api("POST", `library/${kind}/${id}/search`, {}), T("Search started.")) }, kind === "film" ? T("Search now") : T("Search all missing")),
+  const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.year, size(t.size)].filter(Boolean).join(", ")), stateOf(t.busy ? "downloading" : t.state), mine, dates(t))), live, h("p", {}, t.overview), followed(kind, id, t, () => { d.close(); title(kind, id); }),
+    h(".row", {}, (t.monitored || !t.own || kind === "series") && h("button.main", { onclick: act(() => api("POST", `library/${kind}/${id}/search`, {}), T("Search started.")) }, kind === "film" ? T("Search now") : T("Search all missing")),
       (kind === "film" || t.own) && h("button", { onclick: () => releases(kind, id, {}, t.title) }, T("Manual search")), search, h("button", { onclick: () => d.close() }, T("Close"))),
     kind === "film" && t.looked && searchInfo(kind, id, null, t.looked, t.looked.news, t.looked.indexers),
     t.own?.warning && h("p.note", {}, S(t.own.warning)),

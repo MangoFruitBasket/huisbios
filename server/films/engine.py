@@ -304,6 +304,14 @@ class BuiltinFilms(Library):
         await self.lift(id)
         await self.search_now(id)
 
+    async def watch(self, id, on) -> None:
+        if r := self.at_radarr(id):
+            return await r.watch(id, on)
+        f = self.one(id)
+        if bool(f["monitored"]) != on:
+            self.store.run("UPDATE films SET monitored=?, retry=NULL, tries=0 WHERE id=?", int(on), id)
+            self.note(f["title"], "You follow this film" if on else "You stopped following this film")
+
     async def remove(self, id, delete_files) -> None:
         if r := self.at_radarr(id):
             return await r.remove(id, delete_files)

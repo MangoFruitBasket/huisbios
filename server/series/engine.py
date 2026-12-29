@@ -292,7 +292,19 @@ class BuiltinSeries(Library):
         await self.lift(id)
         await self.search_now(id)
 
+    async def watch(self, id, on) -> None:
+        """Follows the series as a whole or not. Each episode keeps its own setting."""
+        s = self.one(id)
+        if bool(s["monitored"]) == on:
+            return
+        self.store.run("UPDATE series SET monitored=? WHERE id=?", int(on), id)
+        if not on:
+            self.settled(e["id"] for e in self.parts(id))           # no new tries for what was still being looked for
+        self.note(s["title"], "You follow this series" if on else "You stopped following this series")
+
     async def watch_season(self, id, season, on) -> None:
+        if on and not self.one(id)["monitored"]:                    # only the season that was asked for, not the others that were on when the series went off
+            self.store.run("UPDATE episodes SET monitored=0 WHERE series_id=? AND season!=?", id, season)
         self.store.run("UPDATE episodes SET monitored=? WHERE series_id=? AND season=?", int(on), id, season)
         if on:
             self.store.run("UPDATE series SET monitored=1 WHERE id=?", id)

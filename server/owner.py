@@ -6,7 +6,7 @@ import json
 import os
 import secrets
 import time
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -104,6 +104,10 @@ class SearchNow(BaseModel):
 
 class Watch(BaseModel):
     on: bool
+
+
+class Follow(Watch):
+    missing: bool = False           # also look for what is missing now, instead of only for what is still to come
 
 
 class Grab(BaseModel):
@@ -495,6 +499,20 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         if body.season is None:         # "I want this": earlier refusals don't count any more
             await hub.library(kind).lift(id)
         await hub.library(kind).search_now(id, body.season)
+
+    @app.put("/api/library/{kind}/{id}/follow", dependencies=[me])
+    async def follow(kind: Kind, id: int, body: Follow):
+        library, now = hub.library(kind), datetime.now(timezone.utc).isoformat()
+        try:
+            if kind == "series" and body.on and not body.missing:
+                if old := [e["id"] for e in await library.episodes(id) if e["season"] and e["monitored"] and not e["have"] and e["date"] and e["date"] <= now]:
+                    await library.unfollow(old)
+            await library.watch(id, body.on)
+            if body.on and body.missing:
+                await library.lift(id)
+                await library.search_now(id)
+        finally:
+            hub.forget(kind)
 
     @app.put("/api/library/series/{id}/season/{season}", dependencies=[me])
     async def watch(id: int, season: int, body: Watch):

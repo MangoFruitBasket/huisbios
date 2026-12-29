@@ -166,6 +166,14 @@ def test_library(owner, world):
     assert [x[1] for x in log("sonarr") if x[0] == "COMMAND"][-2:] == [{"name": "SeriesSearch", "seriesId": 3}, {"name": "EpisodeSearch", "episodeIds": [12, 13]}]
     assert owner.post("/api/library/series/unfollow", json={"episodes": [12, 13]}).status_code == 200
     assert log("sonarr")[-1] == ["MONITOR", {"episodeIds": [12, 13], "monitored": False}]
+    # following as a whole
+    follow = lambda kind, id, **b: owner.put(f"/api/library/{kind}/{id}/follow", json=b).status_code
+    known = lambda kind, id: owner.get(f"/api/library/{kind}/{id}").json()["monitored"]
+    assert client(OWNER).put("/api/library/series/2/follow", json={"on": False}).status_code == 401
+    assert follow("series", 2, on=False) == follow("film", 2, on=False) == 200 and not known("series", 2) and not known("film", 2)
+    assert follow("series", 2, on=True) == 200 and known("series", 2) and log("sonarr")[-2:] == [["MONITOR", {"episodeIds": [12, 13], "monitored": False}], ["PUT", 2]]       # only what is still to come
+    assert follow("series", 2, on=False) == follow("series", 2, on=True, missing=True) == follow("film", 2, on=True) == 200 and known("film", 2)
+    assert log("sonarr")[-1] == ["COMMAND", {"name": "SeriesSearch", "seriesId": 2}] and log("radarr")[-1] == ["PUT", 2]
     gone = owner.post("/api/library/film", json={"ref": "tmdb:602", "profile": 7}).json()["id"]
     r = owner.post("/api/library/film/remove", json={"ids": [987, gone]}).json()
     assert r["done"] == [gone] and [x["id"] for x in r["left"]] == [987] and log("radarr")[-1] == ["DELETE", gone, False]

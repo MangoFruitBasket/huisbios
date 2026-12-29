@@ -1007,3 +1007,18 @@ async def test_several_are_searched_one_after_the_other(w):
     again.line.go()
     await settle(again)
     assert done == [ids[0]]
+
+
+@run
+async def test_following_can_go_off_and_on(w):
+    id = await add(w, 10)
+    await w.e.watch(id, False)
+    assert w.e.plan(w.e.one(id))["state"] == "unwatched" and w.e.due() == [] and w.e.log()[0]["what"] == "You stopped following this film"
+    w.browser.rows = [row("Paper.Harbour.2019.1080p.BluRay.x264-GRP")]
+    await w.e.search_now(id)
+    await settle(w.e)
+    assert not taken(w)
+    await w.e.watch(id, True)
+    await w.e.search_now(id)
+    await settle(w.e)
+    assert len(taken(w)) == 1 and w.e.log()[-1] and (await w.e.titles())[0].monitored

@@ -1461,3 +1461,25 @@ async def test_ticked_episodes(w):
     await w.e.unfollow([a, c])
     assert {a, c}.isdisjoint({x["episode_id"] for x in (await w.e.missing())["items"]}) and b in {x["episode_id"] for x in (await w.e.missing())["items"]}
     assert w.e.log()[0]["what"] == "You stopped following episodes"
+
+
+@run
+async def test_following_a_whole_series(w):
+    id = await add(w, 1001)
+    on = lambda: {e["season"] for e in w.e.parts(id) if e["monitored"]}
+    missing = (await w.e.missing())["total"]
+    w.e.owe([e["id"] for e in w.e.parts(id)])
+    await w.e.watch(id, False)
+    # nothing is looked for any more, and what was chosen for the seasons stays
+    assert (await w.e.missing())["total"] == 0 and w.store.get("series_owed") == {} and on() == {1, 2} and not (await w.e.titles())[0].monitored
+    assert w.e.log()[0]["what"] == "You stopped following this series"
+    await w.e.watch(id, True)
+    assert (await w.e.missing())["total"] == missing > 0 and w.e.log()[0]["what"] == "You follow this series"
+    # one season of a series that is off: only that one
+    await w.e.watch(id, False)
+    await w.e.watch_season(id, 2, True)
+    await settle(w.e)
+    assert on() == {2} and (await w.e.titles())[0].monitored
+    await w.e.watch_season(id, 1, True)
+    await settle(w.e)
+    assert on() == {1, 2}
