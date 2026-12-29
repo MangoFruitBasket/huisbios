@@ -713,7 +713,7 @@ async def test_progress_of_filing(w):
         async with w.e.disk:                        # something else is being filed
             await w.e.follow_downloads()
             q = (await w.e.queue())[0]
-            assert q.state == "waiting for another import" and q.left == q.size
+            assert q.state == "waiting for another import" and q.left == 0         # all there: not 0%
         await settle(w.e)
     finally:
         files.disk.copy, files.os.link = real, link
@@ -1414,3 +1414,32 @@ async def test_best_known_series_comes_first(w):
     w.e.guide.web = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=[{"show": s} for s in rows])))
     found = await w.e.lookup("lantern")
     assert [t.ref for t in found] == ["tvdb:14", "tvdb:12", "tvdb:11", "tvdb:15"] and found[1].known == 93
+
+
+@run
+async def test_a_new_download_never_gets_the_number_of_a_removed_one(w):
+    old, new = "Signal.Box.S01E02.1080p.WEB-DL-OLD", "Signal.Box.S01E02.1080p.WEB-DL-NEW"
+    w.browser.rows = [row(old)]
+    id = await add(w, 1006)
+    first = (await w.e.queue())[0].id
+    await w.e.drop(first, False)
+    w.browser.rows = [row(new)]
+    await w.e.search(id)
+    await settle(w.e)
+    assert (await w.e.queue())[0].id > first
+    video(w.down / "NzbDownloads/TV Downloads" / new, new + ".mkv")
+    next(iter(w.nzb)).update(state="done", done=100)
+    await round_(w)
+    assert (1, 2) in have(w, id) and not await w.e.queue() and not w.e.at_work
+
+
+@run
+async def test_filing_never_hangs_without_a_word(w):
+    title = "Signal.Box.S01E02.1080p.WEB-DL-GRP"
+    w.browser.rows = [row(title)]
+    await add(w, 1006)
+    w.store.run("UPDATE grabs SET state='importing'")          # and nobody works on it
+    assert [(q.state, q.left) for q in await w.e.queue()] == [("about to be imported", 0)]
+    await round_(w)
+    q = (await w.e.queue())[0]
+    assert q.state == "import waiting" and q.problems == ["Filing stopped halfway."]
