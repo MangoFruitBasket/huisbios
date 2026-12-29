@@ -596,6 +596,7 @@ export const SERVER = {
   "Looking for English subtitles first, and then for Dutch ones.": "Zoekt eerst Engelse ondertitels, en dan Nederlandse.",
   "{} has {} English and {} Dutch.": "{} heeft {} Engelse en {} Nederlandse.",
   "{} has {} Dutch.": "{} heeft {} Nederlandse.",
+  "Left out, because a machine translated them: {} Dutch.": "Niet meegeteld, omdat een computer ze heeft vertaald: {} Nederlandse.",
   "In line until a site gives downloads again.": "In de rij tot een site weer downloads geeft.",
   "The order must hold every site once.": "In de volgorde moet elke site één keer staan.",
   "Reading the subtitles in the video.": "Leest de ondertitels in de video.",

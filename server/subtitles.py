@@ -53,6 +53,7 @@ HOUR = 3600
 NEVER = 1e12                # as the next time: it was tried often enough
 AGAIN = [6 * HOUR, 24 * HOUR, 3 * 24 * HOUR, 7 * 24 * HOUR, 14 * 24 * HOUR, 30 * 24 * HOUR]        # a translation often comes some days after the episode
 MOST = 5_000_000            # bytes of one download
+PAGES = 3                   # of one answer of OpenSubtitles, while a language is still missing
 TRIES = 5                   # subtitles that are downloaded for one language: there is a limit per day
 SHOWN = 20                  # searches at hand, with those that are running
 KEPT = 2000                 # and in the history
@@ -337,31 +338,84 @@ class Sites:
             return await self.open(method, path, True, **kw)
         return r
 
-    async def search_open(self, want: Wanted, languages: list[str], mark: str) -> list[Found]:
+    async def search_open(self, want: Wanted, languages: list[str], mark: str, left: dict | None = None) -> list[Found]:
+        """OpenSubtitles hasn't linked every film and series to every number, and new ones often miss one. So while a language
+        is missing it is asked in the next way: by each number, and at last by name. Left gets the translations by a machine."""
         number = re.sub(r"\D", "", want.imdb).lstrip("0")
         series = want.season is not None
-        ask = {"languages": ",".join(sorted(languages)), "ai_translated": "exclude", "machine_translated": "exclude"}
-        if mark:
-            ask["moviehash"] = mark
+        episode = {"season_number": want.season, "episode_number": want.number} if series else {}
         if series:
-            ask |= {"season_number": want.season, "episode_number": want.number} | ({"parent_imdb_id": number} if number else {"query": want.title.lower()})
+            ways = [("parent_imdb_id", {"parent_imdb_id": number})] if number else []
+            ways.append(("title", {"query": want.title.lower()}))
         else:
-            ask |= {"tmdb_id": want.tmdb} if want.tmdb else {"imdb_id": number} if number else {"query": want.title.lower(), "year": want.year}
-        r = await self.open("GET", "/subtitles", params=sorted(ask.items()))         # in this order, or it sends us on
-        if r.status_code >= 300:
-            raise ConnectorError("OpenSubtitles is not answering normally.")
-        out = []
-        for x in self._said(r).get("data") or []:
-            a = x.get("attributes") or {}
-            about, own = a.get("feature_details") or {}, a.get("files") or []
-            if a.get("language") not in languages or len(own) != 1 or a.get("foreign_parts_only") or a.get("ai_translated") or a.get("machine_translated"):
-                continue
-            if series and (about.get("season_number"), about.get("episode_number")) != (want.season, want.number):
-                continue
-            if not number and series and _plain(about.get("parent_title") or "") != _plain(want.title):
-                continue
-            out.append(Found("opensubtitles", str(own[0]["file_id"]), a["language"], [x for x in (a.get("release"), own[0].get("file_name")) if x], bool(a.get("moviehash_match")), bool(a.get("hearing_impaired")), a.get("download_count") or 0))
-        return out
+            ways = [("tmdb_id", {"tmdb_id": want.tmdb})] if want.tmdb else []
+            ways += [("imdb_id", {"imdb_id": number})] if number else []
+            ways.append(("title", {"query": want.title.lower()} | ({"year": want.year} if want.year else {})))
+        out: dict[str, Found] = {}
+        machine: dict[str, str] = {}            # the file and its language
+        enough = lambda: {f.language for f in out.values() if not f.hi} >= set(languages)
+        for i, (by, way) in enumerate(ways):
+            # the ones by a machine are asked for too, only to be able to say that they are there
+            ask = {"languages": ",".join(sorted(languages)), "machine_translated": "include"} | episode | way
+            if mark and not i:              # not again, in case it is the fingerprint that is in the way
+                ask["moviehash"] = mark
+            got, kept, without = 0, len(out), {}
+            try:
+                for page in range(1, PAGES + 1):
+                    r = await self.open("GET", "/subtitles", params=sorted((ask | ({"page": page} if page > 1 else {})).items()))         # in this order, or it sends us on
+                    if r.status_code >= 300:
+                        raise ConnectorError("OpenSubtitles is not answering normally.")
+                    said = self._said(r)
+                    for x in said.get("data") or []:
+                        got += 1
+                        a = x.get("attributes") or {}
+                        about, own = a.get("feature_details") or {}, a.get("files") or []
+                        if a.get("language") not in languages:
+                            skip = "language"
+                        elif len(own) != 1:
+                            skip = "several_files"
+                        elif a.get("foreign_parts_only"):
+                            skip = "foreign_parts"
+                        elif series and (about.get("season_number"), about.get("episode_number")) != (want.season, want.number):
+                            skip = "other_episode"
+                        elif by == "title" and not self.same(want, about, number):
+                            skip = "other_title"
+                        elif a.get("ai_translated") or a.get("machine_translated"):
+                            skip = "machine"
+                            machine[str(own[0]["file_id"])] = a["language"]
+                        else:
+                            f = Found("opensubtitles", str(own[0]["file_id"]), a["language"], [x for x in (a.get("release"), own[0].get("file_name")) if x], bool(a.get("moviehash_match")), bool(a.get("hearing_impaired")), a.get("download_count") or 0)
+                            out.setdefault(f.id, f)
+                            continue
+                        without[skip] = without.get(skip, 0) + 1
+                    if page >= int(said.get("total_pages") or 1) or enough():
+                        break
+            except ConnectorError as e:
+                if not out:
+                    raise
+                note("subtitles: asked", site="opensubtitles", video=want.video.name, by=by, failed=str(e))      # what was found before still counts
+                break
+            note("subtitles: asked", site="opensubtitles", video=want.video.name, by=by, languages=ask["languages"], got=got, new=len(out) - kept, left_out=without)
+            if enough():
+                break
+        if left is not None:
+            for language in machine.values():
+                left[language] = left.get(language, 0) + 1
+        return list(out.values())
+
+    @staticmethod
+    def same(want: Wanted, about: dict, number: str) -> bool:
+        """Whether something that was found by name is about this film or series."""
+        series = want.season is not None
+        theirs = str((about.get("parent_imdb_id") if series else about.get("imdb_id")) or "")
+        if number and theirs == number or not series and want.tmdb and about.get("tmdb_id") == want.tmdb:
+            return True
+        title = _plain(str((about.get("parent_title") if series else about.get("title")) or ""))
+        if not title or title != _plain(want.title):
+            return False
+        if series:          # a series with the same name has a number of its own
+            return not number or not theirs
+        return not want.year or bool(about.get("year")) and abs(int(about["year"]) - want.year) <= 1
 
     async def fetch_open(self, f: Found) -> bytes:
         r = await self.open("POST", "/download", json={"file_id": int(f.id), "sub_format": "srt"})
@@ -430,9 +484,13 @@ class Sites:
             break
         raise ConnectorError(f"{SITES[site]} didn't give this subtitle.")
 
-    async def search(self, site: str, want: Wanted, languages: list[str], mark: str) -> list[Found]:
+    async def search(self, site: str, want: Wanted, languages: list[str], mark: str, left: dict | None = None) -> list[Found]:
         try:
-            found = await (self.search_open if site == "opensubtitles" else self.search_subdl)(want, languages, mark)
+            if site == "opensubtitles":
+                found = await self.search_open(want, languages, mark, left)
+            else:
+                found = await self.search_subdl(want, languages, mark)
+                note("subtitles: asked", site=site, video=want.video.name, languages=",".join(languages), new=len(found))
         except (KeyError, TypeError, ValueError, AttributeError) as e:          # an answer that looks different from what we know
             note.failed(f"subtitles, {site}", e)
             raise ConnectorError(f"{SITES[site]} is not answering normally.") from None
@@ -888,14 +946,17 @@ class Subtitles:
         async def offers(site: str) -> list[Found]:
             if site not in rows:
                 rows[site] = []
+                machine: dict[str, int] = {}
                 try:
-                    rows[site] = await self.sites.search(site, want, ask, mark)
+                    rows[site] = await self.sites.search(site, want, ask, mark, machine)
                 except ConnectorError as e:
                     problems.append(str(e))
                     step(str(e))
                 else:
                     count = {x: sum(f.language == x for f in rows[site]) for x in ("en", "nl")}
                     step(f"{SITES[site]} has {count['nl']} Dutch." if english else f"{SITES[site]} has {count['en']} English." if want.only == "en" else f"{SITES[site]} has {count['en']} English and {count['nl']} Dutch.")
+                    if machine.get("nl"):
+                        step(f"Left out, because a machine translated them: {machine['nl']} Dutch.")
             return rows[site]
 
         async def one(language: str) -> tuple[Found, lines.Said] | None:

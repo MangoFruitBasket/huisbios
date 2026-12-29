@@ -55,7 +55,7 @@ def mkv(path: Path, **said):
 class Net:
     """Both sites. Each subtitle: language, release, content, and what else is said about it."""
     def __init__(self):
-        self.open, self.subdl, self.calls, self.left, self.down = [], [], [], 20, False
+        self.open, self.subdl, self.calls, self.asked, self.left, self.down, self.page = [], [], [], [], 20, False, 50
 
     def __call__(self, r):
         p, q = r.url.path, r.url.params
@@ -72,9 +72,14 @@ class Net:
             assert r.headers["authorization"] == "Bearer t"
             if p.endswith("/subtitles"):
                 assert [*q] == sorted(q)
+                self.asked.append(dict(q))
                 about = {"season_number": int(q["season_number"]), "episode_number": int(q["episode_number"])} if "season_number" in q else {}
-                return httpx.Response(200, json={"data": [{"attributes": {"language": l, "release": n, "files": [{"file_id": i, "file_name": n}], "feature_details": about, "download_count": 5} | more}
-                                                          for i, (l, n, _, more) in enumerate(self.open) if l in q["languages"].split(",")]})
+                by = next(k for k in ("tmdb_id", "imdb_id", "parent_imdb_id", "query") if k in q)         # linked: the ways in which it is found
+                rows = [{"attributes": {"language": l, "release": n, "files": [{"file_id": i, "file_name": n}], "feature_details": about | more.get("about", {}), "download_count": 5} | more}
+                        for i, (l, n, _, more) in enumerate(self.open) if l in q["languages"].split(",") and by in more.get("linked", [by])
+                        and (q.get("machine_translated") == "include" or not more.get("machine_translated"))]
+                first = (int(q.get("page", 1)) - 1) * self.page
+                return httpx.Response(200, json={"total_pages": -(-len(rows) // self.page), "data": rows[first:first + self.page]})
             if self.left < 1:
                 return httpx.Response(406, json={"remaining": -1, "reset_time_utc": "2099-01-01T00:00:00.000Z"})
             self.left -= 1
@@ -148,6 +153,54 @@ async def test_dutch_is_timed_to_the_english_in_the_video(w):
     w.net.subdl = [("nl", "Paper.Harbour.2019.BluRay-X", srt(DUTCH[:-3], "nl"), {})]
     assert (await hand(w, id))["result"] == "Another Dutch subtitle added."
     assert {p.name for p in path.parent.iterdir()} == {path.name, made.name, path.stem + ".2.nl.srt"}
+
+
+@run
+async def test_not_linked_to_every_number(w):
+    """A new film often has subtitles that OpenSubtitles hasn't linked to the number at TMDB yet."""
+    id, path = await film(w, eng=text(ENGLISH, "en"))
+    w.net.open = [("nl", RELEASE, srt(DUTCH, "nl"), {"linked": ["imdb_id"]})]
+    row = await hand(w, id)
+    assert row["result"] == "Dutch subtitles added." and "OpenSubtitles has 1 Dutch." in row["steps"]
+    assert [next(k for k in ("tmdb_id", "imdb_id", "query") if k in q) for q in w.net.asked] == ["tmdb_id", "imdb_id"]
+    assert "moviehash" in w.net.asked[0] and "moviehash" not in w.net.asked[1]
+
+
+@run
+async def test_only_found_by_name(w):
+    """By name only what is surely this film."""
+    id, path = await film(w, eng=text(ENGLISH, "en"))
+    by_name = lambda **about: {"linked": ["query"], "about": about}
+    w.net.open = [("nl", RELEASE, srt(DUTCH, "nl"), by_name(title="Paper Harbour Returns", year=2019)), ("nl", RELEASE, srt(DUTCH, "nl"), by_name(title="Paper Harbour", year=1981))]
+    assert (await hand(w, id))["result"] == "No Dutch subtitles found yet." and not w.net.fetched()
+    w.net.open.append(("nl", RELEASE, srt(DUTCH, "nl"), by_name(title="Paper Harbour", year=2020)))
+    assert (await hand(w, id))["result"] == "Dutch subtitles added."
+    assert w.net.fetched() == 1 and w.s.store.one("SELECT found FROM subtitle_seen")["found"] == "opensubtitles:2"
+
+
+@run
+async def test_translated_by_a_machine_is_said(w):
+    id, path = await film(w, eng=text(ENGLISH, "en"))
+    w.net.open = [("nl", RELEASE, srt(DUTCH, "nl"), {"machine_translated": True}), ("nl", RELEASE, srt(DUTCH, "nl"), {"ai_translated": True})]
+    row = await hand(w, id)
+    assert {"OpenSubtitles has 0 Dutch.", "Left out, because a machine translated them: 2 Dutch."} <= {*row["steps"]} and row["result"] == "No Dutch subtitles found yet." and not w.net.fetched()
+
+
+@run
+async def test_dutch_on_a_later_page(w):
+    id, path = await film(w, eng=text(ENGLISH, "en"))
+    w.net.page = 2
+    w.net.open = [("nl", f"Machine.{n}", srt(DUTCH, "nl"), {"machine_translated": True}) for n in range(3)] + [("nl", RELEASE, srt(DUTCH, "nl"), {})]
+    assert (await hand(w, id))["result"] == "Dutch subtitles added." and [q.get("page") for q in w.net.asked] == [None, "2"]
+
+
+@run
+async def test_a_series_by_name(w):
+    """A series with the same name has a number of its own, and is left out."""
+    want = Wanted("series", 1, "", "Bad Kiwi", Path("x.mkv"), Path("."), "Bad.Kiwi.S01E02.WEB-GRP", imdb="tt0000001", season=1, number=2)
+    by_name = lambda **about: {"linked": ["query"], "about": {"parent_title": "Bad Kiwi"} | about}
+    w.net.open = [("nl", "Old.one", b"", by_name(parent_imdb_id=999)), ("nl", "Not.linked", b"", by_name()), ("nl", "Linked", b"", by_name(parent_imdb_id=1))]
+    assert [f.names[0] for f in await w.s.sites.search("opensubtitles", want, ["nl"], "")] == ["Not.linked", "Linked"]
 
 
 @run
