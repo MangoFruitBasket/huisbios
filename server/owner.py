@@ -303,6 +303,7 @@ class SubtitleSite(BaseModel):
     api_key: str = Field("", max_length=300)
     username: str = Field("", max_length=100)
     password: str = Field("", max_length=200)
+    vpn: bool | None = None
 
 
 class SubtitleOrder(BaseModel):
@@ -1093,7 +1094,11 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
 
     @app.put("/api/subtitles/sites/{site}", dependencies=[me])
     async def save_subtitle_site(site: Literal["opensubtitles", "subdl"], body: SubtitleSite):
-        await subtitles.sites.save(site, body.model_dump())
+        await subtitles.sites.save(site, body.model_dump(exclude={"vpn"}), body.vpn)
+
+    @app.put("/api/subtitles/sites/{site}/vpn", dependencies=[me])
+    async def subtitle_site_through_vpn(site: Literal["opensubtitles", "subdl"], body: Switch):
+        await subtitles.sites.through_vpn(site, body.on)
 
     @app.delete("/api/subtitles/sites/{site}", dependencies=[me])
     async def forget_subtitle_site(site: Literal["opensubtitles", "subdl"]):

@@ -1,5 +1,6 @@
 """Finding subtitles, against stand-ins for OpenSubtitles and SubDL. The videos are small, with invented lines."""
 import asyncio
+import base64
 import io
 import json
 import random
@@ -637,3 +638,56 @@ async def test_the_english_file_is_checked_with_the_video(w):
     seen[0] = []
     steps, to = await again(17)
     assert any("can't be checked" in x for x in steps) and "moved" not in to
+
+
+@run
+async def test_each_site_through_the_vpn(w):
+    asked, state = [], {"error": ""}
+
+    async def vpn(method, path, json):
+        assert (method, path) == ("POST", "/ask")
+        if state["error"]:
+            raise ConnectorError(state["error"])
+        asked.append(json["url"])
+        r = w.net(httpx.Request(json["method"], json["url"], headers=json["headers"], content=base64.b64decode(json["data"])))
+        return {"status": r.status_code, "headers": {k: v for k, v in r.headers.items() if k in ("content-type", "location")}, "data": base64.b64encode(r.content).decode()}
+    sites, saved = w.s.sites, lambda: w.store.get("subtitle_sites")
+    with pytest.raises(ConnectorError, match="can't be reached through the VPN"):         # nothing there yet: no other way
+        await sites.through_vpn("subdl", True)
+    sites.behind(vpn)
+    id, video = await film(w, eng=text(ENGLISH, "en"))
+    w.net.open = [("nl", "Paper.Harbour.2019.WEB-OTHER", srt(DUTCH, "nl", 7.5), {})]
+    w.net.subdl = [("nl", "Paper.Harbour.2019.BluRay-X", srt(DUTCH[:-3], "nl"), {})]
+
+    # it only goes on when the site answers there
+    for site, name in (("subdl", "SubDL"), ("opensubtitles", "OpenSubtitles")):
+        state["error"] = "The VPN is not connected, so the torrent client is off."
+        with pytest.raises(ConnectorError, match=f"The VPN is not connected, so {name} isn't asked"):
+            await sites.through_vpn(site, True)
+        assert not saved()[site].get("vpn")
+        state["error"] = ""
+        await sites.through_vpn(site, True)
+        assert saved()[site]["vpn"] and saved()[site]["api_key"]
+    assert saved()["opensubtitles"]["password"] == " pass "
+
+    # everything goes that way: logging in, searching, downloading, and where a site sends you on
+    asked.clear()
+    w.net.calls = []
+    assert (await hand(w, id))["state"] == "good" and (await hand(w, id))["result"] == "Another Dutch subtitle added."
+    assert len(asked) == len(w.net.calls) and {httpx.URL(x).host for x in asked} == {"api.opensubtitles.com", "www.opensubtitles.com", "api.subdl.com", "dl.subdl.com", "files.example"}
+
+    # without a VPN nothing is asked at all, also not with a new key
+    state["error"], w.net.calls, sites.token = "The VPN is not connected, so the torrent client is off.", [], None
+    row = await hand(w, id)
+    assert row["state"] == "bad" and "The VPN is not connected, so SubDL isn't asked." in row["steps"] and w.net.calls == []
+    with pytest.raises(ConnectorError, match="VPN is not connected"):
+        await sites.save("subdl", {"api_key": "subdl-key"})
+    assert w.net.calls == []
+
+    # one of them back to the normal connection, and a limit is understood through the VPN too
+    await sites.through_vpn("subdl", False)
+    assert w.net.calls and "vpn" not in saved()["subdl"] and saved()["opensubtitles"]["vpn"]
+    state["error"], w.net.left = "", 0
+    w.net.open.append(("nl", RELEASE, srt(DUTCH[:-5], "nl"), {}))
+    await hand(w, id)
+    assert sites.awake() == ["subdl"]

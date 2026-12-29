@@ -69,6 +69,11 @@ class Fetch(BaseModel):
     headers: dict[str, str] = {}
 
 
+class Ask(Fetch):
+    method: Literal["GET", "POST"] = "GET"
+    data: str = Field("", max_length=100_000)
+
+
 class Pia(BaseModel):
     gateway: str
     host: str
@@ -468,6 +473,23 @@ def build(c: Client) -> FastAPI:
                 except (httpx.HTTPError, httpx.InvalidURL):
                     raise HTTPException(502, "The site can't be reached through the VPN.") from None
         raise HTTPException(502, "The site keeps redirecting.")
+
+    @app.post("/ask")
+    async def ask(body: Ask):
+        """One request for a site with an account, such as one for subtitles. Gives the answer as it is: also an error, and where it sends you on."""
+        if not body.url.startswith(("http://", "https://")):
+            raise HTTPException(422, "Only web addresses can be opened.")
+        extra = {k: v for k, v in body.headers.items() if k.lower() not in ("host", "cookie", "connection", "content-length", "accept-encoding") and "\n" not in k + v}
+        try:
+            async with httpx.AsyncClient(timeout=30, trust_env=False) as web, web.stream(body.method, body.url, headers=extra, content=base64.b64decode(body.data)) as r:
+                data = bytearray()
+                async for part in r.aiter_bytes():
+                    data += part
+                    if len(data) > MAX_FETCH:
+                        raise HTTPException(502, "The answer is too large.")
+        except (httpx.HTTPError, httpx.InvalidURL):
+            raise HTTPException(502, "The site can't be reached through the VPN.") from None
+        return {"status": r.status_code, "headers": {k: r.headers[k] for k in ("content-type", "location") if k in r.headers}, "data": base64.b64encode(data).decode()}
 
     @app.post("/pia-port")
     async def pia_port(body: Pia):

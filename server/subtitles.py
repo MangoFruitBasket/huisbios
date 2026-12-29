@@ -7,6 +7,7 @@ One that can't be trusted is left out: no subtitle is better than one that runs 
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import io
 import json
@@ -203,6 +204,17 @@ def _episode(name: str, want: Wanted) -> bool:
     return bool(p and p.episodes == [want.number] and p.seasons == [want.season])
 
 
+class Tunnel(httpx.AsyncBaseTransport):
+    """Asks through the VPN. The part behind it does one request at a time and follows nothing by itself, so keys go where they would go otherwise."""
+
+    def __init__(self, ask):
+        self.ask = ask
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        got = await self.ask("POST", "/ask", json={"method": request.method, "url": str(request.url), "headers": dict(request.headers), "data": base64.b64encode(await request.aread()).decode()})
+        return httpx.Response(got["status"], headers=got["headers"], content=base64.b64decode(got["data"]))
+
+
 class Sites:
     """The two sites, behind the same three questions: does the account work, what is there, and give me this one."""
 
@@ -214,6 +226,11 @@ class Sites:
         self.rest: dict[str, float] = {}            # until when a site has had enough
         self.gate = asyncio.Lock()
         self.next = 0.0
+        self.tunnel: httpx.AsyncClient | None = None        # the same as web, but through the VPN
+
+    def behind(self, ask) -> None:
+        """Ask is how the part behind the VPN is reached."""
+        self.tunnel = httpx.AsyncClient(timeout=70, headers=self.web.headers, transport=Tunnel(ask))
 
     def saved(self) -> dict[str, dict]:
         return self.store.get("subtitle_sites", {})
@@ -227,40 +244,55 @@ class Sites:
         saved = self.saved()
         return [k for k in self.order() if k in saved and self.rest.get(k, 0) <= time.time()]
 
-    async def save(self, site: str, config: dict) -> None:
-        """Tries it first. An empty key or password keeps the saved one."""
+    async def save(self, site: str, config: dict, vpn: bool | None = None) -> None:
+        """Tries it first. An empty key or password keeps the saved one, and without a choice the VPN stays as it was."""
         old = self.saved().get(site, {})
+        way = {"vpn": True} if (old.get("vpn") if vpn is None else vpn) else {}
         new = {k: v.strip() if k != "password" else v for k, v in config.items()}
         new = {k: v or old.get(k, "") for k, v in new.items()}
         if site == "opensubtitles":
             if not all(new.get(k) for k in ("api_key", "username", "password")):
                 raise ConnectorError("OpenSubtitles needs an API key, a username and a password.")
+            new |= way
             _, _, allowed = await self.login(new)
             new["allowed"] = allowed
         else:
-            new = {"api_key": new.get("api_key", "")}
+            new = {"api_key": new.get("api_key", "")} | way
             if not new["api_key"]:
                 raise ConnectorError("SubDL needs an API key.")
-            await self.subdl(new["api_key"], type="movie", imdb_id="tt0133093", languages="EN", subs_per_page=1)
+            await self.subdl(new, type="movie", imdb_id="tt0133093", languages="EN", subs_per_page=1)
         self.store.put("subtitle_sites", self.saved() | {site: new})
         self.rest.pop(site, None)
         if site == "opensubtitles":
             self.token = None
+
+    async def through_vpn(self, site: str, on: bool) -> None:
+        """On or off only when the site answers that way."""
+        if site not in self.saved():
+            raise ConnectorError(f"Connect {SITES[site]} first.")
+        await self.save(site, {k: "" for k in ("api_key", "username", "password")}, on)
+        note("subtitles: through the VPN", site=site, on=on)
 
     def forget(self, site: str) -> None:
         self.store.put("subtitle_sites", {k: v for k, v in self.saved().items() if k != site})
         if site == "opensubtitles":
             self.token = None
 
-    async def ask(self, site: str, method: str, url: str, **kw) -> httpx.Response:
+    async def ask(self, site: str, method: str, url: str, config: dict | None = None, **kw) -> httpx.Response:
+        """Config is for one that isn't saved yet. With the VPN chosen it never goes over the normal connection instead."""
+        vpn = (self.saved().get(site, {}) if config is None else config).get("vpn")
+        if vpn and not self.tunnel:
+            raise ConnectorError(f"{SITES[site]} can't be reached through the VPN.")
         for attempt in range(3):
             async with self.gate:           # both allow only a few questions per second
                 await asyncio.sleep(max(0, self.next - time.monotonic()))
                 self.next = time.monotonic() + .4
             try:
-                r = await self.web.request(method, url, **kw)
+                r = await (self.tunnel if vpn else self.web).request(method, url, **kw)
             except httpx.HTTPError:
                 raise ConnectorError(f"{SITES[site]} can't be reached.") from None
+            except ConnectorError as e:
+                raise ConnectorError(f"The VPN is not connected, so {SITES[site]} isn't asked." if "not connected" in str(e) else f"{SITES[site]} can't be reached through the VPN.") from None
             if r.status_code == 429 and self._said(r).get("error") in ("daily_limit", "api_download_limit_exceeded", "download_limit_exceeded"):
                 raise self.enough(site)
             if r.status_code not in (429, 502, 503):
@@ -283,7 +315,7 @@ class Sites:
 
     # OpenSubtitles
     async def login(self, config: dict) -> tuple[str, str, int]:
-        r = await self.ask("opensubtitles", "POST", f"{OPEN}/api/v1/login", headers={"api-key": config["api_key"]}, json={"username": config["username"], "password": config["password"]})
+        r = await self.ask("opensubtitles", "POST", f"{OPEN}/api/v1/login", config, headers={"api-key": config["api_key"]}, json={"username": config["username"], "password": config["password"]})
         said = self._said(r)
         if r.status_code in (400, 401):
             raise ConnectorError("OpenSubtitles doesn't accept this username and password. Use your username, not your email address.")
@@ -343,8 +375,8 @@ class Sites:
         return await self.get("opensubtitles", said["link"])
 
     # SubDL
-    async def subdl(self, key: str, **ask) -> list[dict]:
-        r = await self.ask("subdl", "GET", f"{SUBDL}/api/v1/subtitles", params=ask | {"api_key": key})
+    async def subdl(self, config: dict, **ask) -> list[dict]:
+        r = await self.ask("subdl", "GET", f"{SUBDL}/api/v1/subtitles", config, params=ask | {"api_key": config["api_key"]})
         said = self._said(r)
         error = str(said.get("error") or said.get("message") or "").lower()
         if r.status_code in (401, 403) or said.get("status") is False and "key" in error:
@@ -360,7 +392,7 @@ class Sites:
         if series:
             ask |= {"season_number": want.season, "episode_number": want.number}
         out = []
-        for x in await self.subdl(self.saved()["subdl"]["api_key"], **ask):
+        for x in await self.subdl(self.saved()["subdl"], **ask):
             language = str(x.get("language") or "").lower()
             said = [str(n) for n in [x.get("release_name"), *(x.get("releases") or [])] if n]
             if language not in languages or not x.get("url") or x.get("ai_translated") or any(re.search(r"\bforced\b", n, re.I) for n in said):
@@ -457,7 +489,7 @@ class Subtitles:
     def public(self) -> dict:
         saved, release = self.sites.saved(), self.borrow.setup()
         saved |= {RELEASE: {}} if release["on"] else {}
-        return {"most": release["most"], "loans": self.borrow.list(), "sites": [{"id": k, "label": v, "on": k in saved, "username": saved.get(k, {}).get("username", ""), "allowed": saved.get(k, {}).get("allowed", 0), **self.count(k), "bad": self.store.one("SELECT COUNT(*) n FROM subtitle_bad WHERE found LIKE ?", k + ":%")["n"], "resting": k in saved and self.sites.rest.get(k, 0) > time.time()} for k in self.sites.order() for v in [LABELS[k]]],
+        return {"most": release["most"], "loans": self.borrow.list(), "sites": [{"id": k, "label": v, "on": k in saved, "vpn": bool(saved.get(k, {}).get("vpn")), "username": saved.get(k, {}).get("username", ""), "allowed": saved.get(k, {}).get("allowed", 0), **self.count(k), "bad": self.store.one("SELECT COUNT(*) n FROM subtitle_bad WHERE found LIKE ?", k + ":%")["n"], "resting": k in saved and self.sites.rest.get(k, 0) > time.time()} for k in self.sites.order() for v in [LABELS[k]]],
                 "automatic": self.automatic(), "waiting": self.store.one("SELECT COUNT(*) n FROM subtitle_hunts WHERE next<?", NEVER)["n"], "planned": self.planned(), "without": self.without(), "bad": self.reported(), **self.now()}
 
     def planned(self) -> list[dict]:

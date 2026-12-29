@@ -73,6 +73,7 @@ async def main():
     browser = Browser(hub, vpn, usenet)
     players = Players(store)
     subtitles = Subtitles(store, ready=players.ready)
+    subtitles.sites.behind(vpn.ask)
     hub.live["torrents"], hub.live["usenet"] = BuiltinTorrents(vpn), BuiltinUsenet(usenet)
     hub.own_series = series = BuiltinSeries(store, browser, vpn, usenet, lambda: hub.connected("series") if hub.config("series") else None, ready=players.ready, filed=subtitles.filed)
     hub.own_films = films = BuiltinFilms(store, browser, vpn, usenet, lambda: hub.connected("film") if hub.config("film") else None, ready=players.ready, filed=subtitles.filed)
