@@ -67,6 +67,8 @@ class BuiltinFilms(Library):
         self.disk, self.tidying, self.sweeping, self.comparing, self.tasks = asyncio.Lock(), asyncio.Lock(), asyncio.Lock(), asyncio.Lock(), set()
         self.searching: set[int] = set()
         self.stopped: set[int] = set()
+        self.at_work: set[int] = set()
+        self.last = store.one("SELECT MAX(id) n FROM film_grabs")["n"] or 0
         self.copied: dict[int, list] = {}       # as in the series engine
         self.strays: dict[tuple, float] = {}
         self.watched: dict[int, float] = {}
@@ -374,8 +376,8 @@ class BuiltinFilms(Library):
             pace = 0
             if g["state"] == "importing":
                 at, total, _, _, pace = self.copied.get(g["id"], (0, 0, 0, 0, 0))
-                size, left = total or size, max(0, (total or size) - at)
-            state = {"importing": ("importing" + (f" at {pace / 1048576:.0f} MB/s" if pace else "")) if g["id"] in self.copied else "waiting for another import", "attention": "import waiting"}.get(g["state"], j.get("state") or "queued")
+                size, left = total or size, max(0, total - at)          # while it waits it is simply all there
+            state = {"importing": ("importing" + (f" at {pace / 1048576:.0f} MB/s" if pace else "")) if g["id"] in self.copied else "waiting for another import" if self.disk.locked() else "about to be imported", "attention": "import waiting"}.get(g["state"], j.get("state") or "queued")
             out.append(QueueItem(g["id"], f"film-{g['id']}", g["film_id"], f"{g['title']} ({g['year']})" if g["year"] else g["title"], g["release"], size, 0 if g["state"] == "attention" else left, state,
                                  "Torrents" if g["protocol"] == "torrent" else "NZB", g["protocol"], [g["problem"]] if g["problem"] else []))
         if radarr := self.theirs():
@@ -632,11 +634,12 @@ class BuiltinFilms(Library):
         self.note(f["title"], "Would download it" if state == "trial" else "Downloading the film", f"{c.row['title']} from {c.row.get('source')}" + (". You chose this one." if by_hand else found_earlier(c.row)), state == "trial")
 
     def begin(self, film: int, release: str, protocol: str, job: str, source: str, size: int, state: str = "downloading", manual: bool = False) -> None:
-        id, now = max(FIRST, (self.store.one("SELECT MAX(id) n FROM film_grabs")["n"] or 0) + 1), time.time()
+        self.last = max(self.last, FIRST - 1)
+        id, now = self.number(), time.time()
         self.store.run("INSERT INTO film_grabs (id,film_id,release,protocol,job,source,size,state,created,moved,manual) VALUES (?,?,?,?,?,?,?,?,?,?,?)", id, film, release, protocol, job, source, size, state, now, now, int(manual))
 
     # ---- downloads
-    download, landed = BuiltinSeries.download, BuiltinSeries.landed
+    download, landed, number = BuiltinSeries.download, BuiltinSeries.landed, BuiltinSeries.number
     borrowed = staticmethod(lambda protocol, job: False)
 
     async def jobs(self) -> dict[str, dict]:
@@ -670,6 +673,10 @@ class BuiltinFilms(Library):
         await BuiltinSeries.clear_leftovers(self)
 
     async def follow_downloads(self) -> None:
+        for g in self.store.all("SELECT * FROM film_grabs WHERE state='importing'"):
+            if g["id"] not in self.at_work:             # shouldn't happen, but then it may not stay like that forever
+                note("filing ended without a result", number=g["id"], release=g["release"], stopped=g["id"] in self.stopped)
+                self.store.run("UPDATE film_grabs SET state='attention', problem='Filing stopped halfway.', moved=? WHERE id=?", time.time(), g["id"])
         self.store.run("UPDATE film_grabs SET state='downloading' WHERE state='attention' AND moved < ?", time.time() - RETRY)
         asked = time.time()
         jobs = await self.jobs()
@@ -678,6 +685,7 @@ class BuiltinFilms(Library):
                 continue                    # started this very moment, or that client doesn't answer now
             j = jobs.get(g["job"])
             if not j:
+                note("a download is gone from its downloader", number=g["id"], release=g["release"])
                 self.store.run("DELETE FROM film_grabs WHERE id=?", g["id"])      # taken out by hand
                 continue
             # time in which nobody looked (VPN down, container off) doesn't count as standing still
@@ -695,7 +703,7 @@ class BuiltinFilms(Library):
 
     def file_later(self, g: dict, source: Path, move: bool) -> None:
         self.store.run("UPDATE film_grabs SET state='importing' WHERE id=?", g["id"])
-        note("ready to be filed", release=g["release"], source=source, busy=self.disk.locked())
+        note("ready to be filed", number=g["id"], release=g["release"], source=source, busy=self.disk.locked())
 
         async def work():
             try:
@@ -705,7 +713,9 @@ class BuiltinFilms(Library):
                 raise
             finally:
                 self.copied.pop(g["id"], None)
+                self.at_work.discard(g["id"])
             await self.clear_up()
+        self.at_work.add(g["id"])
         self.later(work())
 
     async def find_strays(self) -> None:
@@ -725,6 +735,7 @@ class BuiltinFilms(Library):
                 if now - seen[key] < STRAY:
                     continue                # may have been started this very moment
                 if hit := choose.match({"title": j["name"]}, self.every(mine=True)):
+                    note("a download without a film was taken back in", release=j["name"], job=key[1])
                     self.begin(hit[0]["id"], j["name"], protocol, key[1], "", j.get("size") or 0)
                 elif j["state"] == "failed":
                     self.discard({"protocol": protocol, "job": key[1]})
@@ -748,6 +759,7 @@ class BuiltinFilms(Library):
                 filed = await asyncio.to_thread(self.import_film, g, f, source, move)
         except (shared.Stopped, shared.ImportProblem, OSError) as e:
             if g["id"] in self.stopped:
+                note("not filed, because it was removed", number=g["id"], release=g["release"])
                 return
             if isinstance(e, shared.Unusable):
                 await self.failed(g, str(e))

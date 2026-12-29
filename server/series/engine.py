@@ -87,6 +87,8 @@ class BuiltinSeries(Library):
         self.searching: set[int] = set()
         self.again: dict[int, dict[int, bool]] = {}         # series → episodes to search for right after, and whether recent results may be used
         self.stopped: set[int] = set()
+        self.at_work: set[int] = set()          # downloads that are being filed, or wait for their turn
+        self.last = store.one("SELECT MAX(id) n FROM grabs")["n"] or 0
         self.copied: dict[int, list] = {}     # download → bytes done, total, and three for the speed, while it is being filed
         self.strays: dict[tuple, float] = {}
         self.next_news = 0.0
@@ -498,8 +500,8 @@ class BuiltinSeries(Library):
             size, left = j.get("size") or g["size"], max(0, (j.get("size") or g["size"]) - (j.get("done") or 0))
             if g["state"] == "importing":
                 at, total, _, _, pace = self.copied.get(g["id"], (0, 0, 0, 0, 0))
-                size, left = total or size, max(0, (total or size) - at)
-            state = {"importing": ("importing" + (f" at {pace / 1048576:.0f} MB/s" if pace else "")) if g["id"] in self.copied else "waiting for another import", "attention": "import waiting"}.get(g["state"], j.get("state") or "queued")
+                size, left = total or size, max(0, total - at)          # while it waits it is simply all there
+            state = {"importing": ("importing" + (f" at {pace / 1048576:.0f} MB/s" if pace else "")) if g["id"] in self.copied else "waiting for another import" if self.disk.locked() else "about to be imported", "attention": "import waiting"}.get(g["state"], j.get("state") or "queued")
             for e in eps:
                 out.append(QueueItem(g["id"], f"series-{g['id']}", g["series_id"], f"{g['title']} S{e['season']:02}E{e['number']:02}", g["release"], size, 0 if g["state"] == "attention" else left, state,
                                      "Torrents" if g["protocol"] == "torrent" else "NZB", g["protocol"], [g["problem"]] if g["problem"] else []))
@@ -1025,7 +1027,7 @@ class BuiltinSeries(Library):
         else:
             job = await self.download(c.row)
         now = time.time()
-        self.store.run("INSERT INTO grabs (series_id,episodes,release,protocol,job,source,size,quality,state,created,moved,manual) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", s["id"], json.dumps([e["id"] for e in c.episodes]),
+        self.store.run("INSERT INTO grabs (id,series_id,episodes,release,protocol,job,source,size,quality,state,created,moved,manual) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", self.number(), s["id"], json.dumps([e["id"] for e in c.episodes]),
                        c.row["title"], c.row["protocol"], job, c.row.get("source") or "", c.row["size"], json.dumps({"quality": q.name, "version": q.version, "real": q.real, "group": c.parsed.group or ""}), state, now, now, int(by_hand))
         if state != "trial":
             record(self.store, "grab", "series", s["title"], n=len(c.episodes), size=c.row["size"], source=c.row.get("source"), protocol=c.row["protocol"], release=c.row["title"])
@@ -1034,6 +1036,11 @@ class BuiltinSeries(Library):
         self.note(s["title"], f"{'Would download' if state == 'trial' else 'Downloading'} {where}", f"{c.row['title']} from {c.row.get('source')}" + (". You chose this one." if by_hand else found_earlier(c.row)))
 
     # ---- downloads
+    def number(self) -> int:
+        """For a new download. Never one that was used before: what was removed stays in stopped, so a second one with that number would never be filed."""
+        self.last += 1
+        return self.last
+
     async def download(self, row: dict) -> str:
         """Only starts it. Gives the number that the downloader knows it by."""
         if row["protocol"] == "usenet":
@@ -1094,6 +1101,10 @@ class BuiltinSeries(Library):
                 pass            # the VPN is off, for example; next time then
 
     async def follow_downloads(self) -> None:
+        for g in self.store.all("SELECT * FROM grabs WHERE state='importing'"):
+            if g["id"] not in self.at_work:             # shouldn't happen, but then it may not stay like that forever
+                note("filing ended without a result", number=g["id"], release=g["release"], stopped=g["id"] in self.stopped)
+                self.store.run("UPDATE grabs SET state='attention', problem='Filing stopped halfway.', moved=? WHERE id=?", time.time(), g["id"])
         self.store.run("UPDATE grabs SET state='downloading' WHERE state='attention' AND moved < ?", time.time() - RETRY)
         asked = time.time()
         jobs = await self.jobs()
@@ -1104,6 +1115,7 @@ class BuiltinSeries(Library):
                 continue                    # that client doesn't answer now
             j = jobs.get(g["job"])
             if not j:
+                note("a download is gone from its downloader", number=g["id"], release=g["release"])
                 self.store.run("DELETE FROM grabs WHERE id=?", g["id"])      # taken out by hand
                 continue
             # time in which nobody looked (VPN down, container off) doesn't count as standing still
@@ -1124,7 +1136,7 @@ class BuiltinSeries(Library):
         self.store.run("UPDATE grabs SET state='importing' WHERE id=?", g["id"])
 
         asked = time.monotonic()
-        note("ready to be filed", release=g["release"], source=source, busy=self.disk.locked())
+        note("ready to be filed", number=g["id"], release=g["release"], source=source, busy=self.disk.locked())
 
         async def work():
             try:
@@ -1134,8 +1146,10 @@ class BuiltinSeries(Library):
                 raise
             finally:
                 self.copied.pop(g["id"], None)
+                self.at_work.discard(g["id"])
             await self.clear_up()
             note("done with filing", release=g["release"], seconds=round(time.monotonic() - asked, 1))
+        self.at_work.add(g["id"])
         self.later(work())
 
     async def find_strays(self) -> None:
@@ -1156,8 +1170,9 @@ class BuiltinSeries(Library):
                     continue                # may have been started this very moment
                 c = self.judge({"title": j["name"], "size": j.get("size") or 0, "protocol": protocol, "source": ""}, by_hand=True)
                 if c.episodes:
+                    note("a download without a series was taken back in", release=j["name"], job=key[1])
                     q, when = c.parsed.quality, time.time()
-                    self.store.run("INSERT INTO grabs (series_id,episodes,release,protocol,job,source,size,quality,state,created,moved,manual) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", c.episodes[0]["series_id"], json.dumps([e["id"] for e in c.episodes]),
+                    self.store.run("INSERT INTO grabs (id,series_id,episodes,release,protocol,job,source,size,quality,state,created,moved,manual) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", self.number(), c.episodes[0]["series_id"], json.dumps([e["id"] for e in c.episodes]),
                                    j["name"], protocol, key[1], "", j.get("size") or 0, json.dumps({"quality": q.name, "version": q.version, "real": q.real, "group": c.parsed.group or ""}), "downloading", when, when, 0)
                 elif j["state"] == "failed":
                     self.discard({"protocol": protocol, "job": key[1]})
@@ -1180,7 +1195,9 @@ class BuiltinSeries(Library):
             async with self.disk:
                 count, extra = await asyncio.to_thread(self.import_files, g, s, source, move)
         except (files.Stopped, files.ImportProblem, OSError) as e:
-            if g["id"] not in self.stopped:
+            if g["id"] in self.stopped:
+                note("not filed, because it was removed", number=g["id"], release=g["release"])
+            else:
                 await self.not_filed(g, s, e)
             return
         self.store.run("UPDATE grabs SET state=?, problem='', moved=? WHERE id=?", "done" if g["protocol"] == "torrent" else "cleared", time.time(), g["id"])

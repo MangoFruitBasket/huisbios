@@ -947,6 +947,33 @@ async def test_films_and_series_can_be_compared(w):
 
 
 @run
+async def test_a_new_film_never_gets_the_number_of_a_removed_download(w):
+    """Removing a download gave its number to the next one, which then counted as removed and stayed at importing forever."""
+    w.browser.rows = [row(HARBOUR[0]), row("Copper.Sky.2011.1080p.BluRay.x264-GRP", protocol="torrent")]
+    await add(w, 10)
+    first = w.store.one("SELECT id FROM film_grabs")["id"]
+    await w.e.drop(first, False)
+    id = await add(w, 12)
+    assert w.store.one("SELECT id FROM film_grabs")["id"] > first
+    name = "Copper Sky (2011) [1080p] [BluRay] [5.1] [YTS.BZ]"
+    video(w.down / "Torrent downloads/Movie Downloads" / name / "Copper.Sky.2011.1080p.BluRay.x264.AAC5.1-[YTS.BZ].mp4")
+    next(iter(w.vpn)).update(state="seeding", size=100, done=100, name=name)
+    await round_(w)
+    assert w.e.one(id)["file"] and w.store.one("SELECT state FROM film_grabs")["state"] == "done" and not w.e.at_work
+
+
+@run
+async def test_filing_a_film_never_hangs_without_a_word(w):
+    w.browser.rows = [row(HARBOUR[0])]
+    await add(w, 10)
+    w.store.run("UPDATE film_grabs SET state='importing'")
+    assert [(q.state, q.left) for q in await w.e.queue()] == [("about to be imported", 0)]
+    await round_(w)
+    q = (await w.e.queue())[0]
+    assert q.state == "import waiting" and q.problems == ["Filing stopped halfway."]
+
+
+@run
 async def test_several_are_searched_one_after_the_other(w):
     ids = [await add(w, n) for n in (10, 11)]
     w.store.run("UPDATE films SET start='now'")
