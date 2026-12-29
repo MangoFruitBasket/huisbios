@@ -135,3 +135,25 @@ def test_starts_when_the_past_cannot_be_read(tmp_path, monkeypatch):
     monkeypatch.setattr(Stats, "look_back", broken)
     Stats(store)
     assert not store.get("stats_filled") and not store.all("SELECT * FROM events")
+
+
+def test_history_of_downloads(tmp_path):
+    s = Stats(store := Store(tmp_path))
+    now = time.time()
+    record(store, "grab", "film", "A", release="A.1", source="Geek", protocol="usenet", size=5, at=now - 400)
+    record(store, "failed", "film", "A", release="A.1", why="Broken", at=now - 300)
+    record(store, "grab", "film", "A", release="A.2", source="Geek", protocol="usenet", at=now - 290)
+    record(store, "filed", "film", "A", release="A.2", at=now - 100)
+    # a season of Sonarr: one grab, filed one episode at a time, under another name
+    record(store, "grab", "series", "B", n=2, release="B.S01", app="Sonarr", job="J", at=now - 200)
+    for n in (1, 2):
+        record(store, "filed", "series", "B", release=f"B.S01E0{n}", app="Sonarr", job="J", at=now - 50)
+    record(store, "own", "other", "Own file", release="Own file", protocol="torrent", at=now)
+    x = s.downloads()
+    assert [(r["release"], r["state"], r["why"]) for r in x["rows"]] == [("Own file", "started", ""), ("B.S01", "done", ""), ("A.2", "done", ""), ("A.1", "failed", "Broken")]
+    assert not x["more"] and x["rows"][-1]["source"] == "Geek"
+    assert [r["release"] for r in s.downloads("film", "a.1")["rows"]] == ["A.1"]
+    assert [r["release"] for r in s.downloads(before=x["rows"][1]["id"])["rows"]] == ["A.2", "A.1"]
+    # what you added yourself isn't counted on the statistics page
+    total = s.about(None, None)["total"]
+    assert total["grab"] == 3 and total["film"] == 1

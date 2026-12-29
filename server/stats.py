@@ -20,13 +20,15 @@ EVERY, SOON = 6 * 3600, 600         # seconds between two copies of the history,
 PATIENCE = 6                # seconds that the page waits for that
 OVERLAP = 86400             # read again each time, for what was written in the meantime
 FAILED = 15                 # failed downloads that are shown
+SHOWN = 100                 # downloads that the history gives at a time
 OWN = "Thuisbios"
 PROTOCOL = {"1": "usenet", "2": "torrent", "usenet": "usenet", "torrent": "torrent"}
 
 
 def record(store: Store, what: str, kind: str, title: str, *, n: int = 1, size: int = 0, source: str = "", protocol: str = "", release: str = "", why: str = "",
            at: float | None = None, app: str = OWN, key: str | None = None, job: str = "") -> None:
-    """what is grab, filed, failed or subtitle. For a subtitle, source is the site and release the language. The same key is only counted once."""
+    """what is grab, filed, failed, subtitle, or own for a link or file you added yourself, which only the history shows. For a subtitle, source is the site and
+    release the language. The same key is only counted once."""
     store.run("INSERT INTO events (at,what,kind,title,n,size,source,protocol,release,why,app,key,job) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET n=MAX(n, excluded.n)",
               at or time.time(), what, kind, title, n, size or 0, source or "", protocol or "", release, why[:600], app, key, job)
 
@@ -160,12 +162,39 @@ class Stats:
             self.store.put(key, when(rows[-1]))
         note("statistics: history read", app=name, lines=len(rows), events=len(together))
 
-    # ---- the page
-    async def page(self, first: date | None, last: date | None) -> dict:
+    # ---- the pages
+    async def fresh(self) -> None:
         if any(time.monotonic() - self.looked.get(app.label, -SOON) >= SOON for app in self.apps()):
             task = asyncio.create_task(self.copy())
             await asyncio.wait({task}, timeout=PATIENCE)            # goes on by itself when it takes longer
+
+    async def page(self, first: date | None, last: date | None) -> dict:
+        await self.fresh()
         return self.about(first, last) | {"reading": self.copying.locked()}
+
+    def downloads(self, kind: str = "", q: str = "", before: int = 0) -> dict:
+        """Each download once, the newest first, with how it ended. before is the id of the last one that was already shown."""
+        found: list[dict] = []
+        started: dict[tuple, dict] = {}
+        for r in self.store.all("SELECT * FROM events WHERE what IN ('grab','own','filed','failed') ORDER BY at, id"):
+            key = (r["app"], r["job"]) if r["job"] else (r["app"], r["kind"], r["release"])
+            x = started.get(key) if r["what"] in ("filed", "failed") else None
+            if x is None:
+                x = {k: r[k] for k in ("id", "at", "kind", "title", "n", "size", "source", "protocol", "release", "app")} | {"state": "started", "why": "", "ended": None,
+                     "subtitles": r["what"] == "grab" and r["why"] == "subtitles"}
+                found.append(x)
+                if r["what"] in ("grab", "own"):
+                    started[key] = x
+            if r["what"] == "filed":                # a season of Sonarr is filed one episode at a time
+                x |= {"state": "done", "ended": r["at"], "why": ""}
+            elif r["what"] == "failed" and x["state"] != "done":
+                x |= {"state": "failed", "ended": r["at"], "why": r["why"]}
+        q = q.strip().lower()
+        found = [x for x in reversed(found) if (not kind or x["kind"] == kind) and (not q or q in f"{x['title']} {x['release']} {x['source']}".lower())]
+        found.sort(key=lambda x: -x["at"])
+        start = next((i + 1 for i, x in enumerate(found) if x["id"] == before), 0) if before else 0
+        return {"rows": found[start:start + SHOWN], "more": len(found) > start + SHOWN, "problems": [self.problems[a.label] for a in self.apps() if a.label in self.problems],
+                "reading": self.copying.locked()}
 
     def about(self, first: date | None, last: date | None) -> dict:
         start = {r["app"]: r["at"] for r in self.store.all("SELECT app, MIN(at) at FROM events GROUP BY app ORDER BY app=? DESC, app", OWN)}
@@ -174,7 +203,7 @@ class Stats:
         first = min(first or (day_of(min(start.values())) if start else today), last)
         unit, starts = steps(first, last)
         span = midnight(first), midnight(last + timedelta(days=1))
-        rows = self.store.all("SELECT * FROM events WHERE at>=? AND at<? ORDER BY at", *span)
+        rows = self.store.all("SELECT * FROM events WHERE what!='own' AND at>=? AND at<? ORDER BY at", *span)
         columns = [{"from": max(a, first).isoformat(), "until": min(b - timedelta(days=1), last).isoformat(), "film": 0, "series": 0, "subtitle": 0, "failed": 0} for a, b in zip(starts, [*starts[1:], last + timedelta(days=1)])]
         limits, at = [midnight(d) for d in starts[1:]], 0
         total = {"film": 0, "series": 0, "subtitle": 0, "failed": 0, "grab": 0, "size": 0}

@@ -9,7 +9,7 @@ import time
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Annotated, Literal
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import Depends, HTTPException, Request, Response
 from fastapi import Path as PathParam
@@ -394,6 +394,11 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     async def statistics(first: date | None = None, last: date | None = None):
         return await stats.page(first, last)
 
+    @app.get("/api/history", dependencies=[me])
+    async def download_history(kind: Literal["", "film", "series", "other"] = "", q: str = "", before: int = 0):
+        await stats.fresh()
+        return stats.downloads(kind, q[:100], before)
+
     # home
     @app.get("/api/overview", dependencies=[me])
     async def overview():
@@ -646,7 +651,14 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
             return done
         if not body.magnet and not body.file:
             raise HTTPException(422, "Paste a magnet link or choose a torrent file.")
-        return {"hash": await browser.start(body.magnet and body.magnet.strip(), body.file)}
+        magnet = body.magnet and body.magnet.strip()
+        hash = await browser.start(magnet, body.file)
+        name = parse_qs(urlsplit(magnet or "").query).get("dn", [""])[0]
+        if not name:                # the torrent client read it from the file
+            status = await outcome(lambda: vpn.ask("GET", "/torrents"))
+            name = next((r["name"] for r in status["data"] if r["hash"] == hash), "") if status["ok"] else ""
+        record(store, "own", "other", name or "Torrent", protocol="torrent", release=name)
+        return {"hash": hash}
 
     @app.get("/api/torrents/settings", dependencies=[me])
     async def all_torrent_settings():
@@ -728,6 +740,9 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         done = await usenet.ask("POST", "/jobs", json=await nzb_file(body) | {"place": "manual"})      # chosen by hand
         if row:
             picked(row, "usenet")
+        else:
+            name = body.name.removesuffix(".nzb")
+            record(store, "own", "other", name or "NZB", protocol="usenet", release=name)
         return done
 
     @app.post("/api/nzb/check", dependencies=[me])

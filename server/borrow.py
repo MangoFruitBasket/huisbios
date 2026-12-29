@@ -64,7 +64,7 @@ class Borrow:
     async def start(self, want, title: int, row: dict, automatic: bool, more: bool) -> None:
         job, now = await want.engine.download(row), time.time()
         self.store.run("INSERT INTO subtitle_loans (kind,item,title,label,release,protocol,job,size,created,moved,automatic,more) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", want.kind, want.item, title, want.label, row["title"], row["protocol"], job, row["size"], now, now, int(automatic), int(more))
-        record(self.store, "grab", want.kind, want.label, size=row["size"], source=row.get("source"), protocol=row["protocol"], release=row["title"])
+        record(self.store, "grab", want.kind, want.label, size=row["size"], source=row.get("source"), protocol=row["protocol"], release=row["title"], why="subtitles")
         note("subtitles: another release for its subtitles", video=want.label, release=row["title"], source=row.get("source"), size=row["size"], protocol=row["protocol"])
 
     async def follow(self, ended) -> None:

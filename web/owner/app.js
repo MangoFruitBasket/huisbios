@@ -8,7 +8,7 @@ const STATE = { available: T("Complete"), partial: T("Partly there"), downloadin
   pending: T("Waiting for you"), approved: T("Approved"), declined: T("Declined"), removed: T("Removed from library") };
 const SCOPE = { all: T("All seasons"), first: T("First season"), last: T("Latest season"), future: T("Only new episodes") };
 const PAGES = { home: T("Home"), library: T("Library"), missing: T("Missing"), downloads: T("Downloads"), subtitles: T("Subtitles"), requests: T("Requests"), indexers: T("Indexers"), settings: T("Settings") };
-const BELOW = { torrents: T("Torrents"), nzb: T("NZB") };          // pages under Downloads: in the menu on a computer, buttons at the top on a phone
+const BELOW = { torrents: T("Torrents"), nzb: T("NZB"), history: T("History") };          // pages under Downloads: in the menu on a computer, buttons at the top on a phone
 const TITLES = { ...PAGES, ...BELOW, series: T("Series without Sonarr"), films: T("Films without Radarr") };
 const START = { digital: T("From digital release"), cinema: T("From cinema release"), now: T("Right away") };
 const EDITION = { "": T("No preference"), extended: T("Extended version"), director: T("Director's cut"), imax: "IMAX", theatrical: T("Normal cinema version") };
@@ -321,6 +321,27 @@ const views = {
       h("section", {}, h("h2", {}, T("Busy now")), busy),
       h("section", {}, h("h2", {}, T("Planned checks")), h("p.dim", {}, T("When nothing was found for a new download, Thuisbios looks again after 6 hours, and after 1, 3, 7, 14 and 30 days.")), planned),
       h("section", {}, h("h2", {}, T("What happened")), log, first.jobs.length >= 20 && h(".row", {}, more))];
+  },
+  // What you look for and how far you went back stays while you are on the page
+  async history() {
+    const box = h("div"), say = h("div"), more = h("button", {}, T("Show older downloads"));
+    let rows = [], asked = 0;
+    const fill = async older => {
+      const mine = ++asked, q = new URLSearchParams({ kind: sought.kind, q: sought.q, before: older ? rows.at(-1).id : 0 });
+      const d = await api("GET", "history?" + q);
+      if (mine !== asked) return;
+      rows = older ? [...rows, ...d.rows] : d.rows;
+      say.replaceChildren(...d.problems.map(p => h("p.note", {}, S(p))), ...(d.reading ? [h("p.dim.small", {}, T("The history of Sonarr or Radarr is still being read. Open this page again in a minute."))] : []));
+      box.replaceChildren(...rows.length ? downloaded(rows).flat() : [h("p.dim", {}, sought.q || sought.kind ? T("Nothing found.") : T("Nothing yet."))]);
+      more.hidden = !d.more;
+    };
+    more.onclick = act(() => fill(true));
+    let timer;
+    const kind = h("select", { onchange: () => { sought.kind = kind.value; fill().catch(lost); } }, Object.entries({ "": T("Everything"), film: T("Films"), series: T("Series"), other: T("Other") }).map(([k, v]) => h("option", { value: k, selected: k === sought.kind }, v)));
+    const input = h("input", { type: "search", value: sought.q, oninput: () => { sought.q = input.value; clearTimeout(timer); timer = setTimeout(() => fill().catch(lost), 300); } });
+    await fill();
+    return [tabs("history"), h("h1", {}, T("History")), h("section", {}, h("p.dim", {}, T("What was downloaded, when and with what. The newest first.")),
+      h(".row.filters", {}, h("label", {}, T("Show"), kind), h("label", {}, T("Search"), input)), say, box, h(".row", {}, more))];
   },
   async torrents() {
     const vpn = await api("GET", "vpn"), on = vpn.state === "on";
@@ -718,6 +739,28 @@ const parts = {
 };
 
 let sources, browser = {};
+// The history: a heading for each day, and per download when, what and with what
+const sought = { kind: "", q: "" };
+function downloaded(rows) {
+  const days = [], time = t => new Date(t * 1000).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+  for (const x of rows) {
+    const day = date(x.at * 1000, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+    if (days.at(-1)?.[0] !== day) days.push([day, []]);
+    days.at(-1)[1].push(x);
+  }
+  const ended = x => {
+    if (x.state === "started") return x.subtitles ? T("Only for its subtitles") : null;
+    const when = date(x.ended * 1000) === date(x.at * 1000) ? time(x.ended) : moment(x.ended);
+    return x.state === "done" ? (x.ended - x.at >= 60 ? T`In your library at ${when}` : T("In your library")) : T`Failed: ${S(x.why) || T("No reason given.")}`;
+  };
+  return days.map(([day, list]) => [h("h2.day", {}, day), h("ul.list", {}, list.map(x => h("li", {}, h(".grow", {},
+    h("strong", {}, x.title || x.release, x.n > 1 && h("span.dim.small", {}, " " + one(x.n, "episode"))),
+    x.release && x.release !== x.title && h("p.small.file", {}, x.release),
+    h("p.dim.small", {}, [NZB[x.protocol], x.source, x.size && size(x.size), x.app !== "Thuisbios" && T`via ${x.app}`].filter(Boolean).join(", ")),
+    ended(x) && h("p.small", { class: x.state === "failed" ? "bad" : "dim" }, ended(x))),
+  h("span.dim.small.num", {}, time(x.at)))))]);
+}
+
 // The statistics page. Each chart has one thing in it, so its heading says what the colour is
 const RANGE = { week: T("Last 7 days"), month: T("Last 30 days"), year: T("Last 12 months"), all: T("Everything"), own: T("Own dates") };
 let range = { preset: "month" };

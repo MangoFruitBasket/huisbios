@@ -982,3 +982,8 @@ def test_calendar_link_counts_whole_days_of_your_own(tmp_path, monkeypatch):
     assert set(asked) == {("2026-12-28T00:00:00+01:00", "2027-01-04T23:59:59+01:00")}
     assert got == {"today": "2026-12-28", "until": "2027-01-04", "complete": False, "days": [
         {"date": "2026-12-28", "weekday": "Monday", "items": [{"kind": "series", "title": "Night", "episode": "S01E01 One", "time": "00:30"}]}]}
+
+
+def test_history(owner):
+    assert client(OWNER).get("/api/history").status_code == 401
+    assert set(owner.get("/api/history").json()) == {"rows", "more", "problems", "reading"}

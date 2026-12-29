@@ -1,5 +1,15 @@
 // Dutch for the admin part. Words everyone knows from these apps stay English: Downloads, Torrents, NZB, Indexers, seeds and so on.
 export const PAGE = {
+  // the download history
+  "History": "Geschiedenis",
+  "Show": "Tonen",
+  "Show older downloads": "Oudere downloads tonen",
+  "What was downloaded, when and with what. The newest first.": "Wat er gedownload is, wanneer en met wat. De nieuwste eerst.",
+  "Only for its subtitles": "Alleen voor de ondertitels",
+  "In your library at {}": "In je bibliotheek om {}",
+  "In your library": "In je bibliotheek",
+  "Failed: {}": "Mislukt: {}",
+  "via {}": "via {}",
   // moving titles one by one
   "What isn't in {} isn't listed here, and stays in Thuisbios.": "Wat niet in {} staat, zie je hier niet en blijft in Thuisbios.",
   "Keeping in Thuisbios": "In Thuisbios houden", "Taking off the list": "Van de lijst halen", "Take off the list": "Van de lijst halen", "Take off the list here": "Hier van de lijst halen", "Keep in Thuisbios": "In Thuisbios houden",

@@ -33,6 +33,7 @@ form.row { align-items: end; } form.row > .grow { flex-basis: 14rem; }
 .kinds { display: grid; justify-content: start; gap: 1rem; }
 .kinds .chosen { background: var(--screen); border-color: var(--screen); color: var(--night); }
 .filters select { width: auto; }
+h2.day { margin: 1.5rem 0 .5rem; font-size: 1rem; } h2.day::first-letter { text-transform: uppercase; }
 .filters input { width: 14rem; }
 .release { width: 100%; }
 .eps .subs { grid-column: 2 / -1; margin: -.75rem 0 .5rem; } .eps .subs:empty { display: none; }
@@ -78,7 +79,7 @@ code.link { display: block; background: var(--night); padding: .75rem; border-ra
   .side nav a.within { background: var(--seat); color: var(--screen); }
   .word { position: relative; }
   .bulb { display: block; position: absolute; z-index: 1; left: calc(100% + .1rem); top: -.2rem; width: .5rem; height: .5rem; border-radius: 50%; background: var(--ticket); box-shadow: 0 0 .4rem var(--ticket); }
-  .tabs { display: grid; grid-template-columns: repeat(3, 1fr); margin-bottom: 1.25rem; border: 1px solid var(--rail); border-radius: 6px; overflow: hidden; }
+  .tabs { display: grid; grid-template-columns: repeat(3, auto) 1.4fr; margin-bottom: 1.25rem; border: 1px solid var(--rail); border-radius: 6px; overflow: hidden; }
   .tabs a { padding: .7rem .25rem; text-align: center; text-decoration: none; font-weight: 600; color: var(--dim); }
   .tabs a + a { border-left: 1px solid var(--rail); }
   .tabs a[aria-current] { background: var(--screen); color: var(--night); }
@@ -131,3 +132,5 @@ section > p + .filters { margin-top: .75rem; }
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .wide { overflow-x: auto; } table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; } th, td { padding: .5rem .75rem .5rem 0; border-bottom: 1px solid var(--seat); text-align: right; font-weight: 400; } th:first-child { text-align: left; } thead th { color: var(--dim); font-size: .875rem; }
 .sources > li { flex-wrap: nowrap; } .sources .grow { flex-basis: 0; } .amount { width: 5.5rem; text-align: right; } .amount > * { display: block; }
+/* four buttons above the downloads are tight on the smallest phones */
+@media (max-width: 24rem) { .tabs a { font-size: .85rem; } }
