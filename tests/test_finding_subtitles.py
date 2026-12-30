@@ -984,7 +984,7 @@ async def test_the_speech_check_is_only_tried(w):
     for n, theirs in enumerate(await films_(w, 2)):
         (w.root / f"Film {n}" / f"Film {n}.en.srt").write_bytes(srt(align.invented(77)[0], "en"))
     w.store.put("subtitle_sites", {})           # needs no site
-    heard = {"speech": said_at(ENGLISH), "length": ENGLISH[-1][1] + 60, "took": 41.0, "track": "eng eac3 5.1"}
+    heard = {"speech": said_at(ENGLISH), "length": ENGLISH[-1][1] + 60, "took": 41.0, "track": "eng eac3 5.1", "reading": 30.0, "recognising": 5.0, "size": 1234, "heard": "0990"}
 
     async def listen(video, going):
         assert video == path
@@ -1002,6 +1002,10 @@ async def test_the_speech_check_is_only_tried(w):
         assert row["state"] == "good" and row["result"] == "Speech check: it works for this video.", row["steps"]
         assert "Passed, as it is: 100% of the lines within half a second." in row["steps"] and "Passed: a subtitle read from back to front was refused." in row["steps"]
         assert any(x.startswith("Passed: the subtitle of Film ") for x in row["steps"])
+        assert "Listened in 41 seconds, 30 of them reading the file." in " ".join(row["steps"])
+        # kept, with what was heard and when the lines are, but none of their words
+        kept = json.loads(w.s.reports("film", id))
+        assert kept["speech_test"] and len(kept["lines"]) == len(ENGLISH) and kept["speech"] and kept["heard"] == "0990" and len(kept["rows"]) == 9
         assert path.stat() == before and [*path.parent.iterdir()] == [path] and not w.net.calls
         # speech of something else: the timing isn't found
         heard["speech"] = said_at(align.invented(123)[0])
@@ -1011,6 +1015,23 @@ async def test_the_speech_check_is_only_tried(w):
             raise speech.Deaf("silent")
         m.setattr("server.speech.listen", deaf)
         assert (await test())["result"] == "This video has no sound that can be listened to."
+
+
+def test_speech_matching_tries_every_shift():
+    """Where little is heard the right shift stands out in no part by itself: it is still found, and what can't be placed
+    for sure is called unsure."""
+    english = align.invented(5)[0]
+    whole, dice = english[-1][1], random.Random(1)
+    end = whole + 120
+    # in the last part half of the lines go unheard, and there are noises that aren't speech
+    heard = [(a + dice.gauss(0, .2), b + dice.gauss(-.3, .3)) for a, b in english if a < whole * .7 or dice.random() < .5]
+    heard = sorted(heard + [(t, t + .6) for t in (dice.uniform(whole * .7, end) for _ in range(60))])
+    broken = [x for x in align.DAMAGE["breaks"](english)]
+    moved, about = speech.match(broken, heard, end + 150)
+    assert about["sure"] and sum(abs(a - c) <= .5 for (a, _), (c, _) in zip(moved, english)) >= .95 * len(english), about
+    other = speech.match(align.invented(77)[0], heard, end)[1]
+    assert not other["sure"], other
+    assert not speech.match(english, heard[:5], end)[1]["sure"]
 
 
 def test_when_somebody_speaks():

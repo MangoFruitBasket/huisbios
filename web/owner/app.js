@@ -1555,7 +1555,7 @@ async function completeLibrary(done) {
 // Looks for subtitles while you watch. It goes on when you close this
 async function findSubtitles(kind, id, body, name, done, bad = "") {
   const box = h("div", { "aria-live": "polite" }, h("p.dim", {}, T("Starting"))), fresh = h(".stack");
-  const d = modal(h(".stack", {}, h("h2", {}, body.speech ? T("Test with speech") : body.timing ? T("Align again") : T("Subtitle search")), h("p", {}, name), box, body.timing && fresh,
+  const d = modal(h(".stack", {}, h("h2", {}, body.speech ? T("Test with speech") : body.timing ? T("Align again") : T("Subtitle search")), h("p", {}, name), box, (body.timing || body.speech) && fresh,
     body.speech && h("p.dim.small", {}, T("Compares the sound with the subtitles that are there, to see whether that finds the right timing. Changes nothing. Choose a video whose subtitles you know are right.")),
     h("p.dim.small", {}, body.speech ? T("You can close this. It goes on, and Subtitles shows the result.") : T("You can close this. The search goes on, and Subtitles shows how it is going.")), h(".row", {}, h("button", { onclick: () => d.close() }, T("Close")))));
   try {
@@ -1564,7 +1564,7 @@ async function findSubtitles(kind, id, body, name, done, bad = "") {
     for (let last = ""; searching && d.isConnected && d.open;) {
       const [j] = (await api("GET", `library/${kind}/${id}/subtitles`)).jobs, text = JSON.stringify(j);
       if (j && text !== last) { last = text; const open = [...box.querySelectorAll("details")].map(x => x.open); box.replaceChildren(hunt(j)); box.querySelectorAll("details").forEach((x, i) => { x.open = open[i] ?? x.open; }); }
-      if (!j?.running) { if (body.timing && j) fresh.replaceChildren(timingReport(`?kind=${kind}&id=${id}`)); break; }
+      if (!j?.running) { if ((body.timing || body.speech) && j) fresh.replaceChildren(timingReport(`?kind=${kind}&id=${id}`)); break; }
       await new Promise(r => setTimeout(r, 1000));
     }
   } catch (e) { box.replaceChildren(h("p.note", {}, e.message)); }

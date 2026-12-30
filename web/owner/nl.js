@@ -665,7 +665,7 @@ export const SERVER = {
   "Listening to this video took too long.": "Luisteren naar deze video duurde te lang.",
   "Listening to the sound. That takes a few minutes for a film.": "Luistert naar het geluid. Voor een film duurt dat een paar minuten.",
   "Listening to the sound: {}%.": "Luistert naar het geluid: {}%.",
-  "Listened in {} seconds. Somebody speaks {}% of the time.": "Geluisterd in {} seconden. Er wordt {}% van de tijd gesproken.",
+  "Listened in {} seconds, {} of them reading the file. Somebody speaks {}% of the time.": "Geluisterd in {} seconden, waarvan {} om het bestand te lezen. Er wordt {}% van de tijd gesproken.",
   "Passed, as it is: {}% of the lines within half a second.": "Gelukt, zoals het is: {}% van de regels binnen een halve seconde.",
   "Failed, as it is: {}% of the lines within half a second.": "Mislukt, zoals het is: {}% van de regels binnen een halve seconde.",
   "Failed, as it is: too unsure, so it would not be used.": "Mislukt, zoals het is: te onzeker, dus het zou niet worden gebruikt.",

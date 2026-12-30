@@ -1256,7 +1256,7 @@ class Subtitles:
         except speech.Deaf as e:
             return False, DEAF[e.args[0]]
         share = sum(b - a for a, b in heard["speech"]) / heard["length"]
-        step(f"Listened in {round(heard['took'])} seconds. Somebody speaks {round(share * 100)}% of the time.", True)
+        step(f"Listened in {round(heard['took'])} seconds, {round(heard['reading'])} of them reading the file. Somebody speaks {round(share * 100)}% of the time.", True)
         other = await asyncio.to_thread(self.something_else, want)
         rows = await asyncio.to_thread(speech.trial, known, heard["speech"], heard["length"], [(other[0], spoken(other[1]))] if other else [])
         for x in rows:
@@ -1271,7 +1271,11 @@ class Subtitles:
                 step(f"Passed: the subtitle of {x['what']} was refused." if x["passed"] else f"Failed: the subtitle of {x['what']} was not refused.")
             else:
                 step("Passed: a subtitle read from back to front was refused." if x["passed"] else "Failed: a subtitle read from back to front was not refused.")
-        note("subtitles: speech test", video=want.video.name, track=heard["track"], length=heard["length"], took=heard["took"], speech=round(share, 2), lines=len(known), timed_to=want.timed_to, rows=rows)
+        about = {"video": want.video.name, "track": heard["track"], "size": heard["size"], "length": heard["length"], "took": heard["took"], "reading": heard["reading"], "recognising": heard["recognising"], "timed_to": want.timed_to, "rows": rows}
+        note("subtitles: speech test", speech=round(share, 2), lines=len(known), **about)
+        # also in the timing report, with when somebody spoke and when the lines were, to find out afterwards why a test failed
+        times = lambda some: [[round(a, 2), round(b, 2)] for a, b in some]
+        self.keep_report(want, about | {"speech_test": True, "label": want.label, "lines": times(known), "speech": times(heard["speech"]), "heard": heard["heard"]}, "speech")
         right = rows[0]["passed"]
         refused = all(x["passed"] for x in rows if x["kind"] == "other")
         repaired = [x for x in rows if x["kind"] == "own" and x["what"] != "none"]
@@ -1339,11 +1343,15 @@ class Subtitles:
     def report(self, want: Wanted, f: Found, said: lines.Said, good: lines.Said, fit: align.Fit | None, placed: match.Placed | None) -> None:
         """Everything about one alignment, also one that was refused, to find out afterwards why a line is where it is."""
         short = lambda rows: [[round(a, 3), round(b, 3), text] for a, b, text in rows]
-        body = {"video": want.video.name, "label": want.label, "release": want.release, "found": f.key, "names": f.names[:3], "language": f.language, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "version": os.environ.get("HUISBIOS_VERSION", "unknown"),
+        body = {"video": want.video.name, "label": want.label, "release": want.release, "found": f.key, "names": f.names[:3], "language": f.language,
                 "used": bool(placed and placed.fits), "fit": fit and {"speed": fit.speed, "parts": fit.parts, "score": fit.score, "weakest": fit.weakest},
                 "placed": placed and {k: getattr(placed, k) for k in ("sure", "weakest", "own", "along", "split", "most")},
                 "timed_to": want.timed_to, "original": short(said), "reference": short(good), "lines": [why | {"now": short(made)} for why, made in zip(placed.why, placed.made)] if placed else []}
         made = hashlib.sha256(lines.to_srt(placed.lines).encode()).hexdigest() if placed and placed.fits else ""
+        self.keep_report(want, body, made)
+
+    def keep_report(self, want: Wanted, body: dict, made: str) -> None:
+        body = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "version": os.environ.get("HUISBIOS_VERSION", "unknown")} | body
         self.store.run("INSERT INTO subtitle_reports (created,kind,item,made,body) VALUES (?,?,?,?,?)", time.time(), want.kind, want.item, made, zlib.compress(json.dumps(body, ensure_ascii=False).encode()))
         self.store.run("DELETE FROM subtitle_reports WHERE id NOT IN (SELECT id FROM subtitle_reports ORDER BY id DESC LIMIT ?)", REPORTS)
 
