@@ -13,6 +13,7 @@ from .address import HomeAddress
 from .diary import Machine, note
 from .hub import Hub
 from .push import Push
+from .scores import Scores
 from .requests import Requests
 from .connectors.torrents import BuiltinTorrents
 from .connectors.usenet import BuiltinUsenet
@@ -84,7 +85,7 @@ async def main():
     home = HomeAddress(store)
     week = WeekLink(store, hub)
     stats = Stats(store, lambda: [hub.connected(k) for k in ("series", "film") if hub.config(k)])
-    popular = Popular(store, hub, films.info, series.guide)
+    popular = Popular(store, hub, films.info, series.guide, Scores(store))
     routine = Routine(store, vpn, hub.engines)
     # the friends app is not given the torrent part at all
     servers = [Server(uvicorn.Config(app, host="0.0.0.0", port=port, access_log=False, server_header=False, log_level="info"))

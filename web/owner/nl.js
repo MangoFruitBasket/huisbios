@@ -271,6 +271,10 @@ export const PAGE = {
   "Add": "Toevoegen",
   "Add {}": "{} toevoegen",
   "Popular now": "Nu populair",
+  "IMDb and Rotten Tomatoes scores": "Cijfers van IMDb en Rotten Tomatoes",
+  "The popular titles in the search show their scores when MDBList is connected. A key is free: make an account there, then copy the key under Preferences, API. ": "De populaire titels bij het zoeken tonen hun cijfers als MDBList verbonden is. Een sleutel is gratis: maak daar een account en kopieer de sleutel onder Preferences, API. ",
+  "Open MDBList": "MDBList openen",
+  "The scores are switched off.": "De cijfers staan uit.",
   "Trending this week on TMDB, without what you have already. Renewed every 12 hours.": "Deze week populair op TMDB, zonder wat je al hebt. Elke 12 uur ververst.",
   "Popular titles show here once a TMDB key is filled in under Settings, Films without Radarr.": "Populaire titels verschijnen hier zodra er een TMDB-sleutel is ingevuld bij Instellingen, Films zonder Radarr.",
   "You have everything that is popular right now.": "Je hebt alles wat nu populair is.",
@@ -400,6 +404,10 @@ export const PAGE = {
 
 // What the server says, matched in S of words.js. Change a sentence there and this one has to follow; tests/test_language.py finds what is missing.
 export const SERVER = {
+  "MDBList, where the scores come from, can't be reached.": "MDBList, waar de cijfers vandaan komen, is niet bereikbaar.",
+  "MDBList, where the scores come from, is not answering normally.": "MDBList, waar de cijfers vandaan komen, antwoordt niet normaal.",
+  "MDBList doesn't accept this key. Copy it again from your MDBList account.": "MDBList accepteert deze sleutel niet. Kopieer hem opnieuw uit je MDBList-account.",
+  "MDBList has had all the questions your key allows for now.": "MDBList heeft nu alle vragen gehad die je sleutel toelaat.",
   "{w} gave an answer that Thuisbios can't read.": "{} gaf een antwoord dat Thuisbios niet kan lezen.",
   // moving titles one by one
   "The list from {} is still being copied. Wait until that is done.": "De lijst uit {} wordt nog gekopieerd. Wacht tot dat klaar is.",

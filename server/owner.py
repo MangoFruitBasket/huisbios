@@ -339,6 +339,10 @@ class BadSubtitle(BaseModel):
     track: int | None = Field(None, ge=0)                               # the place of one that is built in
 
 
+class ScoresSetup(BaseModel):
+    key: str = Field(max_length=200, pattern=r"^[A-Za-z0-9._-]*$")
+
+
 class SeriesSetup(BaseModel):
     mode: Literal["off", "trial", "on"] | None = None
     profile: int | None = Field(None, ge=1, le=6)
@@ -361,6 +365,7 @@ def clean_url(url: str) -> str:
 
 def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser, usenet: Usenet, home: HomeAddress, push: Push, players: Players, subtitles: Subtitles, routine: Routine, week: WeekLink, stats: Stats, popular: Popular):
     testing = asyncio.Lock()
+    asked: set[asyncio.Task] = set()            # work that goes on after the answer
     app = base_app("owner")
     door = Door(store, "owner", days=30)
     me = Depends(door.user)
@@ -448,6 +453,20 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     async def popular_titles():
         """For the search screen before anything is typed."""
         return await popular.listing()
+
+    @app.get("/api/scores", dependencies=[me])
+    async def scores_setup():
+        return {"key": bool(popular.scores.key)}
+
+    @app.put("/api/scores", dependencies=[me])
+    async def save_scores_key(body: ScoresSetup):
+        await popular.scores.save_key(body.key.strip())
+        popular.scores_wait = 0
+        if body.key:            # the posters don't have to wait for the next round
+            task = asyncio.create_task(popular.score(now=True))
+            asked.add(task)
+            task.add_done_callback(asked.discard)
+        return {"key": bool(popular.scores.key)}
 
     @app.get("/api/title/{ref}", dependencies=[me])
     async def more_about(ref: Ref):

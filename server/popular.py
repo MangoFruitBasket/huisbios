@@ -15,6 +15,7 @@ from .connectors import ConnectorError
 from .diary import note
 from .films.info import Films
 from .hub import KINDS, Hub, outcome
+from .scores import Scores
 from .series.guide import Guide
 from .store import Store
 
@@ -27,9 +28,11 @@ KEY = "popular"
 
 
 class Popular:
-    def __init__(self, store: Store, hub: Hub, films: Films, guide: Guide):
-        self.store, self.hub, self.films, self.guide = store, hub, films, guide
+    def __init__(self, store: Store, hub: Hub, films: Films, guide: Guide, scores: Scores):
+        self.store, self.hub, self.films, self.guide, self.scores = store, hub, films, guide, scores
         self.tried = 0.0
+        self.scores_wait = 0.0          # after MDBList didn't answer, or had enough
+        self.scoring = asyncio.Lock()
 
     def kept(self) -> dict:
         return self.store.get(KEY, {})
@@ -45,11 +48,23 @@ class Popular:
             try:
                 if self.due():
                     await self.renew()
+                await self.score()
             except asyncio.CancelledError:
                 raise
             except Exception as e:
                 note.failed("popular", e)
             await asyncio.sleep(60)
+
+    async def score(self, now: bool = False) -> None:
+        """The scores of everything in the lists. Right away when the key was just filled in."""
+        if not now and time.time() < self.scores_wait:
+            return
+        async with self.scoring:
+            try:
+                await self.scores.fill([x["ref"] for kind in KINDS for x in self.kept().get(kind, [])])
+            except ConnectorError as e:
+                self.scores_wait = time.time() + RETRY
+                note("scores not renewed", error=str(e))
 
     async def renew(self) -> None:
         """One kind failing doesn't cost the other one. What can't be made stays as it was."""
@@ -114,6 +129,6 @@ class Popular:
                 lists.append([x for x in kept.get(kind, []) if x["ref"] not in mine["data"]][:SHOWN])
             elif mine["connected"]:          # without knowing what you have, nothing of this kind is offered
                 errors.append(mine["error"])
-        longest = max(map(len, lists), default=0)
-        return {"items": [rows[i] for i in range(longest) for rows in lists if i < len(rows)], "errors": errors,
+        longest, scores = max(map(len, lists), default=0), self.scores.kept() if self.scores.key else {}
+        return {"items": [rows[i] | {"scores": self.scores.of(rows[i]["ref"], scores)} for i in range(longest) for rows in lists if i < len(rows)], "errors": errors,
                 "key": bool(self.films.key), "made": any(f"{k}_at" in kept for k in KINDS)}
