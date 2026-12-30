@@ -325,6 +325,11 @@ class SubtitleRelease(BaseModel):
     most: float | None = Field(None, ge=.1, le=200)         # GB
 
 
+class SubtitleLibrary(BaseModel):
+    radarr: bool = False                # also the films that Radarr takes care of
+    automatic: bool = True              # turn on looking by itself for new downloads
+
+
 class BadSubtitle(BaseModel):
     reason: Literal[*BAD_SUBTITLE]
     episode: int | None = Field(None, ge=1)
@@ -1146,6 +1151,18 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     @app.put("/api/subtitles/release", dependencies=[me])
     async def subtitle_release(body: SubtitleRelease):
         store.put("subtitle_release", subtitles.borrow.setup() | body.model_dump(exclude_none=True))
+
+    @app.get("/api/subtitles/library/missing", dependencies=[me])
+    async def subtitle_library_missing():
+        return await subtitles.missing()
+
+    @app.post("/api/subtitles/library", dependencies=[me])
+    async def complete_subtitle_library(body: SubtitleLibrary):
+        return {"titles": await subtitles.complete(body.radarr, body.automatic)}
+
+    @app.put("/api/subtitles/library", dependencies=[me])
+    async def pause_subtitle_library(body: Switch):
+        subtitles.pause(body.on)
 
     @app.put("/api/subtitles/automatic/{kind}", dependencies=[me])
     async def automatic_subtitles(kind: Kind, body: Switch):

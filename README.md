@@ -150,17 +150,23 @@ Newznab indexer tells about subtitles, so connect such an indexer without Prowla
 Under Settings, `Subtitles` takes an account for [OpenSubtitles.com](https://www.opensubtitles.com/en/consumers) (API key, username
 and password) and for [SubDL](https://subdl.com/panel/api) (API key), and the order in which they are asked. With the boxes for films and
 series ticked, every newly downloaded film or episode is checked. `Subtitle search` does the same by hand for a film, a season or an
-episode you already have.
+episode you already have. The goal is always both Dutch and English.
 
 Huisbios first looks at what is there, beside the video and inside it. Subtitles that are pictures (PGS, VobSub) and forced ones don't count.
-Without an English one it looks for English first, and then for Dutch. The Dutch one gets the timing of the English one; if it doesn't fit,
+Only what is missing is looked for, English before Dutch, because English helps to time the Dutch. A new one gets the timing of the text or
+pictures in the video, or else of a subtitle file beside it, in any language (whether such a file is in time can't be checked). With
+neither, only one made for this release is taken, or one of the same group and source. If one doesn't fit,
 the next result is tried, up to five. Subtitles for the hearing impaired are only used when there is nothing else. The video itself doesn't change.
-Nothing found means another try after 6 hours and after 1, 3, 7, 14 and 30 days. When a site's downloads for the day are used up, the
-rest waits.
+Nothing found means another try after 6 hours and after 1, 3, 7, 14 and 30 days. After that the page `Subtitles` lists the title under
+what it is still without. When a site's downloads for the day are used up, the rest waits.
 
-The third source is another release of the same film or episode that is known to have Dutch subtitles, of at most 10 GB (change it or switch it off
+`Complete my library` on that page does the same for the films and episodes you already have. It first shows how many miss a language and
+starts when you say so. It does one at a time, the newest first, can be paused, and uses at most half of the daily downloads of
+OpenSubtitles (10 of 20), so new downloads, which go first, keep the rest. Films that Radarr takes care of are only done when you tick that.
+
+The third source is another release of the same film or episode that is known to have the missing subtitles, of at most 10 GB (change it or switch it off
 on the same page). Huisbios downloads it, takes only the subtitles and times them to your video. The rest is deleted: an NZB download right away,
-a torrent after sharing. This needs an English subtitle, or another one built into your video, to compare with.
+a torrent after sharing. This needs something to compare with: text or pictures in your video, or a subtitle file beside it.
 
 `Bad subtitle` puts one in the bin, never takes it again for that video and looks for the next. One that is built in stays in the video, but no longer
 counts. The page `Subtitles` under Settings keeps the list, with the reason and what came in its place, and can put it back.

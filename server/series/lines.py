@@ -348,22 +348,33 @@ def witnesses(video: Path, skip: frozenset[int] = frozenset(), most: int = 4) ->
     return [(t["language"], said) for n, t in [*text, *seen] if (said := found.get(n))]
 
 
-def for_timing(video: Path, least: int = 20, skip: frozenset[int] = frozenset(), going=lambda part: None) -> tuple[str, Said, str]:
-    """A full subtitle with text that runs along with this video, to time another one with: English when there is one,
-    and otherwise whatever is built in. Gives its language, its lines and the name of the file when it is one, or nothing. Skips the built-in ones at these places."""
+def for_timing(video: Path, least: int = 20, skip: frozenset[int] = frozenset(), going=lambda part: None, without: frozenset[str] = frozenset()) -> tuple[str, Said, str]:
+    """A full subtitle with text that runs along with this video, to time another one with: English when there is one, built in
+    or beside the video, else whatever text is built in, and at last a file beside it in another language. Gives its language,
+    its lines and the name of the file when it is one, or nothing. Skips the built-in ones at these places, and the files with
+    these names."""
     full = lambda t: not t["forced"] and not t["image"]
-    found = [(not t["language"].startswith("en"), t["hi"], 0, i, n, t["language"]) for i, (n, t) in enumerate(in_video(video)) if full(t) and i not in skip]
-    found += [(False, t["hi"], 1, i, video.parent / t["file"], t["language"]) for i, t in enumerate(tracks.separate(video)) if full(t) and t["language"].startswith("en") and Path(t["file"]).suffix.lower() in WITH_TEXT]
-    found.sort(key=lambda x: x[:4])
-    numbers = {x[4] for x in found[:4] if not x[2]}
-    for quick in (True, False):         # one that is read in seconds is as good as a better one that takes minutes
+    rank = lambda t, other: 0 if t["language"].startswith("en") else other
+    built_in = [(rank(t, 1), t["hi"], 0, i, n, t["language"]) for i, (n, t) in enumerate(in_video(video)) if full(t) and i not in skip]
+    beside = [(rank(t, 2), t["hi"], 1, i, video.parent / t["file"], t["language"]) for i, t in enumerate(tracks.separate(video)) if full(t) and t["file"] not in without and Path(t["file"]).suffix.lower() in WITH_TEXT]
+    built_in, beside = sorted(built_in, key=lambda x: x[:4])[:4], sorted(beside, key=lambda x: x[:4])[:4]
+    numbers = {x[4] for x in built_in}
+    for quick in (True, False):         # an English one that is read in seconds is as good as a better one that takes minutes
         read_ = None
-        for other, _, beside, _, at, language in found[:4]:
-            if not beside and read_ is None:
-                read_ = of_video(video, numbers, going, quick)
-            said = of_file(at) if beside else read_.get(at, [])
+        for order, _, apart, _, at, language in sorted(built_in + beside, key=lambda x: x[:4]):
+            if apart:
+                if quick and order and numbers:         # whether a file in another language is in time is less sure than text in the video
+                    continue
+                try:
+                    said = of_file(at)
+                except Unreadable:
+                    continue
+            else:
+                if read_ is None:
+                    read_ = of_video(video, numbers, going, quick)
+                said = read_.get(at, [])
             if len(said) >= least:
-                return language, said, at.name if beside else ""
+                return language, said, at.name if apart else ""
     return "", [], ""
 
 

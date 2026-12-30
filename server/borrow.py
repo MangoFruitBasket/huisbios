@@ -1,4 +1,4 @@
-"""Dutch subtitles out of another release: downloads one that is known to have them, for its subtitles only.
+"""Dutch or English subtitles out of another release: downloads one that is known to have them, for its subtitles only.
 
 The video in it is never used and never comes in the library. An NZB download goes right after it was read, a torrent is
 shared first, like the ones that were chosen for the library.
@@ -43,8 +43,9 @@ class Borrow:
     def list(self) -> list[dict]:
         return [{"label": r["label"], "release": r["release"], "size": r["size"], "done": r["done"]} for r in self.store.all("SELECT * FROM subtitle_loans WHERE state!='sharing' ORDER BY id")]
 
-    async def offers(self, want) -> list[dict]:
-        """Releases of only this film or episode that are known to have Dutch subtitles. Those of which the indexer looked inside come first, and then the smallest."""
+    async def offers(self, want, languages: list[str]) -> list[dict]:
+        """Releases of only this film or episode that are known to have subtitles in one of these languages. One that has both goes
+        first, then those of which the indexer looked inside, and then the smallest."""
         engine, most = want.engine, self.setup()["most"] * GB
         if want.kind == "film":
             film = engine.one(want.item)
@@ -57,9 +58,10 @@ class Borrow:
         rows = []
         for r in (c.row for c in choices):
             known = hints.read(r)
-            if "nl" in known["listed"] + known["named"] and 0 < (r["size"] or 0) <= most and not r.get("locked") and not (r["protocol"] == "torrent" and r.get("seeds") == 0) and not choose.BURNED_IN.search(r["title"]) and not engine.blocked(r):
-                rows.append(("nl" not in known["listed"], r["size"], r))
-        return [r for _, _, r in sorted(rows, key=lambda x: x[:2])]
+            has = {x for x in languages if x in known["listed"] + known["named"]}
+            if has and 0 < (r["size"] or 0) <= most and not r.get("locked") and not (r["protocol"] == "torrent" and r.get("seeds") == 0) and not choose.BURNED_IN.search(r["title"]) and not engine.blocked(r):
+                rows.append((-len(has), not has <= {*known["listed"]}, r["size"], r))
+        return [r for *_, r in sorted(rows, key=lambda x: x[:3])]
 
     async def start(self, want, title: int, row: dict, automatic: bool, more: bool) -> None:
         job, now = await want.engine.download(row), time.time()
@@ -116,28 +118,30 @@ class Borrow:
         note("subtitles: other release cleaned up", release=r["release"])
 
     @staticmethod
-    def read(source: Path, release: str) -> list[tuple[bool, lines.Said]]:
-        """The full Dutch subtitles with text in a download, those for the hard of hearing last."""
+    def read(source: Path, release: str, languages: list[str]) -> dict[str, list[tuple[bool, lines.Said]]]:
+        """For each of these languages the full subtitles with text in a download, those for the hard of hearing last."""
+        out: dict[str, list[tuple[bool, lines.Said]]] = {x: [] for x in languages}
         found = files.videos(source)
         if not found:
-            return []
+            return out
         video = max(found, key=lambda p: p.stat().st_size)
-        dutch = lambda t: t["language"].split("-")[0] == "nl" and not t["forced"] and not t["image"]
-        out, inside = [], {n: t["hi"] for n, t in lines.in_video(video) if dutch(t)}
+        wanted = lambda t: t["language"].split("-")[0] in out and not t["forced"] and not t["image"]
+        inside = {n: t for n, t in lines.in_video(video) if wanted(t)}
         if inside:
             try:
-                out += [(inside[n], said) for n, said in lines.of_video(video, set(inside)).items()]
+                for n, said in lines.of_video(video, set(inside)).items():
+                    out[inside[n]["language"].split("-")[0]].append((inside[n]["hi"], said))
             except tracks.Unreadable:
                 pass
-        apart = [(t["hi"], video.parent / t["file"]) for t in tracks.separate(video) if dutch(t)]
+        apart = [(t["language"].split("-")[0], t["hi"], video.parent / t["file"]) for t in tracks.separate(video) if wanted(t)]
         for p, tag in subs.from_folders(source, found, {video: []}, release).get(video, []):
             said = tag.split(".")
-            if said[0].split("-")[0] == "nl" and "forced" not in said:
-                apart.append(("sdh" in said, p))
-        for hi, p in apart:
+            if said[0].split("-")[0] in out and "forced" not in said:
+                apart.append((said[0].split("-")[0], "sdh" in said, p))
+        for language, hi, p in apart:
             if p.suffix.lower() in lines.WITH_TEXT:
                 try:
-                    out.append((hi, lines.of_file(p)))
+                    out[language].append((hi, lines.of_file(p)))
                 except (tracks.Unreadable, OSError):
                     pass
-        return sorted(out, key=lambda x: x[0])
+        return {x: sorted(y, key=lambda z: z[0]) for x, y in out.items()}

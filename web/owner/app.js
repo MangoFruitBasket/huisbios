@@ -287,7 +287,7 @@ const views = {
   },
   // Draws itself again in parts, so that what you opened or looked back at stays
   async subtitles() {
-    const busy = h("div"), planned = h("div"), log = h("div"), past = new Map(), drawn = new Map();
+    const busy = h("div"), whole = h("div.stack"), planned = h("div"), log = h("div"), past = new Map(), drawn = new Map();
     const draw = (box, from, make) => {
       const text = JSON.stringify(from);
       if (drawn.get(box) === text) return;
@@ -303,10 +303,12 @@ const views = {
       const s = await api("GET", "subtitles"), running = s.jobs.filter(j => j.running), auto = s.automatic.film || s.automatic.series;
       s.jobs.forEach(j => j.running || past.set(j.number, j));
       draw(busy, [running, s.loans], () => running.length || s.loans.length ? [running.map(hunt), s.loans.length > 0 && h("ul.list", {}, s.loans.map(loan))] : h("p.dim", {}, T("No subtitles are being searched right now.")));
+      draw(whole, s.library, () => completion(s.library, fill));
       draw(planned, [s.planned, s.without, auto, Math.floor(Date.now() / 60000)], () => [
         s.planned.length ? h("ul.list", {}, s.planned.slice(0, 20).map(check)) : h("p.dim", {}, auto ? T("No checks are planned.") : T("Thuisbios doesn't look for subtitles by itself now. You turn that on in the settings.")),
         s.planned.length > 20 && h("details", { "data-key": "rest" }, h("summary", {}, T`Show ${s.planned.length - 20} more`), h("ul.list", {}, s.planned.slice(20).map(check))),
-        s.without.length > 0 && h("details", { "data-key": "without" }, h("summary", {}, T`${s.without.length} without Dutch subtitles after the last try`), h("ul.list", {}, s.without.map(x => h("li", {}, x))))]);
+        [["nl", n => T`${n} without Dutch subtitles after the last try`], ["en", n => T`${n} without English subtitles after the last try`]].map(([l, said]) =>
+          s.without[l].length > 0 && h("details", { "data-key": "without-" + l }, h("summary", {}, said(s.without[l].length)), h("ul.list", {}, s.without[l].map(x => h("li", {}, x)))))]);
       list();
       return s;
     };
@@ -319,6 +321,7 @@ const views = {
     (async () => { do { await new Promise(r => setTimeout(r, 3000)); if (!document.hidden && log.isConnected) await fill().catch(() => {}); } while (log.isConnected); })();
     return [h(".row.apart", {}, h("h1", {}, T("Subtitles")), h("button", { onclick: () => location.hash = "settings/subtitles" }, T("Settings"))),
       h("section", {}, h("h2", {}, T("Busy now")), busy),
+      h("section", {}, h("h2", {}, T("What you already have")), whole),
       h("section", {}, h("h2", {}, T("Planned checks")), h("p.dim", {}, T("When nothing was found for a new download, Thuisbios looks again after 6 hours, and after 1, 3, 7, 14 and 30 days.")), planned),
       h("section", {}, h("h2", {}, T("What happened")), log, first.jobs.length >= 20 && h(".row", {}, more))];
   },
@@ -656,7 +659,7 @@ const parts = {
     const box = (kind, text) => h("label.tick", {}, h("input", { type: "checkbox", checked: s.automatic[kind], disabled: !any && !s.automatic[kind], onchange: async e => {
       try { await api("PUT", "subtitles/automatic/" + kind, { on: e.target.checked }); toast(e.target.checked ? T("New downloads get subtitles from now on.") : T("Thuisbios no longer looks by itself.")); } catch (x) { lost(x); e.target.checked = !e.target.checked; } } }), text);
     return [heading("subtitles"),
-      h("section", {}, h("h2", {}, T("Look by itself")), h("p.dim", {}, T("After each new download, Thuisbios checks which subtitles there are. Without English ones it finds those first, and then Dutch ones with the timing of the English. What you already have stays as it is.")),
+      h("section", {}, h("h2", {}, T("Look by itself")), h("p.dim", {}, T("After each new download, Thuisbios checks which subtitles there are, and finds the Dutch and English ones that are missing. English comes first, because it helps to time the Dutch. For what you already have there is a button on the Subtitles page.")),
         box("film", T("For new films")), box("series", T("For new episodes")), !any && h("p.dim.small", {}, T("Connect a site below first."))),
       h("section", {}, h(".row.apart", {}, h("h2", {}, T("Searches")), h("button", { onclick: () => location.hash = "subtitles" }, T("Open"))), h("p.dim", {}, T("What is being searched, what is planned and what happened is on the Subtitles page."))),
       h("section", {}, h("h2", {}, T("Subtitle sites")), h("p.dim", {}, T("Thuisbios asks them in this order, and only goes on when the first has nothing that fits. When one has reached its limit for the day, it uses the next one and lets the rest wait in line.")), s.sites.map((x, i) => (x.id === "release" ? otherRelease : subtitleSite)(x, i > 0 && s.sites, s))),
@@ -1470,7 +1473,7 @@ const loan = x => h("li", {}, h(".grow", {}, h("strong", {}, x.label), h("p.dim.
 function otherRelease(p, all, s) {
   const most = h("input", { type: "number", required: true, min: .1, max: 200, step: "any", value: s.most });
   return h(".conn", {}, h(".row.apart", {}, h("h3", {}, T("Another release")), h("span", { class: p.on ? "good" : "dim" }, p.on ? T("On") : T("Off"))), askFirst(p, all),
-    h("p.dim.small", {}, T("Downloads another release that is known to have Dutch subtitles, takes only those and gives them the timing of your video. Your own video stays. An NZB download is deleted right after, a torrent when it has been shared.")),
+    h("p.dim.small", {}, T("Downloads another release that is known to have the Dutch or English subtitles that are missing, takes only those and gives them the timing of your video. Your own video stays. An NZB download is deleted right after, a torrent when it has been shared.")),
     p.total > 0 && h("p.small.num", {}, T`Downloaded today: ${p.today}. In total: ${p.total}.`),
     s.loans.length > 0 && h("ul.list", {}, s.loans.map(loan)),
     h("label.tick", {}, h("input", { type: "checkbox", checked: p.on, onchange: async e => { try { await api("PUT", "subtitles/release", { on: e.target.checked }); show(); } catch (x) { lost(x); } } }), T("Use other releases")),
@@ -1506,8 +1509,46 @@ function subtitleSite(p, all) {
 function hunt(j) {
   const when = j.running ? j.rows.length ? j.of > 1 ? T`Busy with ${j.rows.length} of ${j.of}` : T("Busy") : T("Waiting for its turn") : date(j.ended * 1000, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   const steps = r => h("ol.steps.small", {}, r.steps.map(x => h("li", {}, S(x))));
-  return h(".hunt", {}, h(".row.apart", {}, h("strong", {}, j.label), h("span.dim.small.num", {}, [j.automatic ? T("By itself") : T("By hand"), when].join(", "))),
+  return h(".hunt", {}, h(".row.apart", {}, h("strong", {}, j.label), h("span.dim.small.num", {}, [j.library ? T("Library") : j.automatic ? T("By itself") : T("By hand"), when].join(", "))),
     h("ul.list", {}, j.rows.map((r, i) => h("li", {}, h(".grow", {}, j.of > 1 && h("strong.small", {}, r.label), r.state === "running" ? steps(r) : [h("p.small", { class: r.state }, S(r.result)), h("details.small", { "data-key": `${j.number}/${i}` }, h("summary", {}, T("Show each step")), steps(r))])))));
+}
+// Subtitles for what you already have: the button, and then how far it is
+function completion(l, again) {
+  const pause = on => act(async () => { await api("PUT", "subtitles/library", { on }); await again(); });
+  const start = () => h("button", { onclick: () => completeLibrary(again) }, T("Complete my library"));
+  if (l.state === "off") return [h("p.dim", {}, T("Looks for the Dutch and English subtitles that your films and episodes miss. It first shows how many there are.")), h(".row", {}, start())];
+  const part = l.total ? 100 * l.done / l.total : 100;
+  return [h(".bar", { role: "progressbar", "aria-valuenow": Math.round(part), "aria-label": T("Progress") }, h("i", { width: part + "%", class: part >= 100 ? "go" : "" })),
+    h("p.num", {}, [T`${l.done} of ${l.total} done`, l.waiting > 0 && T`${l.waiting} wait for another try`, l.without > 0 && T`${l.without} not found`].filter(Boolean).join(", ")),
+    h("p.dim.small", {}, l.state === "paused" ? T("Paused. The one that was being done is finished first.") : l.state === "done" ? T("Finished.")
+      : l.open && l.used >= l.share ? T`Today's ${l.share} downloads from OpenSubtitles are used. That site goes on tomorrow.` : T("Goes on in the background. New downloads go first.")),
+    h(".row", {}, l.state === "running" ? h("button", { onclick: pause(false) }, T("Pause")) : l.state === "paused" ? h("button", { onclick: pause(true) }, T("Go on")) : start())];
+}
+// What is missing, and only then Start
+async function completeLibrary(done) {
+  const box = h(".stack", {}, h("p.dim", { role: "status" }, T("Counting what is missing. This can take a few minutes.")));
+  const d = modal(h(".stack", {}, h("h2", {}, T("Complete my library")), box));
+  const close = text => h("button", { type: "button", onclick: () => d.close() }, text);
+  try {
+    const [s, m] = await Promise.all([api("GET", "subtitles"), api("GET", "subtitles/library/missing")]);
+    const radarr = h("input", { type: "checkbox", onchange: () => fill() }), auto = h("input", { type: "checkbox", checked: true });
+    const off = !s.automatic.film || !s.automatic.series, theirs = m.radarr.films, counted = h(".stack");
+    const go = h("button.main", { onclick: act(async () => { await api("POST", "subtitles/library", { radarr: radarr.checked, automatic: off && auto.checked }); d.close(); await done(); }) }, T("Start"));
+    const fill = () => {
+      const sum = key => m.own[key] + (radarr.checked ? m.radarr[key] : 0), films = sum("films"), episodes = sum("episodes");
+      go.disabled = !films && !episodes;
+      counted.replaceChildren(...films || episodes ? [h("p", {}, T`${one(films, "film")} and ${one(episodes, "episode")} miss Dutch or English subtitles.`),
+        h("ul.list", {}, [[T("Only Dutch is missing"), "nl"], [T("Only English is missing"), "en"], [T("Both are missing"), "both"]].map(([text, key]) => h("li", {}, h(".grow", {}, text), h("span.num", {}, sum(key)))))]
+        : [h("p", {}, T("Nothing is missing here: everything has Dutch and English subtitles."))]);
+    };
+    fill();
+    box.replaceChildren(counted,
+      theirs ? h("label.tick", {}, radarr, theirs === 1 ? T("Also the film that Radarr takes care of") : T`Also the ${theirs} films that Radarr takes care of`) : "",
+      off ? h("label.tick", {}, auto, T("Also look by itself after new downloads, which then go first")) : "",
+      h("p.dim.small", {}, T`At most ${m.share} downloads a day come from OpenSubtitles, so the rest stays for new downloads. What has to wait for that stays in line.`),
+      s.sites.some(x => x.id === "release" && x.on) ? h("p.dim.small", {}, T("It can also download another release for its subtitles, one at a time.")) : "",
+      h(".row", {}, go, close(T("Cancel"))));
+  } catch (e) { box.replaceChildren(h("p.note", {}, e.message), h(".row", {}, close(T("Close")))); }
 }
 // Looks for subtitles while you watch. It goes on when you close this
 async function findSubtitles(kind, id, body, name, done, bad = "") {

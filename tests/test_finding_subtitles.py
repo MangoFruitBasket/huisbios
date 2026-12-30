@@ -3,6 +3,7 @@ import asyncio
 import base64
 import io
 import json
+import os
 import random
 import time
 import zipfile
@@ -15,7 +16,7 @@ from server.connectors import ConnectorError
 from server.series import align, lines
 from server.series.engine import BuiltinSeries
 from server.series.files import RECYCLE
-from server.subtitles import AGAIN, ALREADY, CUT, LAST, NEVER, Subtitles, Wanted, fingerprint, fits
+from server.subtitles import AGAIN, ALREADY, CUT, LAST, NEVER, Subtitles, Wanted, fingerprint, fits, tomorrow
 from tests.test_films import add as add_film
 from tests.test_films import round_ as film_round
 from tests.test_films import row as film_row
@@ -218,7 +219,9 @@ async def test_english_comes_first_when_it_is_missing(w):
 async def test_nothing_is_better_than_wrong(w):
     id, path = await film(w)
     w.net.open = [("nl", "Paper.Harbour.2019.1080p.WEB.H264-OTHER", srt(DUTCH, "nl"), {})]
-    assert (await hand(w, id))["result"] == "Found Dutch subtitles, but none that surely fit this video." and not w.net.fetched()
+    row = await hand(w, id)
+    assert row["result"] == "No English subtitles found yet. Found Dutch subtitles, but none that surely fit this video." and not w.net.fetched()
+    assert "Skipped, because there is nothing to compare the timing with and they aren't made for this release: 1 Dutch." in row["steps"]
     mkv(path, eng=text(ENGLISH, "en"))
     other = align.invented(77)[1]
     w.net.open = [("nl", RELEASE, srt(other, "nl"), {}), ("nl", RELEASE, srt(DUTCH, "de"), {}), ("nl", RELEASE, srt(DUTCH[:5], "nl"), {})]
@@ -349,7 +352,7 @@ async def test_by_itself_after_a_download(w):
     assert w.net.fetched() == 1 and hunt()["tries"] == 3
     for _ in range(4):
         await later()
-    assert hunt()["next"] == NEVER and w.s.without() == ["Paper Harbour"] and w.e.log()[0]["what"] == LAST and w.s.public()["waiting"] == 0 and not w.s.planned()
+    assert hunt()["next"] == NEVER and w.s.without() == {"nl": ["Paper Harbour"], "en": []} and w.e.log()[0]["what"] == LAST and w.s.public()["waiting"] == 0 and not w.s.planned()
     # by hand it still works, and then it is off the list
     w.net.open.append(("nl", RELEASE, srt(DUTCH, "nl"), {}))
     assert (await hand(w, id))["state"] == "good" and not hunt()
@@ -458,7 +461,7 @@ async def test_out_of_another_release(w):
     w.browser.rows = [film_row(name.format("NL.Subs.2160p", "BIG"), gb=11), film_row(name.format("NL.Subs.HC.720p", "BURNT"), gb=1), film_row(name.format("720p", "NONE"), gb=1), film_row(RELEASE, gb=1, subs=["Dutch"]),
                       film_row(name.format("NL.Subs.720p", "SMALL"), gb=1), film_row(name.format("1080p", "LISTED"), gb=3, subs=["English", "Dutch"]), film_row(name.format("NL.Subs.480p", "DEAD"), gb=.5, protocol="torrent", seeds=0)]
     row = await hand(w, id)
-    assert row["state"] == "dim" and "Goes on by itself" in row["result"] and [j["name"] for j in w.nzb] == [name.format("1080p", "LISTED")] and "Other releases with Dutch subtitles, not too large: 2." in row["steps"]
+    assert row["state"] == "dim" and "Goes on by itself" in row["result"] and [j["name"] for j in w.nzb] == [name.format("1080p", "LISTED")] and "Other releases with these subtitles, not too large: 2." in row["steps"]
     assert [x["label"] for x in w.s.public()["loans"]] == ["Paper Harbour (2019)"]
     assert w.s.busy("film") == {id: "loan"} and "Goes on by itself" in (await hand(w, id))["result"] and len(w.nzb.jobs) == 1         # not a second one
     # it is nobody's lost download, and nothing of it is filed
@@ -672,7 +675,7 @@ async def test_the_english_file_is_checked_with_the_video(w):
     with pytest.MonkeyPatch.context() as m:
         m.setattr("server.series.lines.witnesses", lambda *a: seen[0])
         steps, to = await again(17)
-        assert any(x.startswith("The English file was up to 17") for x in steps) and off(nl, DUTCH) < .3 and off(en, ENGLISH) < .3 and to["file"] == en.name and abs(to["moved"] - 17) < .3
+        assert any(x.startswith("That file was up to 17") for x in steps) and f"Timing taken from the file beside the video: {en.name}" in steps and off(nl, DUTCH) < .3 and off(en, ENGLISH) < .3 and to["file"] == en.name and abs(to["moved"] - 17) < .3
         steps, to = await again(0)
         assert not any("corrected" in x for x in steps) and off(nl, DUTCH) < .3 and en.read_bytes() == srt(ENGLISH, "en")
         en_other = srt(align.invented(77)[0], "en")
@@ -744,3 +747,225 @@ async def test_each_site_through_the_vpn(w):
     w.net.open.append(("nl", RELEASE, srt(DUTCH[:-5], "nl"), {}))
     await hand(w, id)
     assert sites.awake() == ["subdl"]
+
+
+@run
+async def test_only_the_missing_language(w):
+    """With Dutch there, only English is looked for: also by hand, which used to add a second Dutch one."""
+    id, path = await film(w, dut=text(DUTCH, "nl"))
+    w.net.open = [("en", RELEASE, srt(ENGLISH, "en"), {}), ("nl", RELEASE, srt(DUTCH, "nl"), {})]
+    row = await hand(w, id)
+    assert row["state"] == "good" and row["result"] == "English subtitles added." and w.net.asked[0]["languages"] == "en" and w.net.fetched() == 1
+    assert {p.name for p in path.parent.iterdir()} == {path.name, path.stem + ".en.srt"} and off(path.with_suffix(".en.srt"), ENGLISH) < .2
+    # both there: by hand another Dutch one, and by itself nothing
+    assert (await hand(w, id))["result"] == "Another Dutch subtitle added."
+    w.s.switch("film", True)
+    w.s.filed("film", [id])
+    await asyncio.gather(*w.s.tasks)
+    assert w.s.now()["jobs"][0]["rows"][0]["result"] == ALREADY and not w.store.all("SELECT * FROM subtitle_hunts")
+
+
+@run
+async def test_one_of_the_two_keeps_being_looked_for(w):
+    id, path = await film(w, eng=text(ENGLISH, "en"))
+    w.s.switch("film", True)
+    w.s.filed("film", [id])
+    await asyncio.gather(*w.s.tasks)
+    w.store.run("UPDATE subtitle_hunts SET next=1, tries=6")
+    w.s.look()
+    await asyncio.gather(*w.s.tasks)
+    assert w.s.without() == {"nl": ["Paper Harbour"], "en": []} and w.e.log()[0]["what"] == LAST
+    # neither of the two
+    mkv(path)
+    w.store.run("UPDATE subtitle_hunts SET next=1, tries=6")
+    w.s.look()
+    await asyncio.gather(*w.s.tasks)
+    assert w.s.without() == {"nl": ["Paper Harbour"], "en": ["Paper Harbour"]} and w.e.log()[0]["what"] == "No Dutch or English subtitles found, also not after the last try."
+
+
+@run
+async def test_timed_with_a_file_in_another_language(w):
+    """The Spanish file that came with a film: without it only a subtitle made for this release could be used."""
+    id, path = await film(w)
+    spanish = path.with_suffix(".es.srt")
+    spanish.write_bytes(lines.to_srt(text(ENGLISH, "de")).encode())
+    w.net.open = [("en", "Paper.Harbour.2019.WEB-OTHER", srt(ENGLISH, "en", 30), {}), ("nl", "Paper.Harbour.2019.HDTV-Z", srt(DUTCH, "nl", -12), {})]
+    row = await hand(w, id)
+    assert row["result"] == "English subtitles added. Dutch subtitles added."
+    assert f"Timing taken from the file beside the video: {spanish.name}" in row["steps"] and "Whether that file is in time can't be checked." in row["steps"]
+    assert off(path.with_suffix(".en.srt"), ENGLISH) < .2 and off(path.with_suffix(".nl.srt"), DUTCH) < .3
+    assert {x["source"] for x in w.store.all("SELECT source FROM subtitle_seen WHERE file!=''")} == {spanish.name}
+
+
+def test_which_file_times(tmp_path):
+    video = mkv(tmp_path / "Film.mkv", ger=text(ENGLISH, "de"))
+    english = video.with_suffix(".en.srt")
+    video.with_suffix(".es.srt").write_bytes(srt(ENGLISH, "de", 5))
+    assert lines.for_timing(video)[::2] == ("de", "")           # text in the video goes before a file in another language
+    english.write_bytes(srt(ENGLISH, "en"))
+    assert lines.for_timing(video)[::2] == ("en", english.name)
+    assert lines.for_timing(video, without=frozenset([english.name]))[::2] == ("de", "")
+    mkv(video)
+    assert lines.for_timing(video, without=frozenset([english.name]))[::2] == ("es", "Film.es.srt")
+
+
+@run
+async def test_align_again_never_compares_with_what_came_of_it(w):
+    """An English one that got its timing from the Dutch file says nothing about that Dutch file."""
+    id, path = await film(w)
+    path.with_suffix(".nl.srt").write_bytes(srt(DUTCH, "nl"))
+    w.net.open = [("en", "Paper.Harbour.2019.WEB-OTHER", srt(ENGLISH, "en", 30), {})]
+    assert (await hand(w, id))["result"] == "English subtitles added."
+    before = path.with_suffix(".nl.srt").read_bytes()
+    await w.s.by_hand("film", id, timing=True)
+    await asyncio.gather(*w.s.tasks)
+    row = w.s.now("film", id)["jobs"][0]["rows"][0]
+    assert row["result"] == "There is nothing in the video to compare the timing with." and path.with_suffix(".nl.srt").read_bytes() == before
+
+
+@run
+async def test_english_out_of_another_release(w):
+    id, path = await film(w, dut=text(DUTCH, "nl"))
+    name = "Paper.Harbour.2019.{}.WEB.H264-{}"
+    w.browser.rows = [film_row(name.format("720p", "NONE"), gb=1), film_row(name.format("1080p", "ENG"), gb=3, subs=["English"])]
+    assert "Goes on by itself" in (await hand(w, id))["result"] and [j["name"] for j in w.nzb] == [name.format("1080p", "ENG")]
+    mkv(w.down / "NzbDownloads/Movie Downloads" / name.format("1080p", "ENG") / "a.mkv", eng=text(ENGLISH, "en", 4))
+    w.nzb.jobs["job0"].update(state="done")
+    row = await look_again(w)
+    assert row["result"] == "English subtitles added." and off(path.with_suffix(".en.srt"), ENGLISH) < .2
+
+
+async def settle_down(w):
+    """Until the library has nothing more to start."""
+    while w.s.tasks:
+        await asyncio.gather(*w.s.tasks)
+
+
+async def films_(w, n, **said):
+    out = []
+    for i in range(n):
+        tmdb = 100 + i
+        path = mkv(w.root / f"Film {i}" / f"Film {i}.mkv", **said)
+        w.store.run("INSERT INTO films (tmdb,title,path,profile,added,file) VALUES (?,?,?,1,1,?)", tmdb, f"Film {i}", f"Film {i}", json.dumps({"path": str(path.relative_to(w.root)), "release": RELEASE, "subs": []}))
+        out.append(w.store.one("SELECT id FROM films WHERE tmdb=?", tmdb)["id"])
+        os.utime(path, (1000 + i, 1000 + i))
+    return out
+
+
+@run
+async def test_complete_my_library(w):
+    old, new = await films_(w, 2, eng=text(ENGLISH, "en"))
+    w.net.open = [("nl", RELEASE, srt(DUTCH, "nl"), {})]
+    assert await w.s.missing() == {"own": {"films": 2, "episodes": 0, "nl": 2, "en": 0, "both": 0}, "radarr": {"films": 0, "episodes": 0, "nl": 0, "en": 0, "both": 0}, "share": 10}
+    assert w.s.library() == {"state": "off"} and not w.net.calls
+    begun = []
+    real = w.s.begin
+    w.s.begin = lambda kind, id, *a, **k: begun.append(id) or real(kind, id, *a, **k)
+    assert await w.s.complete(radarr=False, automatic=True) == 2
+    assert w.s.automatic() == {"film": True, "series": True} and not w.s.planned() and w.s.public()["waiting"] == 0
+    await settle_down(w)
+    assert begun == [new, old]          # the newest first, one at a time
+    done = w.s.library()
+    assert (done["state"], done["total"], done["done"], done["used"]) == ("done", 2, 2, 2) and not w.store.all("SELECT * FROM subtitle_hunts")
+    assert [j["library"] for j in w.s.now()["jobs"]] == [True, True] and (await w.s.missing())["own"]["films"] == 0
+
+
+@run
+async def test_the_library_leaves_downloads_for_new_ones(w):
+    a, b, c = await films_(w, 3, eng=text(ENGLISH, "en"))
+    w.net.open = [("nl", RELEASE, srt(DUTCH, "nl"), {})]
+    w.store.put("subtitle_sites", {"opensubtitles": w.store.get("subtitle_sites")["opensubtitles"] | {"allowed": 4}})
+    assert await w.s.complete(radarr=False, automatic=True) == 3
+    await settle_down(w)
+    got = w.s.library()
+    assert (got["done"], got["share"], got["used"], got["state"]) == (2, 2, 2, "running") and w.net.fetched() == 2
+    w.s.look()
+    assert not w.s.tasks            # nothing more today
+    # a new download still gets it from OpenSubtitles, and is off the list of the library
+    w.s.filed("film", [a])
+    await settle_down(w)
+    assert w.net.fetched() == 3 and w.s.library()["state"] == "done"
+
+
+@run
+async def test_the_library_waits_in_line(w):
+    """With the share used up, the other site is still asked, and what stays missing waits until tomorrow without that being a try."""
+    a, b = await films_(w, 2, eng=text(ENGLISH, "en"))
+    w.net.open = [("nl", RELEASE, srt(DUTCH, "nl"), {})]
+    w.store.run("INSERT INTO subtitle_counts VALUES ('library',?,10)", time.strftime("%Y-%m-%d"))
+    w.store.put("subtitle_release", {"on": False})
+    await w.s.complete(radarr=False, automatic=False)
+    await settle_down(w)
+    assert not w.net.fetched() and w.s.automatic() == {"film": False, "series": False}
+    rows = w.store.all("SELECT * FROM subtitle_hunts")
+    assert len(rows) == 2 and all(r["tries"] == 0 and r["next"] > time.time() and r["next"] == tomorrow() for r in rows)
+    steps = w.s.now()["jobs"][0]["rows"][0]["steps"]
+    assert "OpenSubtitles is left for new downloads now: the library has had its share for today." in steps and w.s.now()["jobs"][0]["rows"][0]["result"] == "In line until a site gives downloads again."
+    # turning looking by itself off doesn't throw the list away
+    w.s.switch("film", False)
+    assert len(w.store.all("SELECT * FROM subtitle_hunts")) == 2
+
+
+@run
+async def test_the_library_can_be_paused_and_new_ones_go_first(w):
+    a, b, c = await films_(w, 3, eng=text(ENGLISH, "en"))
+    w.net.open = [("nl", RELEASE, srt(DUTCH, "nl"), {})]
+    held = asyncio.Event()
+    real, seen = w.s.hunt, []
+
+    async def hunt(want, step, *args):
+        seen.append(want.item)
+        await held.wait()
+        return await real(want, step, *args)
+    w.s.hunt = hunt
+    await w.s.complete(radarr=False, automatic=True)
+    await asyncio.sleep(.1)
+    w.s.pause(False)
+    assert w.s.library()["state"] == "paused" and seen == [c]
+    held.set()
+    await settle_down(w)
+    assert seen == [c] and w.s.library()["done"] == 1           # the one that was busy is finished, and no next one
+    held.clear()
+    w.s.pause(True)
+    await asyncio.sleep(.1)
+    w.s.filed("film", [a])          # the oldest comes in anew while the library is busy
+    held.set()
+    await settle_down(w)
+    assert seen == [c, b, a] and w.s.library()["state"] == "done"
+
+
+@run
+async def test_radarr_films_only_when_asked(w):
+    mine, theirs = await films_(w, 2, eng=text(ENGLISH, "en"))
+    w.store.run("UPDATE films SET keeper='radarr' WHERE id=?", theirs)
+    w.net.open = [("nl", RELEASE, srt(DUTCH, "nl"), {})]
+    missing = await w.s.missing()
+    assert missing["own"]["films"] == 1 and missing["radarr"]["films"] == 1
+    assert await w.s.complete(radarr=False, automatic=False) == 1
+    await settle_down(w)
+    assert await w.s.complete(radarr=True, automatic=False) == 1
+    await settle_down(w)
+    assert w.net.fetched() == 2
+
+
+@run
+async def test_english_after_a_dutch_one_of_this_release(w):
+    """Nothing to time with: a Dutch one that was made for this release is, and then the English one gets its timing."""
+    id, path = await film(w)
+    w.net.open = [("en", "Paper.Harbour.2019.WEB-OTHER", srt(ENGLISH, "en", 30), {}), ("nl", RELEASE, srt(DUTCH, "nl"), {})]
+    row = await hand(w, id)
+    assert row["result"] == "English subtitles added. Dutch subtitles added." and off(path.with_suffix(".en.srt"), ENGLISH) < .3
+    assert w.store.one("SELECT source FROM subtitle_seen WHERE file LIKE '%.en.srt'")["source"] == path.with_suffix(".nl.srt").name
+
+
+@run
+async def test_what_came_of_a_bad_one_times_nothing(w):
+    id, path = await film(w)
+    w.net.open = [("en", RELEASE, srt(ENGLISH, "en", 30), {}), ("nl", "Paper.Harbour.2019.WEB-A", srt(DUTCH, "nl"), {})]
+    await hand(w, id)
+    assert path.with_suffix(".nl.srt").exists()
+    w.net.open.append(("en", "Paper.Harbour.2019.WEB-OTHER", lines.to_srt([(a, b, x + " you") for a, b, x in text(ENGLISH, "en")]).encode(), {}))
+    await w.s.bad("film", id, None, "timing", file=path.with_suffix(".en.srt").name)
+    await asyncio.gather(*w.s.tasks)
+    # the Dutch one has the wrong timing of the bad one, so the next English one is not timed with it
+    assert w.s.now("film", id)["jobs"][0]["rows"][0]["state"] == "bad" and not path.with_suffix(".en.srt").exists()

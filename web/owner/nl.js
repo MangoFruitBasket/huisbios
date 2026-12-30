@@ -323,7 +323,7 @@ export const PAGE = {
   "New downloads get subtitles from now on.": "Nieuwe downloads krijgen vanaf nu ondertitels.",
   "Thuisbios no longer looks by itself.": "Thuisbios zoekt niet meer vanzelf.",
   "Look by itself": "Vanzelf zoeken",
-  "After each new download, Thuisbios checks which subtitles there are. Without English ones it finds those first, and then Dutch ones with the timing of the English. What you already have stays as it is.": "Na elke nieuwe download kijkt Thuisbios welke ondertitels er zijn. Zonder Engelse zoekt het die eerst, en daarna Nederlandse met de timing van de Engelse. Wat je al hebt blijft zoals het is.",
+  "After each new download, Thuisbios checks which subtitles there are, and finds the Dutch and English ones that are missing. English comes first, because it helps to time the Dutch. For what you already have there is a button on the Subtitles page.": "Na elke nieuwe download kijkt Thuisbios welke ondertitels er zijn, en zoekt het de Nederlandse en Engelse die ontbreken. Engels komt eerst, omdat dat helpt om het Nederlands te timen. Voor wat je al hebt staat er een knop op de pagina Ondertitels.",
   "For new films": "Voor nieuwe films",
   "For new episodes": "Voor nieuwe afleveringen",
   "Connect a site below first.": "Verbind eerst hieronder een site.",
@@ -363,7 +363,7 @@ export const PAGE = {
   "Show each step": "Toon elke stap",
   "Starting": "Begint",
   "Ask this first": "Dit eerst vragen", "Another release": "Andere release", "Use other releases": "Andere releases gebruiken", "At most this many GB": "Hooguit zoveel GB",
-  "Downloads another release that is known to have Dutch subtitles, takes only those and gives them the timing of your video. Your own video stays. An NZB download is deleted right after, a torrent when it has been shared.": "Downloadt een andere release waarvan bekend is dat er Nederlandse ondertitels in zitten, neemt alleen die en geeft ze de timing van jouw video. Je eigen video blijft. Een NZB-download wordt meteen daarna verwijderd, een torrent als die gedeeld is.",
+  "Downloads another release that is known to have the Dutch or English subtitles that are missing, takes only those and gives them the timing of your video. Your own video stays. An NZB download is deleted right after, a torrent when it has been shared.": "Downloadt een andere release waarvan bekend is dat de ontbrekende Nederlandse of Engelse ondertitels erin zitten, neemt alleen die en geeft ze de timing van jouw video. Je eigen video blijft. Een NZB-download wordt meteen daarna verwijderd, een torrent als die gedeeld is.",
   "Dutch subtitles": "Nederlandse ondertitels", "English subtitles": "Engelse ondertitels", "Searching subtitles": "Zoekt ondertitels", "Subtitles: in line": "Ondertitels: in de rij", "Downloading for subtitles": "Downloadt voor ondertitels", "Show older searches": "Oudere zoekopdrachten tonen", "There is nothing older.": "Ouder is er niet.",
   "marked as bad": "slecht gevonden", "The timing is wrong": "De timing klopt niet", "Bad translation": "Slechte vertaling", "Belongs to another film or episode": "Hoort bij een andere film of aflevering", "Not complete": "Niet compleet", "Something else": "Iets anders",
   "Align again": "Opnieuw uitlijnen", "The report could not be made.": "Het rapport kon niet worden gemaakt.", "Nothing was aligned yet.": "Er is nog niets uitgelijnd.", "Save the report": "Rapport opslaan", "Make timing report": "Timingrapport maken",
@@ -382,7 +382,9 @@ export const PAGE = {
   "different series": "verschillende series", "started download": "gestarte download", "started downloads": "gestarte downloads", "Together {} of films and episodes.": "Samen {} aan films en afleveringen.", "Numbers in a table": "Getallen in een tabel",
   "Downloads per indexer": "Downloads per indexer", "How many downloads were started from each indexer, and how many of those failed. A whole season is one download. What you picked yourself under Indexers counts too.": "Hoeveel downloads er bij elke indexer zijn gestart, en hoeveel daarvan mislukten. Een heel seizoen is één download. Wat je zelf bij Indexers koos, telt ook mee.",
   "Unknown indexer": "Onbekende indexer", "{} failed": "{} mislukt", "none failed": "niets mislukt", "Latest failed downloads": "Laatste mislukte downloads", "No reason given.": "Geen reden gegeven.", "From when this counts": "Vanaf wanneer dit telt", "from {}": "vanaf {}",
-  "Before this page was there, Thuisbios didn't keep everything, so its first days can be incomplete. Of titles that were removed from Sonarr or Radarr earlier, the history is gone there as well. A better version of something you had counts again.": "Voordat deze pagina er was, bewaarde Thuisbios niet alles, dus de eerste dagen kunnen onvolledig zijn. Van titels die al eerder uit Sonarr of Radarr zijn gehaald, is ook daar de geschiedenis weg. Een betere versie van iets wat je al had, telt opnieuw mee."
+  "Before this page was there, Thuisbios didn't keep everything, so its first days can be incomplete. Of titles that were removed from Sonarr or Radarr earlier, the history is gone there as well. A better version of something you had counts again.": "Voordat deze pagina er was, bewaarde Thuisbios niet alles, dus de eerste dagen kunnen onvolledig zijn. Van titels die al eerder uit Sonarr of Radarr zijn gehaald, is ook daar de geschiedenis weg. Een betere versie van iets wat je al had, telt opnieuw mee.",
+  // completing the library
+  "{} without English subtitles after the last try": "{} zonder Engelse ondertitels na de laatste poging", "What you already have": "Wat je al hebt", "Complete my library": "Mijn bibliotheek aanvullen", "Looks for the Dutch and English subtitles that your films and episodes miss. It first shows how many there are.": "Zoekt de Nederlandse en Engelse ondertitels die je films en afleveringen missen. Eerst zie je hoeveel dat er zijn.", "{} of {} done": "{} van {} klaar", "{} wait for another try": "{} wachten op een nieuwe poging", "{} not found": "{} niet gevonden", "Paused. The one that was being done is finished first.": "Gepauzeerd. Waar hij mee bezig was wordt eerst afgemaakt.", "Finished.": "Klaar.", "Today's {} downloads from OpenSubtitles are used. That site goes on tomorrow.": "De {} downloads van OpenSubtitles voor vandaag zijn op. Die site gaat morgen verder.", "Goes on in the background. New downloads go first.": "Gaat op de achtergrond door. Nieuwe downloads gaan voor.", "Go on": "Doorgaan", "Start": "Starten", "Counting what is missing. This can take a few minutes.": "Tellen wat er ontbreekt. Dit kan een paar minuten duren.", "{} and {} miss Dutch or English subtitles.": "Bij {} en {} ontbreken Nederlandse of Engelse ondertitels.", "Only Dutch is missing": "Alleen Nederlands ontbreekt", "Only English is missing": "Alleen Engels ontbreekt", "Both are missing": "Allebei ontbreken", "Nothing is missing here: everything has Dutch and English subtitles.": "Hier ontbreekt niets: alles heeft Nederlandse en Engelse ondertitels.", "Also the film that Radarr takes care of": "Ook de film die Radarr beheert", "Also the {} films that Radarr takes care of": "Ook de {} films die Radarr beheert", "Also look by itself after new downloads, which then go first": "Ook vanzelf zoeken na nieuwe downloads, die dan voorgaan", "At most {} downloads a day come from OpenSubtitles, so the rest stays for new downloads. What has to wait for that stays in line.": "Er komen hooguit {} downloads per dag van OpenSubtitles, zodat de rest voor nieuwe downloads blijft. Wat daarop moet wachten blijft in de rij.", "It can also download another release for its subtitles, one at a time.": "Hij kan ook een andere release downloaden voor de ondertitels, een tegelijk.",
 };
 
 // What the server says, matched in S of words.js. Change a sentence there and this one has to follow; tests/test_language.py finds what is missing.
@@ -582,9 +584,9 @@ export const SERVER = {
   "Already there: {}.": "Al aanwezig: {}.",
   "There are no subtitles with text yet.": "Er zijn nog geen ondertitels met tekst.",
   "Subtitles that are pictures don't count.": "Ondertitels die plaatjes zijn tellen niet mee.",
-  "Downloading another release for its Dutch subtitles. Goes on by itself when it is there.": "Downloadt een andere release voor de Nederlandse ondertitels. Gaat vanzelf verder als die er is.",
-  "Another release is still being downloaded for its Dutch subtitles.": "Er wordt nog een andere release gedownload voor de Nederlandse ondertitels.", "There is nothing to time the subtitles of another release with.": "Er is niets om de timing van ondertitels uit een andere release mee te bepalen.",
-  "Other releases with Dutch subtitles, not too large: {}.": "Andere releases met Nederlandse ondertitels, niet te groot: {}.", "Downloading for its subtitles: {s} ({} GB)": "Downloadt voor de ondertitels: {} ({} GB)", "The other release didn't come in: {s}": "De andere release kwam niet binnen: {}",
+
+ "There is nothing to time the subtitles of another release with.": "Er is niets om de timing van ondertitels uit een andere release mee te bepalen.",
+ "Downloading for its subtitles: {s} ({} GB)": "Downloadt voor de ondertitels: {} ({} GB)", "The other release didn't come in: {s}": "De andere release kwam niet binnen: {}",
   "The other release is there: {s}": "De andere release is er: {}", "It has no Dutch subtitles with text.": "Er zitten geen Nederlandse ondertitels met tekst in.", "You removed the download.": "Je hebt de download verwijderd.",
   "Stopped by a restart of Thuisbios.": "Gestopt door een herstart van Thuisbios.", "This video was read before: {} lines ({w}).": "Deze video was al eens gelezen: {} regels ({}).",
   "Reading the subtitles in the video, all of it because it has no index of them: {}%.": "Leest de ondertitels in de video, helemaal omdat er geen index van is: {}%.", "Stopped reading after {} minutes. Only subtitles made for this release can be used now.": "Gestopt met lezen na {} minuten. Alleen ondertitels die voor deze release zijn gemaakt, zijn nu te gebruiken.",
@@ -596,7 +598,7 @@ export const SERVER = {
   "Looking for English subtitles first, and then for Dutch ones.": "Zoekt eerst Engelse ondertitels, en dan Nederlandse.",
   "{} has {} English and {} Dutch.": "{} heeft {} Engelse en {} Nederlandse.",
   "{} has {} Dutch.": "{} heeft {} Nederlandse.",
-  "Left out, because a machine translated them: {} Dutch.": "Niet meegeteld, omdat een computer ze heeft vertaald: {} Nederlandse.",
+
   "In line until a site gives downloads again.": "In de rij tot een site weer downloads geeft.",
   "The order must hold every site once.": "In de volgorde moet elke site één keer staan.",
   "Reading the subtitles in the video.": "Leest de ondertitels in de video.",
@@ -628,6 +630,28 @@ export const SERVER = {
   "The subtitle can't be placed: {s}": "De ondertitel kan niet worden geplaatst: {}",
   "Placed beside the video: {}": "Naast de video gezet: {}",
   "The same subtitle was there already.": "Dezelfde ondertitel stond er al.",
-  "There are Dutch subtitles already.": "Er zijn al Nederlandse ondertitels.",
+
   "No Dutch subtitles found, also not after the last try.": "Geen Nederlandse ondertitels gevonden, ook niet na de laatste poging.",
+  // both languages, and completing the library
+  "Downloading another release for its subtitles. Goes on by itself when it is there.": "Downloadt een andere release voor de ondertitels. Gaat vanzelf verder als die er is.",
+  "Another release is still being downloaded for its subtitles.": "Er wordt nog een andere release gedownload voor de ondertitels.",
+  "Other releases with these subtitles, not too large: {}.": "Andere releases met deze ondertitels, niet te groot: {}.",
+  "Left out, because a machine translated them: {} {s}.": "Niet meegeteld in het {1}, omdat een computer ze heeft vertaald: {0}.",
+  "Left out, because they only cover foreign parts: {} {s}.": "Niet meegeteld in het {1}, omdat ze alleen vreemde talen vertalen: {0}.",
+  "Skipped, because you called them bad: {} {s}.": "Overgeslagen in het {1}, omdat je ze slecht noemde: {0}.",
+  "Skipped, because you have them already: {} {s}.": "Overgeslagen in het {1}, omdat je ze al hebt: {0}.",
+  "Skipped, because they didn't fit this video before: {} {s}.": "Overgeslagen in het {1}, omdat ze eerder niet bij deze video pasten: {0}.",
+  "Skipped, because there is nothing to compare the timing with and they aren't made for this release: {} {s}.": "Overgeslagen in het {1}, omdat er niets is om de timing mee te vergelijken en ze niet voor deze release gemaakt zijn: {0}.",
+  "Dutch and English subtitles are there already.": "Nederlandse en Engelse ondertitels zijn er al.",
+  "No English subtitles found yet.": "Nog geen Engelse ondertitels gevonden.",
+  "Found English subtitles, but none that surely fit this video.": "Wel Engelse ondertitels gevonden, maar geen die zeker bij deze video passen.",
+  "No English subtitles found, also not after the last try.": "Geen Engelse ondertitels gevonden, ook niet na de laatste poging.",
+  "No Dutch or English subtitles found, also not after the last try.": "Geen Nederlandse of Engelse ondertitels gevonden, ook niet na de laatste poging.",
+  "It has no English subtitles with text.": "Er zitten geen Engelse ondertitels met tekst in.",
+  "Timing taken from the file beside the video: {}": "Timing overgenomen van het bestand bij de video: {}",
+  "Whether that file is in time can't be checked.": "Of dat bestand gelijkloopt is niet te controleren.",
+  "That file was up to {} seconds off from the video. That is corrected first.": "Dat bestand liep tot {} seconden naast de video. Dat wordt eerst verbeterd.",
+  "This file beside the video doesn't fit it, so it isn't used: {}": "Dit bestand bij de video past er niet bij, dus het wordt niet gebruikt: {}",
+  "The file that the timing is taken from is corrected too: {}": "Het bestand waar de timing van komt is ook verbeterd: {}",
+  "OpenSubtitles is left for new downloads now: the library has had its share for today.": "OpenSubtitles is nu voor nieuwe downloads: de bibliotheek heeft zijn deel voor vandaag gehad.",
 };
