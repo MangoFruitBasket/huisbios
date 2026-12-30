@@ -235,9 +235,9 @@ in Thuisbios, Radarr or Sonarr. Tap a poster for more about it, or `+` to choose
 again every 12 hours. It needs the TMDB key under Settings, `Films without Radarr`; you don't have to
 switch films over for that.
 
-The posters can also show the IMDb and Rotten Tomatoes scores. Those come from [MDBList](https://mdblist.com): make a free
+The posters can also show the IMDb score and the Rotten Tomatoes scores of critics and audience. Those come from [MDBList](https://mdblist.com): make a free
 account, copy the key under Preferences, API, and paste it in Thuisbios under Settings, `Connected apps`. A score is asked
-for once a day at most, well within the 1,000 questions a day of a free key. Not every title has both.
+for once a day at most, well within the 1,000 questions a day of a free key. Not every title has all three.
 
 ## Friends app
 

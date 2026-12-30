@@ -41,7 +41,7 @@ class Web:
             self.scored.append(path)
             if path == "/tmdb/movie/2/":
                 return httpx.Response(404, json={})
-            return httpx.Response(200, json={"ratings": [{"source": "imdb", "value": 7.84}, {"source": "tomatoes", "value": 0 if "show" in path else 91}, {"source": "trakt", "value": 80}]})
+            return httpx.Response(200, json={"ratings": [{"source": "imdb", "value": 7.84}, {"source": "tomatoes", "value": 0 if "show" in path else 91}, {"source": "popcorn", "value": 45}, {"source": "trakt", "value": 80}]})
         if "tvmaze" in r.url.host:
             if self.maze_down:
                 raise httpx.ConnectError("down")
@@ -165,7 +165,7 @@ def test_scores_once_a_day_with_your_own_key(tmp_path):
         await popular.scores.save_key("mine")
         await popular.score(now=True)
         scores = {x["ref"]: x["scores"] for x in (await popular.listing())["items"]}
-        assert scores["tmdb:1"] == {"imdb": 7.8, "rt": 91} and scores["tvdb:101"] == {"imdb": 7.8}          # a 0 is no score
+        assert scores["tmdb:1"] == {"imdb": 7.8, "rt": 91, "audience": 45} and scores["tvdb:101"] == {"imdb": 7.8, "audience": 45}          # a 0 is no score
         assert scores["tmdb:2"] == {}
         assert "/tvdb/show/101/" in web.scored
         asked = len(web.scored)

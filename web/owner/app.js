@@ -180,19 +180,27 @@ function scoresKey(s) {
     h("form.row.filters", { onsubmit: e => { e.preventDefault(); if (key.value.trim()) put(key.value.trim(), T("Key works and is saved.")); } }, h("label", {}, T("API key"), key), save,
       s.key && h("button", { type: "button", onclick: () => put("", T("The scores are switched off.")) }, T("Disconnect")), h("span", { class: s.key ? "good" : "dim" }, s.key ? T("Connected") : T("Not connected"))));
 }
-// In words, for the window with more about it: TMDB's own grade only when there is no other
-const grades = ({ scores, rating }) => scores?.imdb || scores?.rt ? [scores.imdb && `IMDb ${scores.imdb.toLocaleString(locale, { minimumFractionDigits: 1 })}`, scores.rt && `Rotten Tomatoes ${scores.rt}%`].filter(Boolean).join(", ")
-  : rating && T`Rated ${rating.toLocaleString(locale)} out of 10 on TMDB`;
-// The grades at the bottom of a poster
-function scored(box, { scores }) {
-  if (scores?.imdb || scores?.rt) box.append(h("span.scores", {}, scores.imdb && h("span.imdb", {}, `IMDb ${scores.imdb.toLocaleString(locale, { minimumFractionDigits: 1 })}`), scores.rt && h("span.rt", {}, `RT ${scores.rt}%`)));
+// The grades of IMDb and Rotten Tomatoes, each with its mark. From 60 percent Rotten Tomatoes calls it fresh, and the popcorn stands up.
+const mark = (name, text) => h("img", { src: `/app/${name}.svg`, alt: text, title: text });
+const score = (icon, value) => h("span.score", {}, icon, value);
+function grades({ scores }) {
+  const { imdb, rt, audience } = scores ?? {};
+  if (!imdb && !rt && !audience) return [];
+  return [imdb && score(h("span.imdb", {}, "IMDb"), imdb.toLocaleString(locale, { minimumFractionDigits: 1 })),
+    rt && score(mark(rt >= 60 ? "fresh" : "rotten", rt >= 60 ? T("Critics: fresh") : T("Critics: rotten")), `${rt}%`),
+    audience && score(mark(audience >= 60 ? "popcorn" : "spilled", audience >= 60 ? T("Audience: liked it") : T("Audience: didn't like it")), `${audience}%`)].filter(Boolean);
+}
+// At the bottom of a poster
+function scored(box, t) {
+  const all = grades(t);
+  if (all.length) box.append(h("span.scores", {}, all));
   return box;
 }
 // More about a title that isn't in the library yet. What the list already knows shows right away, the rest follows.
 async function about(t) {
   const more = h("div.stack", {}, h("p.dim", { role: "status" }, T("Loading")));
   const go = h("button.main", { onclick: () => { d.close(); add(t); } }, T("Add"));
-  const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.kind === "film" ? T("Film") : T("Series|one"), t.year].filter(Boolean).join(", ")), grades(t) && h("p.small.dim", {}, grades(t)))),
+  const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.kind === "film" ? T("Film") : T("Series|one"), t.year].filter(Boolean).join(", ")), grades(t).length ? h("p.small.scores.inline", {}, grades(t)) : t.rating && h("p.small.dim", {}, T`Rated ${t.rating.toLocaleString(locale)} out of 10 on TMDB`))),
     h("p", {}, t.overview), h(".row", {}, go, h("button", { onclick: () => d.close() }, T("Close"))), more));
   try {
     const full = await api("GET", "title/" + encodeURIComponent(t.ref));
