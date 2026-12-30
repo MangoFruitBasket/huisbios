@@ -230,8 +230,8 @@ This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 ## Popular titles in the search
 
-Before you type anything, the search shows what is trending on TMDB this week, a row of films and a row of series, without
-what is already in Thuisbios, Radarr or Sonarr. Tap a poster for more about it, or `+` to choose seasons and quality. The list is made
+Before you type anything, the search shows what is trending on TMDB this week, films and series, without what is already
+in Thuisbios, Radarr or Sonarr. Tap a poster for more about it, or `+` to choose seasons and quality. The list is made
 again every 12 hours. It needs the TMDB key under Settings, `Films without Radarr`; you don't have to
 switch films over for that.
 

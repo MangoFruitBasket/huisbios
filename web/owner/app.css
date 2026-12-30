@@ -58,14 +58,10 @@ code.link { display: block; background: var(--night); padding: .75rem; border-ra
 
 /* Searching for something to add, over the page */
 .finder { width: 100vw; max-width: none; height: calc(100dvh - 3rem); max-height: none; margin: 0; border-width: 0 0 1px; border-radius: 0 0 10px 10px; padding: 0 max(1.5rem, 50vw - 38rem) 1.5rem; }
-.rail { display: grid; grid-auto-flow: column; grid-auto-columns: 7rem; justify-content: start; gap: .75rem; overflow-x: auto; scroll-snap-type: x proximity; padding-bottom: .5rem; min-width: 0; }
-.rail .pick { position: relative; min-width: 0; scroll-snap-align: start; }
-.rail .film { width: 100%; }
-.rail .film .title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.rail .poster { font-size: .75rem; }
-.rail .quick { position: absolute; top: .3rem; right: .3rem; z-index: 1; width: 2rem; height: 2rem; min-height: 0; padding: 0; border-radius: 50%; border: 0; background: var(--ticket); color: var(--ink); font: 700 1.35rem/1 system-ui, sans-serif; }
-.rail .quick:hover { background: var(--ticket); filter: brightness(1.1); }
-@media (max-width: 52rem) { .rail { grid-auto-columns: 6rem; } .rail .poster .scores { font-size: .6875rem; gap: 0; flex-direction: column; align-items: center; } }
+.suggested .pick { position: relative; min-width: 0; }
+.suggested .film { width: 100%; }
+.suggested .quick { position: absolute; top: .3rem; right: .3rem; z-index: 1; width: 2rem; height: 2rem; min-height: 0; padding: 0; border-radius: 50%; border: 0; background: var(--ticket); color: var(--ink); font: 700 1.35rem/1 system-ui, sans-serif; }
+.suggested .quick:hover { background: var(--ticket); filter: brightness(1.1); }
 .poster .scores { position: absolute; inset: auto 0 0 0; z-index: 1; display: flex; flex-wrap: wrap; justify-content: center; gap: .25rem; padding: .3rem; background: rgb(6 14 17 / .82); color: #fff; font: 700 .75rem/1.4 Atkinson, system-ui, sans-serif; }
 .poster .scores .imdb { color: #f5c518; }
 .poster .scores .rt { color: #ff8a75; }

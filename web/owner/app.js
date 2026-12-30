@@ -167,11 +167,9 @@ function seek(typed = "") {
 function suggested({ items, errors, key, made }) {
   const notes = errors.map(e => h("p.note", {}, S(e)));
   if (!items.length) return [...notes, h("p.dim", {}, !key ? T("Popular titles show here once a TMDB key is filled in under Settings, Films without Radarr.") : made ? T("You have everything that is popular right now.") : T("The list of popular titles is being made. Open the search again in a minute."))];
-  // a row of films and a row of series that slide sideways
-  const tile = t => h(".pick", {}, h("button.film", { onclick: () => about(t) }, scored(poster(t), t), h("span.title", {}, t.title), h("span.dim.small", {}, t.year ?? "")),
-    h("button.quick", { onclick: () => add(t), "aria-label": T`Add ${t.title}` }, "+"));
   return [h("h2", {}, T("Popular now")), h("p.dim.small", {}, T("Trending this week on TMDB, without what you have already. Renewed every 12 hours.")), ...notes,
-    ...[["film", KIND.film], ["series", KIND.series]].flatMap(([kind, label]) => { const list = items.filter(t => t.kind === kind); return list.length ? [h("h3", {}, label), h(".rail", {}, list.map(tile))] : []; })];
+    h(".posters.suggested", {}, items.map(t => h(".pick", {}, h("button.film", { onclick: () => about(t) }, scored(kindOn(poster(t), t.kind), t), h("span.title", {}, t.title), h("span.dim.small", {}, t.year ?? "")),
+      h("button.quick", { onclick: () => add(t), "aria-label": T`Add ${t.title}` }, "+"))))];
 }
 // The key for the scores on the posters of popular titles
 function scoresKey(s) {
