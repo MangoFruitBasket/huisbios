@@ -7,6 +7,7 @@ is recognised by Silero VAD (silero_vad.onnx beside this file, MIT license).
 from __future__ import annotations
 
 import asyncio
+import bisect
 import json
 import os
 import re
@@ -290,6 +291,20 @@ def match(lines: align.Lines, speech: Pieces, length: float) -> tuple[align.Line
     parts = 1 + sum(a != b for a, b in zip(path, path[1:]))
     return moved, {"sure": bool(fit >= FITS and steady >= STEADY), "fit": round(fit, 3), "steady": round(steady, 3), "parts": parts, "speed": round(speed, 4),
                    "on_speech": round(covered(moved, speech), 2), "by_chance": round(usual, 2)}
+
+
+def lined_up(said: align.Lines, spoken: align.Lines, speech: Pieces, length: float) -> tuple[align.Lines, dict]:
+    """All lines of a subtitle moved to the speech. Only those that somebody says are matched with it: one that describes a
+    sound goes along with the one before. off is what nearly all of them are moved by at most."""
+    moved, about = match(spoken, speech, length)
+    if "speed" not in about:                    # too little to compare
+        return said, about | {"off": 0.0}
+    speed = about["speed"]
+    starts = [a for a, _ in spoken]
+    by = [now[0] - was[0] * speed for was, now in zip(spoken, moved)]
+    shift = lambda t: by[max(0, bisect.bisect_right(starts, t) - 1)]
+    off = sorted(abs(now[0] - was[0]) for was, now in zip(spoken, moved))
+    return [(a * speed + shift(a), b * speed + shift(a)) for a, b in said], about | {"off": round(off[int(len(off) * .95)], 2)}
 
 
 def trial(lines: align.Lines, speech: Pieces, length: float, others: list[tuple[str, align.Lines]]) -> list[dict]:

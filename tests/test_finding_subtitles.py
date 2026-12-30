@@ -110,8 +110,18 @@ class Net:
 
 
 @pytest.fixture
-def w(films):           # noqa: F811
+def w(films, monkeypatch):           # noqa: F811
     w = films
+
+    # these videos have no sound, and looking through 6 GB for it takes long: a test that needs speech puts it here
+    w.heard, w.listened = None, []
+
+    async def listen(video, going=lambda part: None):
+        w.listened.append(video)
+        if w.heard is None:
+            raise speech.Deaf("silent")
+        return {"speech": w.heard, "length": ENGLISH[-1][1] + 60, "took": 41.0, "track": "eng eac3 5.1", "reading": 30.0}
+    monkeypatch.setattr("server.speech.listen", listen)
     w.net = Net()
     w.s = Subtitles(w.store, httpx.MockTransport(w.net), w.told.append)
     w.s.films = w.e
@@ -694,7 +704,7 @@ async def test_the_english_file_is_checked_with_the_video(w):
         assert to["found"] == "opensubtitles:0" and to["checked"]["pictures"]
     seen[0] = []
     steps, to = await again(17)
-    assert any("can't be checked" in x for x in steps) and "moved" not in to
+    assert any("can say whether that file is in time" in x for x in steps) and "moved" not in to
 
 
 @run
@@ -793,7 +803,7 @@ async def test_timed_with_a_file_in_another_language(w):
     w.net.open = [("en", "Paper.Harbour.2019.WEB-OTHER", srt(ENGLISH, "en", 30), {}), ("nl", "Paper.Harbour.2019.HDTV-Z", srt(DUTCH, "nl", -12), {})]
     row = await hand(w, id)
     assert row["result"] == "English subtitles added. Dutch subtitles added."
-    assert f"Timing taken from the file beside the video: {spanish.name}" in row["steps"] and "Whether that file is in time can't be checked." in row["steps"]
+    assert f"Timing taken from the file beside the video: {spanish.name}" in row["steps"] and "Nothing in the video itself can say whether that file is in time." in row["steps"]
     assert off(path.with_suffix(".en.srt"), ENGLISH) < .2 and off(path.with_suffix(".nl.srt"), DUTCH) < .3
     assert {x["source"] for x in w.store.all("SELECT source FROM subtitle_seen WHERE file!=''")} == {spanish.name}
 
@@ -1077,3 +1087,77 @@ def test_listening_reads_the_sound(tmp_path):
         with pytest.raises(speech.Deaf):
             await speech.listen(tmp_path / "mute.mkv")
     asyncio.run(test())
+
+
+@run
+async def test_a_new_subtitle_is_timed_with_the_speech(w):
+    """Nothing built in and nothing beside the video: the sound says where the first one belongs, the other one follows it."""
+    id, path = await film(w)
+    w.heard = said_at(ENGLISH)
+    w.net.open = [("en", "Paper.Harbour.2019.WEB-OTHER", srt(ENGLISH, "en", 30), {}), ("nl", "Paper.Harbour.2019.HDTV-Z", srt(DUTCH, "nl", -12), {})]
+    row = await hand(w, id)
+    assert row["result"] == "English subtitles added. Dutch subtitles added.", row["steps"]
+    assert off(path.with_suffix(".en.srt"), ENGLISH) < .4 and off(path.with_suffix(".nl.srt"), DUTCH) < .6
+    assert any(x.startswith("Lined up with the speech: moved up to 30") for x in row["steps"]) and len(w.listened) == 1
+    assert '"speech_used"' in w.s.reports("film", id)
+
+
+@run
+async def test_what_the_speech_cannot_confirm(w):
+    """A subtitle of something else is refused. One that is made for this release is still taken, as without the sound."""
+    id, path = await film(w)
+    w.heard = said_at(align.invented(123)[0])
+    w.net.open = [("en", f"Paper.Harbour.2019.WEB-{n}", srt(ENGLISH, "en"), {}) for n in range(5)]
+    row = await hand(w, id)
+    assert "Its timing can't be checked with the speech." in row["steps"] and w.net.fetched() == 3          # no more of the day's downloads
+    assert not path.with_suffix(".en.srt").exists()
+    w.net.open = [("en", RELEASE, srt(ENGLISH, "en"), {})]
+    row = await hand(w, id)
+    assert "The speech couldn't confirm its timing. It is made for this release, so it should be right." in row["steps"] and path.with_suffix(".en.srt").is_file()
+
+
+@run
+async def test_little_talking_is_not_used(w):
+    id, path = await film(w)
+    w.heard = said_at(ENGLISH)[:30]
+    w.net.open = [("en", "Paper.Harbour.2019.WEB-OTHER", srt(ENGLISH, "en"), {})]
+    row = await hand(w, id)
+    assert "There is too little talking in this video to check timing with." in row["steps"] and not w.net.fetched()
+
+
+@run
+async def test_a_file_that_is_clearly_off_is_corrected_and_can_be_put_back(w):
+    id, path = await film(w)
+    en, nl = path.with_suffix(".en.srt"), path.with_suffix(".nl.srt")
+    before = srt(ENGLISH, "en", 8)
+    en.write_bytes(before)
+    w.heard = said_at(ENGLISH)
+    w.net.open = [("nl", "Paper.Harbour.2019.HDTV-Z", srt(DUTCH, "nl", -12), {})]
+    row = await hand(w, id)
+    assert row["result"] == "Dutch subtitles added." and off(en, ENGLISH) < .4 and off(nl, DUTCH) < .6, row["steps"]
+    [change] = w.s.public()["changed"]
+    assert change["file"].endswith(".en.srt") and abs(change["moved"] - 8) < .4
+    await w.s.put_back(change["id"])
+    assert en.read_bytes() == before and not w.s.public()["changed"]
+    with pytest.raises(ConnectorError, match="no longer in the list"):
+        await w.s.put_back(change["id"])
+    nl.unlink()                                     # searched again: what you put back is left alone
+    w.store.run("DELETE FROM subtitle_seen")
+    row = await hand(w, id)
+    assert en.read_bytes() == before and any(x.startswith("You put this file back before") for x in row["steps"])
+
+
+@run
+async def test_a_file_that_is_nearly_right_or_in_doubt_is_left_alone(w):
+    id, path = await film(w)
+    en = path.with_suffix(".en.srt")
+    w.net.open = [("nl", "Paper.Harbour.2019.HDTV-Z", srt(DUTCH, "nl"), {})]
+    for heard, by, said in ((said_at(ENGLISH), .7, "The speech says that file is in time."),
+                            (said_at(align.invented(123)[0]), 8, "The speech can't say for sure whether that file is in time, so it is left as it is.")):
+        en.write_bytes(srt(ENGLISH, "en", by))
+        w.heard = heard
+        w.store.run("DELETE FROM subtitle_speech")
+        row = await hand(w, id)
+        assert said in row["steps"] and en.read_bytes() == srt(ENGLISH, "en", by) and not w.s.public()["changed"], row["steps"]
+        path.with_suffix(".nl.srt").unlink(missing_ok=True)
+        w.store.run("DELETE FROM subtitle_seen")

@@ -52,6 +52,8 @@ CREATE TABLE IF NOT EXISTS subtitle_lines (video TEXT PRIMARY KEY, state TEXT NO
 CREATE TABLE IF NOT EXISTS subtitle_bad (id INTEGER PRIMARY KEY, created REAL NOT NULL, kind TEXT NOT NULL, item INTEGER NOT NULL, label TEXT NOT NULL, video TEXT NOT NULL, size INTEGER NOT NULL, release TEXT NOT NULL, track INTEGER, file TEXT NOT NULL,
   bin TEXT NOT NULL, language TEXT NOT NULL, found TEXT NOT NULL, name TEXT NOT NULL, words TEXT NOT NULL, reason TEXT NOT NULL, instead TEXT NOT NULL DEFAULT '', result TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS subtitle_reports (id INTEGER PRIMARY KEY, created REAL NOT NULL, kind TEXT NOT NULL, item INTEGER NOT NULL, made TEXT NOT NULL, body BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS subtitle_speech (video TEXT PRIMARY KEY, state TEXT NOT NULL, body BLOB NOT NULL, created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS subtitle_changes (id INTEGER PRIMARY KEY, created REAL NOT NULL, kind TEXT NOT NULL, item INTEGER NOT NULL, label TEXT NOT NULL, video TEXT NOT NULL, file TEXT NOT NULL, bin TEXT NOT NULL, moved REAL NOT NULL, undone INTEGER NOT NULL DEFAULT 0);
 """         # found is the site and its number; file is empty for one that didn't fit
 HOUR = 3600
 NEVER = 1e12                # as the next time: it was tried often enough
@@ -68,6 +70,12 @@ LONG = 15 * 60              # seconds to read one video
 PAUSE = .5                  # seconds between two videos that are only looked into
 LEAST = 20                  # lines
 REPORTS = 300               # alignments that are kept in full
+HEARD = 60 * 24 * HOUR      # how long it is kept when somebody speaks in a video
+TALK = .08                  # with less of the time than this spoken, timing can't be checked with the sound
+CLEAR = 1.0                 # seconds: a file that you have is only changed when it's further off than this
+STEADY = .98                # and only when nearly every line stays put however the speech is matched
+CLOSE = .5                  # seconds: a new one closer than this is left as it is, speech isn't found more exactly
+GUESSES = 3                 # downloads for one language that the speech couldn't confirm
 DEAF = {"silent": "This video has no sound that can be listened to.", "broken": "The sound of this video can't be read.", "slow": "Listening to this video took too long."}
 BROKEN = {"late": "3.7 seconds late", "far": "48 seconds early", "speed": "other speed", "both": "other speed and 12 seconds late", "cut": "25 seconds cut out halfway", "breaks": "three breaks added"}
 OTHERS = 40                 # videos that are looked at to find the subtitle of something else
@@ -107,6 +115,7 @@ class Wanted:
     loan: dict | None = None    # the other release that was downloaded for this
     placed: list[str] = field(default_factory=list)
     timed_to: dict = field(default_factory=dict)        # what the timing is taken from, and how that was checked
+    heard: dict | None = None   # when somebody speaks, once listened to; empty when that can't be used
 
 
 @dataclass
@@ -160,6 +169,11 @@ def _group(name: str) -> str:
 def _source(name: str) -> str:
     low = name.lower()
     return next((kind for kind, said in (("disc", r"blu-?ray|bdrip|brrip|bdremux|remux"), ("web", r"web"), ("tv", r"hdtv|pdtv|dsr"), ("dvd", r"dvd")) if re.search(said, low)), "")
+
+
+def spoken(said: lines.Said) -> align.Lines:
+    """When somebody says something: not the lines that only describe a sound."""
+    return [(a, b) for a, b, x in said if not x.strip() or re.search(r"\w", match._said(x))]
 
 
 def fits(release: str, others: list[str]) -> int:
@@ -570,7 +584,7 @@ class Subtitles:
         saved, release = self.sites.saved(), self.borrow.setup()
         saved |= {RELEASE: {}} if release["on"] else {}
         return {"most": release["most"], "loans": self.borrow.list(), "sites": [{"id": k, "label": v, "on": k in saved, "vpn": bool(saved.get(k, {}).get("vpn")), "username": saved.get(k, {}).get("username", ""), "allowed": saved.get(k, {}).get("allowed", 0), **self.count(k), "bad": self.store.one("SELECT COUNT(*) n FROM subtitle_bad WHERE found LIKE ?", k + ":%")["n"], "resting": k in saved and self.sites.rest.get(k, 0) > time.time()} for k in self.sites.order() for v in [LABELS[k]]],
-                "automatic": self.automatic(), "waiting": self.store.one("SELECT COUNT(*) n FROM subtitle_hunts WHERE next<? AND (library=0 OR tries>0)", NEVER)["n"], "planned": self.planned(), "without": self.without(), "library": self.library(), "bad": self.reported(), **self.now()}
+                "automatic": self.automatic(), "waiting": self.store.one("SELECT COUNT(*) n FROM subtitle_hunts WHERE next<? AND (library=0 OR tries>0)", NEVER)["n"], "planned": self.planned(), "without": self.without(), "library": self.library(), "bad": self.reported(), "changed": self.changed(), **self.now()}
 
     def planned(self) -> list[dict]:
         """What is looked for again, and when. What goes on right now isn't in it."""
@@ -1077,6 +1091,9 @@ class Subtitles:
             nonlocal good
             if good is None:
                 good = await self.lines_of(want, step, self.distrusted(want))
+                # a file beside a video that has nothing built in: only the sound can tell whether it is in time
+                if good and want.timed_to.get("file") and not want.timed_to.get("compared"):
+                    good = await self.against_the_sound(want, good, step)
             return good
 
         async def take(f: Found, said: lines.Said) -> None:
@@ -1140,14 +1157,14 @@ class Subtitles:
 
         async def one(language: str) -> tuple[Found, lines.Said] | None:
             nonlocal borrowing, asked
-            tries = [TRIES]
+            tries = [TRIES, GUESSES]
             for hi in (False, True):            # those for the hard of hearing only when there is nothing else
                 for site in self.sites.order():
                     if site == RELEASE:
                         # a whole release only when the sites could be asked, and one at a time: what comes in has to be looked at first
                         if not hi and not asked and not (automatic and resting()) and not (want.library and not self.share_left()) and not (want.loan and not want.loan["why"]):
                             said = await reference()
-                            asked = bool(said)          # once is enough: the indexers count what they are asked
+                            asked = bool(said) or bool(want.heard)         # once is enough: the indexers count what they are asked
                             if await self.another(want, said, wanted(), step, automatic, more):
                                 borrowing = True
                                 return None
@@ -1239,7 +1256,6 @@ class Subtitles:
         """Whether the sound of this video is enough to check the timing of a subtitle with, tried with one that is right.
         Changes nothing."""
         good = await self.lines_of(want, step, self.distrusted(want))
-        spoken = lambda said: [(a, b) for a, b, x in said if not x.strip() or re.search(r"\w", match._said(x))]        # not what only describes a sound
         known = spoken(good)
         if len(known) < LEAST:
             return False, "There is nothing in the video to compare the timing with."
@@ -1421,7 +1437,7 @@ class Subtitles:
         elif not seen:
             if file:
                 step(f"Timing taken from the file beside the video: {file}")
-                step("Whether that file is in time can't be checked.")
+                step("Nothing in the video itself can say whether that file is in time.")
         elif found := await asyncio.to_thread(align.check, good, seen):
             better, moved, by = found
             want.timed_to |= {"moved": round(moved, 2), "checked": by}
@@ -1443,7 +1459,7 @@ class Subtitles:
         if self.borrow.under_way(want.kind, want.item):
             step("Another release is still being downloaded for its subtitles.")
             return True
-        if not good:
+        if not good and not await self.listening(want, step):
             step("There is nothing to time the subtitles of another release with.")
             return False
         try:
@@ -1485,13 +1501,152 @@ class Subtitles:
             for hi, said in found[language][:TRIES]:
                 f = Found(RELEASE, loan["release"] if language == "nl" else f"{loan['release']} (English)", language, [loan["release"]], hi=hi)
                 good = await reference()
-                why = await self.wrong(f, said, bad) or ("" if good else "There is nothing to time the subtitles of another release with.")
-                if not why:
+                why = await self.wrong(f, said, bad)
+                if not why and good:
                     if new := await self.timed(want, f, said, good, step):
                         await take(f, new.lines)
                         break
                     why = "Its timing doesn't fit this video."
+                elif not why:
+                    new, why = await self.unreferenced(want, f, said, step)
+                    if new is not None:
+                        await take(f, new)
+                        break
                 step(why)
+
+    # ---- the sound, for a video with nothing built in to compare with
+    async def listening(self, want: Wanted, step) -> dict | None:
+        """When somebody speaks in this video, listened to once and kept. Nothing when that can't be used."""
+        if want.heard is not None:
+            return want.heard or None
+        want.heard = {}
+        if want.video.suffix.lower() not in speech.FORMATS:
+            return None
+        at = want.video.stat()
+        state = f"{at.st_size}:{at.st_mtime}"
+        if kept := self.store.one("SELECT body FROM subtitle_speech WHERE video=? AND state=?", self.where(want), state):
+            heard = json.loads(zlib.decompress(kept["body"]))
+            step("The sound of this video was listened to before.")
+        else:
+            step("Listening to the sound, to see when somebody speaks. That takes a few minutes for a film.")
+            shown = 0.0
+
+            def going(part: float) -> None:
+                nonlocal shown
+                if part - shown >= .02:
+                    shown = part
+                    step(f"Listening to the sound: {part:.0%}.", True)
+            try:
+                heard = await speech.listen(want.video, going)
+            except speech.Deaf as e:
+                note("subtitles: listening failed", video=want.video.name, why=e.args[0])
+                step(DEAF[e.args[0]])
+                return None
+            step(f"Listened in {round(heard['took'])} seconds.", True)
+            note("subtitles: listened", video=want.video.name, track=heard.get("track"), length=heard["length"], took=heard["took"], reading=heard.get("reading"))
+            self.store.run("INSERT OR REPLACE INTO subtitle_speech VALUES (?,?,?,?)", self.where(want), state, zlib.compress(json.dumps(heard).encode()), time.time())
+            self.store.run("DELETE FROM subtitle_speech WHERE created<?", time.time() - HEARD)
+        heard["speech"] = [tuple(x) for x in heard["speech"]]
+        if len(heard["speech"]) < LEAST or sum(b - a for a, b in heard["speech"]) < TALK * heard["length"]:
+            step("There is too little talking in this video to check timing with.")
+            return None
+        want.heard = heard
+        return heard
+
+    async def lined_up(self, want: Wanted, said: lines.Said, heard: dict, what: dict) -> tuple[lines.Said, dict]:
+        """A subtitle moved to the speech, and how sure that is. Kept in the timing report, to find out afterwards."""
+        said = sorted(said)
+        times = [x[:2] for x in said]
+        moved, about = await asyncio.to_thread(speech.lined_up, times, spoken(said), heard["speech"], heard["length"])
+        note("subtitles: matched with the speech", video=want.video.name, **what, **about)
+        rounded = lambda some: [[round(a, 2), round(b, 2)] for a, b in some]
+        self.keep_report(want, what | {"video": want.video.name, "label": want.label, "speech_used": about, "lines": rounded(times), "speech": rounded(heard["speech"])}, "speech")
+        return [(a, b, x[2]) for (a, b), x in zip(moved, said)], about
+
+    async def unreferenced(self, want: Wanted, f: Found, said: lines.Said, step) -> tuple[lines.Said | None, str]:
+        """A new subtitle for a video with nothing to compare it with: its lines, or nothing and why not."""
+        made = f.points >= 200          # for this release, so it is taken when the sound can't say anything about it
+        if f.hash:
+            step("Made for this very file, so the timing should be right.")
+            return said, ""
+        if heard := await self.listening(want, step):
+            moved, about = await self.lined_up(want, said, heard, {"found": f.key})
+            if about["sure"]:
+                if about["off"] <= CLOSE:
+                    step("The speech says that its timing is right.")
+                    return said, ""
+                step(f"Lined up with the speech: moved up to {about['off']:.1f} seconds.")
+                return moved, ""
+            if made:
+                step("The speech couldn't confirm its timing. It is made for this release, so it should be right.")
+                return said, ""
+            return None, "Its timing can't be checked with the speech."
+        if made:
+            step("Made for this release, so the timing should be right.")
+            return said, ""
+        return None, "There is nothing to compare its timing with."
+
+    async def against_the_sound(self, want: Wanted, good: lines.Said, step) -> lines.Said:
+        """A file that was beside the video already, before others are timed with it. It is only changed when the speech
+        surely says that it is clearly off, and the old one can be put back."""
+        file = want.timed_to["file"]
+        path = want.video.parent / file
+        kept = str(path.relative_to(want.root))
+        if self.store.one("SELECT 1 x FROM subtitle_changes WHERE video=? AND file=? AND undone", self.where(want), kept):
+            step(f"You put this file back before, so it is left as it is: {file}")
+            return good
+        if not (heard := await self.listening(want, step)):
+            return good
+        moved, about = await self.lined_up(want, good, heard, {"file": file})
+        if not about["sure"] or about["steady"] < STEADY:
+            step("The speech can't say for sure whether that file is in time, so it is left as it is.")
+            return good
+        if about["off"] <= CLEAR:
+            step("The speech says that file is in time.")
+            return good
+        if path.suffix.lower() != ".srt":
+            step(f"That file is up to {about['off']:.1f} seconds off from the speech. Only an srt file is changed, so it is left as it is.")
+            return good
+        gone = await self.swap(want, path, lines.to_srt(moved).encode())
+        self.store.run("INSERT INTO subtitle_changes (created,kind,item,label,video,file,bin,moved) VALUES (?,?,?,?,?,?,?,?)", time.time(), want.kind, want.item, want.label, self.where(want), kept, gone, about["off"])
+        note("subtitles: file corrected with the speech", file=kept, moved=about["off"], bin=gone)
+        want.engine.note(want.label, "Subtitle timing corrected", file)
+        step(f"That file was up to {about['off']:.1f} seconds off from the speech. It is corrected, and you can put the old one back under Settings, Subtitles.")
+        want.timed_to |= {"moved": about["off"], "checked": "speech"}
+        return moved
+
+    def changed(self) -> list[dict]:
+        """Files that the speech corrected, which can still be put back."""
+        rows = self.store.all("SELECT id, created, label, file, moved FROM subtitle_changes WHERE NOT undone AND created>? ORDER BY id DESC LIMIT 100", time.time() - files.KEEP_DAYS * 24 * HOUR)
+        return [dict(r) for r in rows]
+
+    async def put_back(self, number: int) -> None:
+        """The file as it was before the speech corrected it. It is left alone from now on."""
+        r = self.store.one("SELECT * FROM subtitle_changes WHERE id=? AND NOT undone", number)
+        if not r:
+            raise ConnectorError("This change is no longer in the list.")
+        want = await self.about(r["kind"], r["item"])
+        if any(j.running and j.kind == r["kind"] and r["item"] in j.items for j in self.jobs):
+            raise ConnectorError("Thuisbios is already looking for these subtitles.")
+
+        def work() -> None:
+            old, now = want.root / r["bin"], want.root / r["file"]
+            if not old.is_file():
+                raise ConnectorError("This subtitle is no longer in the bin.")
+            if self.where(want) != r["video"]:
+                raise ConnectorError("There is another video now, so this subtitle doesn't belong to it.")
+            if now.is_file():
+                files.to_bin(now, want.root)
+            old.rename(now)
+        async with want.engine.disk:
+            try:
+                await asyncio.to_thread(work)
+            except OSError as e:
+                raise ConnectorError(f"The subtitle can't be placed: {e.strerror or e}") from None
+        self.store.run("UPDATE subtitle_changes SET undone=1 WHERE id=?", number)
+        note("subtitles: put back", video=r["label"], file=r["file"])
+        await self.tell_all(want)
+        self.ready(r["kind"])
 
     async def wrong(self, f: Found, said: lines.Said, bad: set[str]) -> str:
         if len(said) < LEAST:
@@ -1525,13 +1680,15 @@ class Subtitles:
         seen = {x["found"]: x["file"] for x in self.store.all("SELECT found, file FROM subtitle_seen WHERE video=?", path)}
         bad = self.store.all("SELECT found, words FROM subtitle_bad WHERE kind=? AND item=?", want.kind, want.item)
         usable, skipped = [], {}
+        if not good and any(not f.hash and f.key not in seen for f in options):
+            await self.listening(want, step)        # before anything is downloaded that only the sound can check
         for f in options:
             if any(f.key == x["found"] for x in bad):
                 why = "bad"
             # one that you have isn't taken twice, and by itself it doesn't download again what didn't fit
             elif (file := seen.get(f.key)) is not None and ((want.root / file).is_file() if file else automatic):
                 why = "have" if file else "unfit"
-            elif not good and f.points < 200:         # nothing to compare with, so it has to be made for this release
+            elif not good and f.points < 200 and not want.heard:      # nothing to compare with, so it has to be made for this release
                 why = "other"
             else:
                 usable.append(f)
@@ -1543,6 +1700,9 @@ class Subtitles:
                  else f"Skipped, because they didn't fit this video before: {n} {name}." if why == "unfit" else f"Skipped, because there is nothing to compare the timing with and they aren't made for this release: {n} {name}.")
         for f in usable:
             if tries[0] < 1 or f.site not in self.sites.awake() or want.library and f.site == "opensubtitles" and not self.share_left():
+                continue
+            guess = not good and f.points < 200             # only the sound can say that this one is right
+            if guess and tries[1] < 1:
                 continue
             tries[0] -= 1
             name = LANGUAGE[f.language]
@@ -1559,9 +1719,12 @@ class Subtitles:
                 if new := await self.timed(want, f, said, good, step):
                     return f, new.lines
                 why = "Its timing doesn't fit this video."
-            if not why:
-                step("Made for this release, so the timing should be right.")
-                return f, said
+            elif not why:
+                new, why = await self.unreferenced(want, f, said, step)
+                if new is not None:
+                    return f, new
+                if guess:
+                    tries[1] -= 1
             step(why)
             self.remember(path, f, "")
         return None

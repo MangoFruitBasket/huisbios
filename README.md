@@ -154,8 +154,8 @@ episode you already have. The goal is always both Dutch and English.
 
 Huisbios first looks at what is there, beside the video and inside it. Subtitles that are pictures (PGS, VobSub) and forced ones don't count.
 Only what is missing is looked for, English before Dutch, because English helps to time the Dutch. A new one gets the timing of the text or
-pictures in the video, or else of a subtitle file beside it, in any language (whether such a file is in time can't be checked). With
-neither, only one made for this release is taken, or one of the same group and source. If one doesn't fit,
+pictures in the video, or else of a subtitle file beside it, in any language. With neither, the speech in the sound is used (below), and where
+that can't say, only one made for this release is taken, or one of the same group and source. If one doesn't fit,
 the next result is tried, up to five. Subtitles for the hearing impaired are only used when there is nothing else. The video itself doesn't change.
 Nothing found means another try after 6 hours and after 1, 3, 7, 14 and 30 days. After that the page `Subtitles` lists the title under
 what it is still without. When a site's downloads for the day are used up, the rest waits.
@@ -166,15 +166,21 @@ OpenSubtitles (10 of 20), so new downloads, which go first, keep the rest. Films
 
 The third source is another release of the same film or episode that is known to have the missing subtitles, of at most 10 GB (change it or switch it off
 on the same page). Huisbios downloads it, takes only the subtitles and times them to your video. The rest is deleted: an NZB download right away,
-a torrent after sharing. This needs something to compare with: text or pictures in your video, or a subtitle file beside it.
+a torrent after sharing. This needs something to compare with: text or pictures in your video, a subtitle file beside it, or else the speech in the sound.
 
 `Bad subtitle` puts one in the bin, never takes it again for that video and looks for the next. One that is built in stays in the video, but no longer
 counts. The page `Subtitles` under Settings keeps the list, with the reason and what came in its place, and can put it back.
 
+When nothing is built into the video, the search listens to the sound (that reads the whole file, so it takes minutes, once per video) and finds
+when somebody speaks. A new subtitle is lined up with that, and the second language is timed to the first. One that the speech can't confirm is only
+taken when it is made for this release. A subtitle file that was beside the video already is only changed when the speech surely says that it is more
+than a second off: the old one goes to the bin and `Put back` under Settings, Subtitles restores it, after which it is left alone. Subtitles built
+into a video are never changed. A film with very little talking is left as before.
+
 `Test with speech` on a film or episode tries whether the sound alone is enough to check timing. It listens to the whole video (the middle
 speaker, with surround), finds when somebody speaks, and matches the subtitles that are there to that: as they are, broken on purpose, and
 those of something else, which have to be refused. It says it is unsure when the fit is weak, or changes with how easily a new shift
-halfway is allowed. It changes nothing, and the search doesn't use it yet. The timing report under Settings > Log includes each test. Speech is recognised on your own
+halfway is allowed. It changes nothing. The timing report under Settings > Log includes each test. Speech is recognised on your own
 server by [Silero VAD](https://github.com/snakers4/silero-vad) (MIT license), with PyAV and ONNX Runtime; they make the image about 235 MB
 larger. ONNX Runtime stays at 1.27, the version that sends nothing to Microsoft.
 

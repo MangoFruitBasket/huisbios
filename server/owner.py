@@ -1188,6 +1188,10 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
             raise HTTPException(404, "This title is no longer in the library.")
         return Response(await asyncio.to_thread(subtitles.reports, kind, id), media_type="text/plain; charset=utf-8", headers={"Content-Disposition": "attachment; filename=thuisbios-timing.txt"})
 
+    @app.delete("/api/subtitles/changed/{id}", dependencies=[me])
+    async def put_changed_subtitle_back(id: int):
+        await subtitles.put_back(id)
+
     @app.delete("/api/subtitles/bad/{id}", dependencies=[me])
     async def not_bad_subtitle(id: int):
         await subtitles.not_bad(id)
