@@ -150,7 +150,7 @@ export const PAGE = {
   "Prowlarr doesn't share API keys. You find yours on the indexer's own website, under your account.": "Prowlarr geeft API-sleutels niet door. Je vindt de jouwe op de website van de indexer, bij je account.", "Use the VPN for this indexer": "Gebruik de VPN voor deze indexer",
   "Address": "Adres", "API key": "API-sleutel", "Username": "Gebruikersnaam",
   // requests and friends
-  "Nothing is waiting for you.": "Er wacht niets op je.", "Handled": "Afgehandeld", "Friends": "Vrienden", "Invite a friend": "Vriend uitnodigen", "No friends yet. Send someone an invitation.": "Nog geen vrienden. Stuur iemand een uitnodiging.",
+  "Nothing is waiting for you.": "Er wacht niets op je.", "Handled": "Afgehandeld", "Finished watching": "Uitgekeken", "Friends": "Vrienden", "Invite a friend": "Vriend uitnodigen", "No friends yet. Send someone an invitation.": "Nog geen vrienden. Stuur iemand een uitnodiging.",
   "Open invitations": "Open uitnodigingen", "Invitation": "Uitnodiging", "Valid until {}": "Geldig tot {}", "Show link": "Link tonen", "For {}, {}": "Voor {}, {}", "a removed friend": "een verwijderde vriend", "Reason: {}": "Reden: {}", "{} approved.": "{} goedgekeurd.",
   "In cinemas": "In de bioscoop", "Digital release": "Digitaal uit", "Disc release": "Op schijf uit", "episode": "aflevering", "episodes": "afleveringen",
   "Approving adds it to the library and starts the search. After that you can also search by hand here.": "Bij goedkeuren komt het in de bibliotheek en start het zoeken. Daarna kun je hier ook handmatig zoeken.",

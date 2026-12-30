@@ -232,6 +232,19 @@ def test_friend_request_flow(owner):
     assert owner.get("/api/requests").json()[0]["status"] == "pending"
 
 
+def test_finished_watching(owner):
+    uma = friend(owner, "Uma", auto_approve=True)
+    assert uma.post("/api/requests", json={"kind": "series", "ref": "tvdb:1002"}).status_code == 200
+    row = uma.get("/api/requests").json()[0]
+    assert row["done"] is None
+    put = lambda c, done: c.put(f"/api/requests/{row['id']}/watched", json={"done": done}).status_code
+    assert put(client(FRIENDS), True) == 401 and put(uma, "maybe") == 422 and put(uma, True) == 200
+    assert uma.get("/api/requests").json()[0]["done"]
+    seen = next(r for r in owner.get("/api/requests").json() if r["id"] == row["id"])
+    assert [f["name"] for f in seen["finished"]] == ["Uma"] and seen["watching"] == []
+    assert put(uma, False) == 200 and uma.get("/api/requests").json()[0]["done"] is None
+
+
 def test_title_popups(owner):
     """What opens when you tap a request, for you and for the friend who asked."""
     eve = friend(owner, "Popup", weekly_limit=0)

@@ -451,6 +451,7 @@ const views = {
     const link = code => `${f.url || "http://ADDRESS:8701"}/#invite=${code}`;
     return [h("h1", {}, T("Requests")),
       h("section", {}, open.length ? h(".stack", {}, open.map(ticket)) : h("p.dim", {}, T("Nothing is waiting for you."))),
+      seen(reqs),
       rest.length > 0 && h("section", {}, h("h2", {}, T("Handled")), h(".stack", {}, rest.map(ticket))),
       h("section", {}, h(".row.apart", {}, h("h2", {}, T("Friends")), h("button.main", { onclick: () => invite(f, link) }, T("Invite a friend"))),
         f.people.length ? h("ul.list", {}, f.people.map(friend)) : h("p.dim", {}, T("No friends yet. Send someone an invitation.")),
@@ -1130,6 +1131,23 @@ function ticket(r) {
       h("p.small", {}, T`For ${r.people.join(", ") || T("a removed friend")}, ${date(r.created * 1000)}`), r.reason && h("p.small", {}, T`Reason: ${r.reason}`)),
     h(".stub", {}, open ? [h("button.main", { onclick: act(async () => { try { await api("POST", `requests/${r.id}/approve`, {}); } finally { show(); } }, T`${r.title} approved.`) }, T("Approve")),
       h("button", { onclick: () => decide(r) }, T("More options"))] : stateOf(r.progress)));
+}
+// What your friends said they are finished with, newest first. One line per title, also when it was asked for twice.
+function seen(reqs) {
+  const titles = new Map();
+  for (const r of reqs) {
+    if (r.status === "declined" || r.progress === "removed") continue;
+    const x = titles.get(r.ref) ?? { r, done: new Map(), busy: new Set() };
+    for (const f of r.finished) x.done.set(f.name, Math.max(f.at, x.done.get(f.name) ?? 0));
+    for (const name of r.watching) x.busy.add(name);
+    titles.set(r.ref, x);
+  }
+  // whoever still has a request open for it isn't finished
+  for (const x of titles.values()) for (const name of x.busy) x.done.delete(name);
+  const rows = [...titles.values()].filter(x => x.done.size).sort((a, b) => Math.max(...b.done.values()) - Math.max(...a.done.values()));
+  return rows.length > 0 && h("section", {}, h("h2", {}, T("Finished watching")), h("ul.list", {}, rows.map(({ r, done }) => h("li", {},
+    h(".grow", {}, h("button.others", { onclick: act(() => peek(r)) }, r.title),
+      h("p.dim.small", {}, [...done].map(([name, at]) => `${name}, ${date(at * 1000)}`).join(" · ")))))));
 }
 // A title from the requests: the popup of the library, or what is known about it when it isn't there yet
 async function peek(r) {

@@ -10,3 +10,4 @@ footer { margin-top: 3.5rem; }
 footer .tick { color: var(--dim); }
 footer select { width: auto; }
 .eps li { padding: .4rem 0; line-height: 1.35; }
+.tell { margin-bottom: .75rem; }

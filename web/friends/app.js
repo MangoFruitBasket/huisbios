@@ -11,6 +11,7 @@ const TEXT = {
     season: n => n ? `Season ${n}` : "Specials", episodes: n => n === 1 ? "1 episode" : `${n} episodes`, of: (a, b) => `${a} of ${b} ready`, loading: "Loading episodes", loadingFilm: "Loading",
     ready: "Ready to watch", airs: d => `Airs ${d}`, aired: d => `Aired ${d}`, looking: d => `Aired ${d}, being searched for`, noDate: "Date not known yet", next: "Next episode", noNext: "No date known for a next episode.",
     dates: { cinema: "In cinemas", digital: "Digital release", disc: "Disc release" }, noInfo: "The details can't be loaded right now.",
+    tell: "Let us know when you've finished watching.", finish: "Finished watching", finished: "Finished", unfinish: "Not finished after all",
     asked: "Requested", film: "Film", series: "Series", seasons: n => n === 1 ? "1 season" : `${n} seasons`, which: "Which seasons?",
     all: "All seasons", first: "Only the first season", last: "Only the latest season", reason: "Reason",
     quota: (u, l) => l ? `${Math.max(l - u, 0)} of ${l} requests left this week` : "",
@@ -31,6 +32,7 @@ const TEXT = {
     season: n => n ? `Seizoen ${n}` : "Specials", episodes: n => n === 1 ? "1 aflevering" : `${n} afleveringen`, of: (a, b) => `${a} van ${b} klaar`, loading: "Afleveringen laden", loadingFilm: "Laden",
     ready: "Klaar om te kijken", airs: d => `Te zien vanaf ${d}`, aired: d => `Uitgezonden op ${d}`, looking: d => `Uitgezonden op ${d}, wordt gezocht`, noDate: "Datum nog niet bekend", next: "Volgende aflevering", noNext: "Nog geen datum bekend voor een volgende aflevering.",
     dates: { cinema: "In de bioscoop", digital: "Digitaal uit", disc: "Op schijf uit" }, noInfo: "De details kunnen nu niet worden geladen.",
+    tell: "Laat het weten als je klaar bent met kijken.", finish: "Klaar met kijken", finished: "Uitgekeken", unfinish: "Toch niet klaar",
     asked: "Aangevraagd", film: "Film", series: "Serie", seasons: n => n === 1 ? "1 seizoen" : `${n} seizoenen`, which: "Welke seizoenen?",
     all: "Alle seizoenen", first: "Alleen het eerste seizoen", last: "Alleen het nieuwste seizoen", reason: "Reden",
     quota: (u, l) => l ? `Nog ${Math.max(l - u, 0)} van ${l} aanvragen deze week` : "",
@@ -148,14 +150,25 @@ async function fill() {
     const [mine, fresh] = await Promise.all([api("GET", "requests"), api("GET", "new")]);
     if (!$("#home")) return;
     $("#home").replaceChildren(
-      h("section", {}, h("h2", {}, t.mine), mine.length ? h(".stack", {}, mine.map(ticket)) : h("p.dim", {}, t.noRequests)),
+      h("section", {}, h("h2", {}, t.mine), mine.some(canFinish) && h("p.dim.tell", {}, t.tell), mine.length ? h(".stack", {}, mine.map(ticket)) : h("p.dim", {}, t.noRequests)),
       fresh.length ? h("section", {}, h("h2", {}, t.fresh), h(".posters", {}, fresh.map(card))) : "");
   } catch (e) { lost(e); }
 }
+// Saying you're finished with something you asked for, or taking that back
+async function watched(e, r, done) {
+  e.target.disabled = true;
+  try { await api("PUT", `requests/${r.id}/watched`, { done }); } catch (x) { lost(x); }
+  fill();
+}
+// there is something to watch, and they haven't said they're done with it
+const canFinish = r => !r.done && ["available", "partial"].includes(r.progress);
 const ticket = r => h("article.ticket", {}, poster(r),
   h(".body", {}, h("h3", {}, h("button.peek", { onclick: () => open({ ...r, state: r.progress }, true) }, r.title)), h("p.dim.small", {}, [t[r.kind], r.year, r.scope !== "all" && t[r.scope]].filter(Boolean).join(", ")),
     r.reason && h("p.small", {}, `${t.reason}: ${r.reason}`)),
-  h(".stub", {}, stateOf(r.progress), r.progress === "pending" && h("button", { onclick: async e => {
+  h(".stub", {}, r.done ? h("span.state.available", {}, t.finished) : stateOf(r.progress),
+    r.done ? h("button.plain", { onclick: e => watched(e, r, false) }, t.unfinish)
+      : canFinish(r) && h("button", { onclick: e => watched(e, r, true) }, t.finish),
+    r.progress === "pending" && h("button", { onclick: async e => {
     e.target.disabled = true;
     try { showQuota((await api("DELETE", "requests/" + r.id)).quota); } catch (x) { lost(x); }
     fill();

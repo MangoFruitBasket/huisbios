@@ -40,6 +40,10 @@ class Ask(BaseModel):
     scope: Literal["all", "first", "last"] = "all"
 
 
+class Watched(BaseModel):
+    done: bool
+
+
 class Phone(BaseModel):
     endpoint: str = Field(max_length=1000, pattern="^" + SERVICE.replace(".", r"\.") + r"[A-Za-z0-9/_:.-]+$")
     p256dh: str = Field(max_length=100)
@@ -164,7 +168,7 @@ def build(store: Store, hub: Hub, requests: Requests, push: Push, week: WeekLink
 
     @app.get("/api/requests")
     async def mine(user: dict = Depends(door.user)):
-        keys = ("id", "kind", "ref", "title", "year", "poster", "overview", "scope", "progress", "reason", "created")
+        keys = ("id", "kind", "ref", "title", "year", "poster", "overview", "scope", "progress", "reason", "created", "done")
         return [{k: r[k] for k in keys} for r in await requests.listing(user["id"])]
 
     @app.post("/api/requests")
@@ -173,6 +177,10 @@ def build(store: Store, hub: Hub, requests: Requests, push: Push, week: WeekLink
             raise HTTPException(422, "Unknown title.")
         await requests.create(user, body.kind, body.ref, body.scope)
         return {"quota": quota(user)}
+
+    @app.put("/api/requests/{id}/watched")
+    async def watched(id: int, body: Watched, user: dict = Depends(door.user)):
+        await requests.watched(id, user["id"], body.done)
 
     @app.delete("/api/requests/{id}")
     async def withdraw(id: int, user: dict = Depends(door.user)):

@@ -118,6 +118,28 @@ class Requests:
             self.store.run("DELETE FROM requests WHERE id=? AND NOT EXISTS "
                            "(SELECT 1 FROM request_people WHERE request_id=?)", rid, rid)
 
+    async def watched(self, rid: int, user_id: int, done: bool) -> None:
+        """Someone says they are finished with what they asked for, or takes that back."""
+        r = self.store.one("SELECT r.ref, r.kind FROM requests r JOIN request_people p ON p.request_id=r.id "
+                           "WHERE r.id=? AND p.user_id=? AND r.status='approved'", rid, user_id)
+        if not r:
+            raise RequestError("decided", "This request was already handled.")
+        have = None
+        if done and r["kind"] == "series":
+            try:            # how many episodes there were: with more, there is something left to watch again
+                t = next((t for t in await self.hub.titles(r["kind"]) if t.ref == r["ref"]), None)
+                t = t or (await self.hub.outside(r["kind"])).get(r["ref"])
+                have = t and t.have
+            except ConnectorError:
+                pass
+        with self.store.transaction():
+            # the same title can have been asked for twice, for example the rest of a series
+            for x in self.store.all("SELECT r.id FROM requests r JOIN request_people p ON p.request_id=r.id "
+                                    "WHERE r.ref=? AND p.user_id=? AND r.status='approved'", r["ref"], user_id):
+                self.store.run("DELETE FROM watched WHERE request_id=? AND user_id=?", x["id"], user_id)
+                if done:
+                    self.store.run("INSERT INTO watched VALUES (?,?,?,?)", x["id"], user_id, time.time(), have)
+
     async def listing(self, user_id: int | None = None) -> list[dict]:
         where = "WHERE id IN (SELECT request_id FROM request_people WHERE user_id=?)" if user_id else ""
         rows = self.store.all(f"SELECT * FROM requests {where} ORDER BY created DESC LIMIT 200",
@@ -130,10 +152,15 @@ class Requests:
                 outside[kind] = await self.hub.outside(kind)
             except ConnectorError:
                 pass
+        marks = {(m["request_id"], m["user_id"]): m for m in self.store.all("SELECT * FROM watched")}
         for r in rows:
             r["progress"] = r["status"] if r["status"] != "working" else "pending"
+            have = None             # episodes there are now, when that is known
             if r["status"] == "approved" and r["kind"] in known:
                 t = known[r["kind"]].get(r["ref"])
+                there = t or outside.get(r["kind"], {}).get(r["ref"])
+                if there and r["kind"] == "series":
+                    have = there.have
                 r["poster"] = t and t.poster or r["poster"]
                 if not t:           # what was asked for before Thuisbios took over can still be in the other app
                     there = outside.get(r["kind"], {}).get(r["ref"])
@@ -144,8 +171,20 @@ class Requests:
                     r["progress"] = "available"     # every season that was asked for is there
                 else:
                     r["progress"] = t.state
-            if not user_id:
-                r["people"] = [p["name"] for p in self.store.all(
-                    "SELECT u.name FROM request_people p JOIN users u ON u.id=p.user_id WHERE p.request_id=? "
-                    "ORDER BY p.created", r["id"])]
+            if user_id:
+                r["done"] = finished(marks.get((r["id"], user_id)), have)
+            else:
+                people = self.store.all("SELECT u.id, u.name FROM request_people p JOIN users u ON u.id=p.user_id "
+                                        "WHERE p.request_id=? ORDER BY p.created", r["id"])
+                r["people"] = [p["name"] for p in people]
+                at = {p["name"]: finished(marks.get((r["id"], p["id"])), have) for p in people}
+                r["finished"] = [{"name": n, "at": when} for n, when in at.items() if when]
+                r["watching"] = [n for n, when in at.items() if not when]
         return rows
+
+
+def finished(mark: dict | None, have: int | None) -> float | None:
+    """When someone said they were finished, if that still counts: not once new episodes have come in."""
+    if not mark:
+        return None
+    return None if have is not None and mark["have"] is not None and have > mark["have"] else mark["done"]
