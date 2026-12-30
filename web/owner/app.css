@@ -67,10 +67,8 @@ code.link { display: block; background: var(--night); padding: .75rem; border-ra
 .scores img, .poster .scores img { position: static; width: .95rem; height: .95rem; object-fit: contain; }
 .scores .imdb { padding: 0 .2rem; border-radius: 3px; background: #f5c518; color: #000; font-size: .625rem; font-weight: 800; }
 .poster .scores { position: absolute; inset: auto 0 0 0; z-index: 1; display: grid; grid-template-columns: repeat(2, auto); justify-content: center; justify-items: start; padding: .3rem .15rem; background: rgb(6 14 17 / .85); color: #fff; }
-.poster .scores .score:first-child:nth-last-child(odd) { grid-column: 1 / -1; justify-self: center; }
+.poster .scores .top { grid-column: 1 / -1; }          /* IMDb on a line of its own, above the two of Rotten Tomatoes */
 .scores.inline { justify-content: start; margin: 0; }
-.scores .meta { display: inline-grid; place-items: center; width: .95rem; height: .95rem; border-radius: 50%; font-size: .625rem; font-weight: 800; color: #000; }
-.scores .meta.high { background: #6c3; } .scores .meta.mixed { background: #fc3; } .scores .meta.low { background: #f55; color: #fff; }
 a.watch { display: flex; align-items: center; justify-content: center; color: var(--screen); text-decoration: none; }
 .seek { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: 1fr auto; gap: .75rem; padding: .9rem 0 1rem; background: var(--wall); }
 .found { display: grid; gap: 1rem; transition: opacity .15s; } .found.old { opacity: .5; }

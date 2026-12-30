@@ -276,7 +276,7 @@ export const PAGE = {
   "Critics: rotten": "Critici: rotten",
   "Audience: liked it": "Publiek: vond het goed",
   "Audience: didn't like it": "Publiek: vond het niet goed",
-  "IMDb, Metacritic and Rotten Tomatoes scores": "Cijfers van IMDb, Metacritic en Rotten Tomatoes",
+  "IMDb and Rotten Tomatoes scores": "Cijfers van IMDb en Rotten Tomatoes",
   "The popular titles in the search show their scores when MDBList is connected. A key is free: make an account there, then copy the key under Preferences, API. ": "De populaire titels bij het zoeken tonen hun cijfers als MDBList verbonden is. Een sleutel is gratis: maak daar een account en kopieer de sleutel onder Preferences, API. ",
   "Open MDBList": "MDBList openen",
   "The scores are switched off.": "De cijfers staan uit.",
