@@ -49,7 +49,7 @@ def w(tmp_path):
     all_ = lambda: {r["ref"]: r for r in asyncio.run(requests.listing())}
     say = lambda rid, who, done=True: asyncio.run(requests.watched(rid, who, done))
     return type("W", (), {"store": store, "hub": hub, "anna": anna, "ben": ben, "request": staticmethod(request), "mine": staticmethod(mine),
-                          "all": staticmethod(all_), "say": staticmethod(say)})
+                          "all": staticmethod(all_), "say": staticmethod(say), "requests": requests})
 
 
 def test_each_person_says_it_for_themselves(w):
@@ -93,3 +93,25 @@ def test_goes_with_the_person(w):
     w.say(rid, w.anna)
     w.store.run("DELETE FROM users WHERE id=?", w.anna)
     assert w.store.all("SELECT * FROM watched") == []
+
+
+def test_the_list_until_you_decide(w):
+    rid = w.request("tmdb:1", w.anna, w.ben)
+    lists = lambda: asyncio.run(w.requests.done_titles())
+    assert lists() == []
+    w.say(rid, w.anna)
+    x, = lists()
+    assert [d["name"] for d in x["done"]] == ["anna"] and x["busy"] == ["ben"]
+    w.requests.decide("tmdb:1")                             # kept or removed
+    assert lists() == []
+    w.say(rid, w.ben)                                       # someone else is done too: it comes back
+    assert lists()[0]["busy"] == []
+    w.hub.now.clear()                                       # removed from the library
+    assert lists() == []
+
+
+def test_asked_again_after_that_is_not_finished(w):
+    rid = w.request("tvdb:1", w.anna, kind="series")
+    w.say(rid, w.anna)
+    w.request("tvdb:1", w.anna, kind="series", status="pending")          # the rest
+    assert asyncio.run(w.requests.done_titles()) == []

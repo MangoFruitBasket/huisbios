@@ -24,7 +24,7 @@ from .hub import KINDS, Hub, outcome
 from .players import Players
 from .popular import Popular
 from .push import Push, private
-from .requests import Requests
+from .requests import RequestError, Requests
 from .series import hints
 from .series.choose import CHOICES, ORDER
 from .series.engine import SHARE_DAYS, STALLED
@@ -84,6 +84,10 @@ class Add(BaseModel):
 class Move(BaseModel):
     refs: list[Annotated[str, Field(pattern=r"^(tvdb|tmdb):[1-9]\d{0,9}$")]] = Field(min_length=1, max_length=10_000)
     action: Literal["over", "back", "keep", "drop"] = "over"
+
+
+class Finished(BaseModel):
+    remove: bool            # otherwise it stays
 
 
 class Removing(BaseModel):
@@ -423,7 +427,8 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
 
     @app.get("/api/pending", dependencies=[me])
     async def pending():
-        return store.one("SELECT COUNT(*) n FROM requests WHERE status='pending'")
+        """The number on Requests: what waits for your answer, new requests and finished titles."""
+        return {"n": store.one("SELECT COUNT(*) n FROM requests WHERE status='pending'")["n"] + len(await requests.done_titles())}
 
     @app.get("/api/activity", dependencies=[me])
     async def activity():
@@ -904,6 +909,34 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         browser.remove(id)
 
     # requests and friends
+    async def finished_titles() -> list[dict]:
+        found = await requests.done_titles()
+        for x in found:
+            try:
+                there = next((t for t in await hub.titles(x["kind"]) if t.ref == x["ref"]), None)
+            except ConnectorError:
+                there = None
+            x["library_id"] = there.id if there else None           # None: not ours to remove
+            x["bin"] = bool(there) and has_bin(x["kind"], there.id)
+        return found
+
+    @app.get("/api/finished", dependencies=[me])
+    async def finished():
+        return await finished_titles()
+
+    @app.post("/api/finished/{ref}", dependencies=[me])
+    async def finished_answer(ref: Ref, body: Finished):
+        x = next((x for x in await finished_titles() if x["ref"] == ref), None)
+        if not x:
+            raise RequestError("decided", "This request was already handled.")
+        if body.remove:
+            if x["library_id"] is None:
+                raise HTTPException(404, "This title is no longer in the library.")
+            note("removing a finished title", kind=x["kind"], title=x["title"], files=True)
+            await hub.library(x["kind"]).remove(x["library_id"], True)
+            hub.forget(x["kind"])
+        requests.decide(ref)
+
     @app.get("/api/requests", dependencies=[me])
     async def request_list():
         return await requests.listing()

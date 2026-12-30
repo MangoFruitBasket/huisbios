@@ -446,12 +446,12 @@ const views = {
         kind === "torrent" && h("p.dim.small", {}, T("The VPN choice is about searching and opening torrent files. The downloads themselves always go through the VPN.")))];
   },
   async requests() {
-    const [reqs, f] = await Promise.all([api("GET", "requests"), api("GET", "friends")]);
+    const [reqs, f, over] = await Promise.all([api("GET", "requests"), api("GET", "friends"), api("GET", "finished")]);
     const open = reqs.filter(r => r.status === "pending"), rest = reqs.filter(r => r.status !== "pending");
     const link = code => `${f.url || "http://ADDRESS:8701"}/#invite=${code}`;
     return [h("h1", {}, T("Requests")),
       h("section", {}, open.length ? h(".stack", {}, open.map(ticket)) : h("p.dim", {}, T("Nothing is waiting for you."))),
-      seen(reqs),
+      over.length > 0 && h("section", {}, h("h2", {}, T("Finished watching")), h("ul.list", {}, over.map(finishedRow))),
       rest.length > 0 && h("section", {}, h("h2", {}, T("Handled")), h(".stack", {}, rest.map(ticket))),
       h("section", {}, h(".row.apart", {}, h("h2", {}, T("Friends")), h("button.main", { onclick: () => invite(f, link) }, T("Invite a friend"))),
         f.people.length ? h("ul.list", {}, f.people.map(friend)) : h("p.dim", {}, T("No friends yet. Send someone an invitation.")),
@@ -1132,22 +1132,17 @@ function ticket(r) {
     h(".stub", {}, open ? [h("button.main", { onclick: act(async () => { try { await api("POST", `requests/${r.id}/approve`, {}); } finally { show(); } }, T`${r.title} approved.`) }, T("Approve")),
       h("button", { onclick: () => decide(r) }, T("More options"))] : stateOf(r.progress)));
 }
-// What your friends said they are finished with, newest first. One line per title, also when it was asked for twice.
-function seen(reqs) {
-  const titles = new Map();
-  for (const r of reqs) {
-    if (r.status === "declined" || r.progress === "removed") continue;
-    const x = titles.get(r.ref) ?? { r, done: new Map(), busy: new Set() };
-    for (const f of r.finished) x.done.set(f.name, Math.max(f.at, x.done.get(f.name) ?? 0));
-    for (const name of r.watching) x.busy.add(name);
-    titles.set(r.ref, x);
-  }
-  // whoever still has a request open for it isn't finished
-  for (const x of titles.values()) for (const name of x.busy) x.done.delete(name);
-  const rows = [...titles.values()].filter(x => x.done.size).sort((a, b) => Math.max(...b.done.values()) - Math.max(...a.done.values()));
-  return rows.length > 0 && h("section", {}, h("h2", {}, T("Finished watching")), h("ul.list", {}, rows.map(({ r, done }) => h("li", {},
-    h(".grow", {}, h("button.others", { onclick: act(() => peek(r)) }, r.title),
-      h("p.dim.small", {}, [...done].map(([name, at]) => `${name}, ${date(at * 1000)}`).join(" · ")))))));
+// A title that someone said they are finished with: you keep it or remove it
+function finishedRow(x) {
+  const answer = remove => api("POST", "finished/" + encodeURIComponent(x.ref), { remove });
+  const gone = () => [x.kind === "film"
+    ? x.bin ? T("The film leaves your library. Its files stay in the bin for 7 days.") : T("The film leaves your library and its files are deleted. This can't be undone.")
+    : x.bin ? T("The whole series leaves your library. Its files stay in the bin for 30 days.") : T("The whole series leaves your library and its files are deleted. This can't be undone."),
+    x.busy.length ? T`Asked for it too, but didn't say they're finished: ${x.busy.join(", ")}.` : ""].join(" ");
+  return h("li", {}, h(".grow", {}, h("button.others", { onclick: act(() => peek(x)) }, x.title),
+      h("p.dim.small", {}, x.done.map(d => `${d.name}, ${date(d.at * 1000)}`).join(" · "))),
+    h(".row", {}, x.library_id != null && h("button.danger", { onclick: () => sure(T`Remove ${x.title}?`, gone(), T("Remove"), async () => { await answer(true); show(); return T`${x.title} removed.`; }) }, T("Remove")),
+      h("button", { onclick: act(async () => { await answer(false); show(); }) }, T("Keep"))));
 }
 // A title from the requests: the popup of the library, or what is known about it when it isn't there yet
 async function peek(r) {

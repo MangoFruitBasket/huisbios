@@ -140,9 +140,39 @@ class Requests:
                 if done:
                     self.store.run("INSERT INTO watched VALUES (?,?,?,?)", x["id"], user_id, time.time(), have)
 
-    async def listing(self, user_id: int | None = None) -> list[dict]:
+    async def done_titles(self) -> list[dict]:
+        """What someone said they are finished with and you haven't decided about yet, newest first."""
+        if not self.store.one("SELECT 1 FROM watched"):
+            return []
+        titles = {}
+        for r in await self.listing(watched=True):
+            if r["status"] == "declined" or r["progress"] == "removed":
+                continue
+            # one line per title, also when it was asked for twice
+            x = titles.setdefault(r["ref"], {k: r[k] for k in ("id", "kind", "ref", "title", "year", "poster", "overview",
+                                                                "scope", "status", "progress")} | {"done": {}, "busy": set()})
+            for f in r["finished"]:
+                x["done"][f["name"]] = max(f["at"], x["done"].get(f["name"], 0))
+            x["busy"].update(r["watching"])
+        decided = {d["ref"]: d["at"] for d in self.store.all("SELECT * FROM decided")}
+        found = []
+        for x in titles.values():
+            # whoever still has something open for this title isn't finished with it
+            done = [{"name": n, "at": at} for n, at in x["done"].items() if n not in x["busy"]]
+            if done and max(d["at"] for d in done) > decided.get(x["ref"], 0):
+                found.append(x | {"done": done, "busy": sorted(x["busy"])})
+        return sorted(found, key=lambda x: max(d["at"] for d in x["done"]), reverse=True)
+
+    def decide(self, ref: str) -> None:
+        """You chose to keep or remove it: it leaves the list, until someone says it again."""
+        self.store.run("INSERT OR REPLACE INTO decided VALUES (?,?)", ref, time.time())
+
+    async def listing(self, user_id: int | None = None, watched: bool = False) -> list[dict]:
+        """watched: all requests for the titles that someone said something about, however old."""
         where = "WHERE id IN (SELECT request_id FROM request_people WHERE user_id=?)" if user_id else ""
-        rows = self.store.all(f"SELECT * FROM requests {where} ORDER BY created DESC LIMIT 200",
+        if watched:
+            where = "WHERE ref IN (SELECT r.ref FROM requests r JOIN watched w ON w.request_id=r.id)"
+        rows = self.store.all(f"SELECT * FROM requests {where} ORDER BY created DESC LIMIT {-1 if watched else 200}",
                               *([user_id] if user_id else []))
         known, busy, outside = {}, {}, {}
         for kind in {r["kind"] for r in rows if r["status"] == "approved"}:

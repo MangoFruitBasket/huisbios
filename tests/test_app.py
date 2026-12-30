@@ -243,6 +243,20 @@ def test_finished_watching(owner):
     seen = next(r for r in owner.get("/api/requests").json() if r["id"] == row["id"])
     assert [f["name"] for f in seen["finished"]] == ["Uma"] and seen["watching"] == []
     assert put(uma, False) == 200 and uma.get("/api/requests").json()[0]["done"] is None
+    # your side: a number on Requests, and keep or remove
+    number = lambda: owner.get("/api/pending").json()["n"]
+    before = number()
+    assert client(OWNER).get("/api/finished").status_code == 401 and owner.get("/api/finished").json() == []
+    assert uma.post("/api/requests", json={"kind": "film", "ref": "tmdb:602"}).status_code == 200
+    film = uma.get("/api/requests").json()[0]
+    assert uma.put(f"/api/requests/{film['id']}/watched", json={"done": True}).status_code == 200 and put(uma, True) == 200
+    rows = {x["ref"]: x for x in owner.get("/api/finished").json()}
+    assert set(rows) == {"tmdb:602", "tvdb:1002"} and number() == before + 2 and rows["tmdb:602"]["library_id"]
+    answer = lambda ref, remove: owner.post(f"/api/finished/{ref}", json={"remove": remove}).status_code
+    assert client(OWNER).post("/api/finished/tmdb:602", json={"remove": True}).status_code == 401
+    assert answer("tvdb:1002", False) == 200 and answer("tvdb:1002", True) == 409 and number() == before + 1
+    assert answer("tmdb:602", True) == 200 and log("radarr")[-1] == ["DELETE", rows["tmdb:602"]["library_id"], True]
+    assert owner.get("/api/finished").json() == [] and number() == before
 
 
 def test_title_popups(owner):
