@@ -477,6 +477,12 @@ async def tmdb(path: str, request: Request, api_key: str = "", query: str = ""):
         return {}
     if path == "search/movie":
         return {"results": [m for m in known.values() if query.lower() in m["title"].lower()]}
+    if path == "trending/movie/week":
+        return {"results": list(known.values())}
+    if path == "trending/tv/week":
+        return {"results": [{"id": x["tvdbId"], "genre_ids": [18]} for x in GUIDE.values()]}
+    if path.startswith("tv/"):
+        return {"tvdb_id": int(path.split("/")[1])}
     if path == "collection/9":
         return {"id": 9, "name": "Tidal Collection", "parts": [known[k] for k in sorted(PARTS)]}
     found = known.get(int(path.split("/")[1]))

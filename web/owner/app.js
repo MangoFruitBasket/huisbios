@@ -115,11 +115,26 @@ function seek(typed = "") {
   let turn = 0, timer, shown = "";
   const input = h("input", { type: "search", value: typed, placeholder: T("Search for a film or series to add"), "aria-label": T("Search for a film or series to add"), autocomplete: "off", enterKeyHint: "search",
     oninput: () => { clearTimeout(timer); timer = setTimeout(look, 350); } });
-  const out = h("div.found"), say = h("p.dim", { role: "status" });
+  const out = h("div.found", { ontouchmove: () => input.blur() }), say = h("p.dim", { role: "status" });          // scrolling puts the keyboard away
+  // before anything is typed: what is popular right now and you don't have yet
+  let suggestions;
+  async function idle(again) {
+    const mine = ++turn;
+    shown = ""; say.textContent = ""; out.classList.remove("old");
+    out.replaceChildren(...suggestions ? suggested(suggestions) : []);
+    if (again !== true) d.scrollTop = 0;
+    if (suggestions && again !== true) return;
+    try {
+      const r = await api("GET", "popular");
+      if (mine !== turn) return;
+      suggestions = r;
+      out.replaceChildren(...suggested(r));
+    } catch (e) { if (mine === turn) lost(e); }
+  }
   async function look(again) {
     clearTimeout(timer);
     const q = input.value.trim();
-    if (q.length < 2) { turn++; shown = ""; say.textContent = ""; out.classList.remove("old"); return out.replaceChildren(); }
+    if (q.length < 2) return idle(again);
     if (q === shown && again !== true) return;
     const mine = ++turn;
     shown = q; out.classList.add("old");          // what was found before stays, dimmed, until there is something newer
@@ -148,6 +163,28 @@ function seek(typed = "") {
   looks = () => look(true);
   input.focus();
   look();
+}
+function suggested({ items, errors, key, made }) {
+  const notes = errors.map(e => h("p.note", {}, S(e)));
+  if (!items.length) return [...notes, h("p.dim", {}, !key ? T("Popular titles show here once a TMDB key is filled in under Settings, Films without Radarr.") : made ? T("You have everything that is popular right now.") : T("The list of popular titles is being made. Open the search again in a minute."))];
+  return [h("h2", {}, T("Popular now")), h("p.dim.small", {}, T("Trending this week on TMDB, without what you have already. Renewed every 12 hours.")), ...notes,
+    h(".posters.suggested", {}, items.map(t => h(".pick", {}, h("button.film", { onclick: () => about(t) }, kindOn(poster(t), t.kind), h("span.title", {}, t.title), h("span.dim.small", {}, t.year ?? "")),
+      h("button.quick", { onclick: () => add(t), "aria-label": T`Add ${t.title}` }, T("Add")))))];
+}
+// More about a title that isn't in the library yet. What the list already knows shows right away, the rest follows.
+async function about(t) {
+  const more = h("div.stack", {}, h("p.dim", { role: "status" }, T("Loading")));
+  const go = h("button.main", { onclick: () => { d.close(); add(t); } }, T("Add"));
+  const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.kind === "film" ? T("Film") : T("Series|one"), t.year].filter(Boolean).join(", ")), t.rating && h("p.small.dim", {}, T`Rated ${t.rating.toLocaleString(locale)} out of 10 on TMDB`))),
+    h("p", {}, t.overview), h(".row", {}, go, h("button", { onclick: () => d.close() }, T("Close"))), more));
+  try {
+    const full = await api("GET", "title/" + encodeURIComponent(t.ref));
+    if (full.app) go.replaceWith(h("p.note", {}, already(full)));
+    more.replaceChildren(...dates(full), ...full.seasons.length ? [h("div", {}, seasonList(full))] : []);
+  } catch (e) {
+    if (e.status === 401) return lost(e);
+    more.replaceChildren(h("p.note", {}, e.message));
+  }
 }
 async function count() {
   const { n } = await api("GET", "pending").catch(() => ({ n: 0 }));
@@ -1069,10 +1106,6 @@ function ticket(r) {
 async function peek(r) {
   const t = await api("GET", `requests/${r.id}/title`).catch(e => { if (e.status === 401 || e.status === 404) throw e; toast(e.message, true); }) ?? { ...r, id: null, seasons: [], episodes: [], dates: {} };
   if (t.id) return title(t.kind, t.id);
-  const season = s => {
-    const eps = t.episodes.filter(e => e.season === s.number).sort((a, b) => b.number - a.number), name = [s.number ? T`Season ${s.number}` : T("Specials"), h("span.dim.num", {}, `  ${one(s.total, "episode")}`)];
-    return eps.length ? h("details", {}, h("summary", {}, name), h("ul.eps", {}, eps.map(e => h("li", {}, h("span.num.dim", {}, e.number), h("span", {}, e.title, e.date && h("span.small.dim", {}, `  ${date(e.date)}`)))))) : h("p", {}, name);
-  };
   const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.year, r.kind === "series" && SCOPE[r.scope]].filter(Boolean).join(", ")), stateOf(r.progress))), h("p", {}, t.overview),
     dates(t),
     t.app && h("p.note", {}, already(t)),
@@ -1080,8 +1113,13 @@ async function peek(r) {
     h(".row", {}, t.app ? r.status === "pending" && h("button", { onclick: () => { d.close(); decide(r); } }, T("More options")) : r.status === "pending" ? [h("button.main", { onclick: act(async () => { try { await api("POST", `requests/${r.id}/approve`, {}); } finally { show(); } d.close(); await peek(r); }, T`${r.title} approved.`) }, T("Approve")),
         h("button", { onclick: () => { d.close(); decide(r); } }, T("More options"))] : t.ref && h("button.main", { onclick: () => { d.close(); add(t); } }, T("Add and search")),
       h("button", { onclick: () => d.close() }, T("Close"))),
-    h("div", {}, [...t.seasons].sort((a, b) => (b.number || -1) - (a.number || -1)).map(season))));
+    h("div", {}, seasonList(t))));
 }
+// The seasons of a title that isn't in the library, newest first
+const seasonList = t => [...t.seasons].sort((a, b) => (b.number || -1) - (a.number || -1)).map(s => {
+  const eps = t.episodes.filter(e => e.season === s.number).sort((a, b) => b.number - a.number), name = [s.number ? T`Season ${s.number}` : T("Specials"), h("span.dim.num", {}, `  ${one(s.total, "episode")}`)];
+  return eps.length ? h("details", {}, h("summary", {}, name), h("ul.eps", {}, eps.map(e => h("li", {}, h("span.num.dim", {}, e.number), h("span", {}, e.title, e.date && h("span.small.dim", {}, `  ${date(e.date)}`)))))) : h("p", {}, name);
+});
 // Where a new title goes. What only films of our own have, the moment and the edition, is for adding it yourself.
 async function placement(kind, own) {
   const o = await api("GET", "options/" + kind), pick = (all, now) => h("select", {}, Object.entries(all).map(([k, l]) => h("option", { value: k, selected: k === now }, l)));

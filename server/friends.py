@@ -7,10 +7,9 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from typing import Annotated, Literal
+from typing import Literal
 
 from fastapi import Depends, HTTPException, Request, Response
-from fastapi import Path as PathParam
 from pydantic import BaseModel, Field
 
 from .hub import KINDS, Hub, outcome
@@ -18,7 +17,7 @@ from .owner import Kind, Login, Name, Password
 from .push import SERVICE, Push, read_key
 from .requests import RequestError, Requests
 from .store import Store, digest
-from .web import NAME, Door, Limiter, base_app
+from .web import NAME, Door, Limiter, Ref, base_app
 from .week import WeekLink
 
 
@@ -27,7 +26,6 @@ APP = {"namespace": "android_app", "package_name": "nl.thuisbios.app",
        "sha256_cert_fingerprints": ["2C:D2:1C:99:AF:08:94:82:04:19:B8:DC:4D:E9:B8:15:C7:C7:D7:7A:C7:9C:82:89:4E:81:26:44:3F:C5:89:F4"]}
 
 
-Ref = Annotated[str, PathParam(pattern=r"^(tvdb|tmdb):[1-9]\d{0,9}$")]
 
 
 class Join(BaseModel):

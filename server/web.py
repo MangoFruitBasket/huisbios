@@ -6,9 +6,10 @@ import os
 import time
 from collections import defaultdict, deque
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Path as PathParam
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -22,6 +23,9 @@ WEB = Path(__file__).parent.parent / "web"
 NAME = os.environ.get("APP_NAME", "Thuisbios")
 CSP = ("default-src 'self'; img-src 'self' https: data:; object-src 'none'; base-uri 'none'; "
        "form-action 'self'; frame-ancestors 'none'")
+
+
+Ref = Annotated[str, PathParam(pattern=r"^(tvdb|tmdb):[1-9]\d{0,9}$")]           # a title, in the address of a page
 
 
 class Language(BaseModel):
