@@ -1157,6 +1157,8 @@ function badSubtitle(kind, id, episode, name, v, done) {
 }
 const badButton = (kind, id, episode, name, v, done) => (v.separate.length || v.built_in?.some(x => !x.bad)) && h("button.plain.others", { onclick: () => badSubtitle(kind, id, episode, name, v, done) }, T("Bad subtitle"));
 const repairButton = (kind, id, episode, name, v, done) => v.separate.some(x => /^nl\b/.test(x.language) && !x.forced && /\.srt$/i.test(x.file)) && h("button.plain.others", { onclick: () => findSubtitles(kind, id, { ...(episode && { episode }), timing: true }, name, done) }, T("Align again"));
+// Only tries, with subtitles that are known to be right, whether the sound of this video can check timing
+const speechButton = (kind, id, episode, name, v, done) => [...v.built_in ?? [], ...v.separate.filter(x => !x.image)].some(x => !x.forced && !x.bad) && h("button.plain.others", { onclick: () => findSubtitles(kind, id, { ...(episode && { episode }), speech: true }, name, done) }, T("Test with speech"));
 // Everything about the last alignments in one file, to look into what is off
 function timingReport(ask = "") {
   const said = h("p.small", { role: "status" }), out = h(".row", {});
@@ -1297,7 +1299,7 @@ async function title(kind, id) {
       part.dataset.read = "yes";
       const say = x => eps.forEach(e => e.have && subs.get(e.id).replaceChildren(x));
       say(T("Looking for subtitles"));
-      try { const found = await api("GET", `library/series/${id}/season/${s.number}/subtitles`); say(""); for (const [k, v] of Object.entries(found)) { const name = `${t.title} S${s.number}E${eps.find(e => e.id === +k)?.number}`; subs.get(+k)?.replaceChildren(...subtitles(v), badButton(kind, id, +k, name, v, again) || "", " ", repairButton(kind, id, +k, name, v, again) || "", " ", canAlign(v) ? h("button.plain.others", { onclick: () => alignTest(id, +k, name) }, T("Test subtitle timing")) : ""); } }
+      try { const found = await api("GET", `library/series/${id}/season/${s.number}/subtitles`); say(""); for (const [k, v] of Object.entries(found)) { const name = `${t.title} S${s.number}E${eps.find(e => e.id === +k)?.number}`; subs.get(+k)?.replaceChildren(...subtitles(v), badButton(kind, id, +k, name, v, again) || "", " ", repairButton(kind, id, +k, name, v, again) || "", " ", speechButton(kind, id, +k, name, v, again) || "", " ", canAlign(v) ? h("button.plain.others", { onclick: () => alignTest(id, +k, name) }, T("Test subtitle timing")) : ""); } }
       catch (x) { say(""); delete part.dataset.read; lost(x); }
     };
     const again = () => { delete part.dataset.read; look({ target: part }); };
@@ -1318,7 +1320,7 @@ async function title(kind, id) {
   const fill = async () => {
     if (kind !== "film" || !t.have) return;
     if (!mine.childNodes.length) mine.replaceChildren(T("Looking for subtitles"));
-    try { const { files: f } = await api("GET", `library/film/${id}/subtitles?files=true`); search.hidden = !f; mine.replaceChildren(...f ? [h("strong", {}, T("Subtitles")), ...subtitles(f), badButton(kind, id, null, t.title, f, fill) || "", " ", repairButton(kind, id, null, t.title, f, fill) || ""] : []); } catch { mine.replaceChildren(); }
+    try { const { files: f } = await api("GET", `library/film/${id}/subtitles?files=true`); search.hidden = !f; mine.replaceChildren(...f ? [h("strong", {}, T("Subtitles")), ...subtitles(f), badButton(kind, id, null, t.title, f, fill) || "", " ", repairButton(kind, id, null, t.title, f, fill) || "", " ", speechButton(kind, id, null, t.title, f, fill) || ""] : []); } catch { mine.replaceChildren(); }
   };
   fill();
   // what is being looked for right now, for a series with the episode
@@ -1510,7 +1512,7 @@ function hunt(j) {
   const when = j.running ? j.rows.length ? j.of > 1 ? T`Busy with ${j.rows.length} of ${j.of}` : T("Busy") : T("Waiting for its turn") : date(j.ended * 1000, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   const steps = r => h("ol.steps.small", {}, r.steps.map(x => h("li", {}, S(x))));
   return h(".hunt", {}, h(".row.apart", {}, h("strong", {}, j.label), h("span.dim.small.num", {}, [j.library ? T("Library") : j.automatic ? T("By itself") : T("By hand"), when].join(", "))),
-    h("ul.list", {}, j.rows.map((r, i) => h("li", {}, h(".grow", {}, j.of > 1 && h("strong.small", {}, r.label), r.state === "running" ? steps(r) : [h("p.small", { class: r.state }, S(r.result)), h("details.small", { "data-key": `${j.number}/${i}` }, h("summary", {}, T("Show each step")), steps(r))])))));
+    h("ul.list", {}, j.rows.map((r, i) => h("li", {}, h(".grow", {}, j.of > 1 && h("strong.small", {}, r.label), r.state === "running" ? steps(r) : [h("p.small", { class: r.state }, S(r.result)), h("details.small", { "data-key": `${j.number}/${i}`, open: j.speech }, h("summary", {}, T("Show each step")), steps(r))])))));
 }
 // Subtitles for what you already have: the button, and then how far it is
 function completion(l, again) {
@@ -1553,13 +1555,15 @@ async function completeLibrary(done) {
 // Looks for subtitles while you watch. It goes on when you close this
 async function findSubtitles(kind, id, body, name, done, bad = "") {
   const box = h("div", { "aria-live": "polite" }, h("p.dim", {}, T("Starting"))), fresh = h(".stack");
-  const d = modal(h(".stack", {}, h("h2", {}, body.timing ? T("Align again") : T("Subtitle search")), h("p", {}, name), box, body.timing && fresh, h("p.dim.small", {}, T("You can close this. The search goes on, and Subtitles shows how it is going.")), h(".row", {}, h("button", { onclick: () => d.close() }, T("Close")))));
+  const d = modal(h(".stack", {}, h("h2", {}, body.speech ? T("Test with speech") : body.timing ? T("Align again") : T("Subtitle search")), h("p", {}, name), box, body.timing && fresh,
+    body.speech && h("p.dim.small", {}, T("Compares the sound with the subtitles that are there, to see whether that finds the right timing. Changes nothing. Choose a video whose subtitles you know are right.")),
+    h("p.dim.small", {}, body.speech ? T("You can close this. It goes on, and Subtitles shows the result.") : T("You can close this. The search goes on, and Subtitles shows how it is going.")), h(".row", {}, h("button", { onclick: () => d.close() }, T("Close")))));
   try {
     const { searching = true } = await api("POST", `library/${kind}/${id}/subtitles${bad}`, body) ?? {};
     if (!searching) box.replaceChildren(h("p", {}, T("Reported. Thuisbios only looks for another one in Dutch or English, and when a subtitle site is connected.")));
     for (let last = ""; searching && d.isConnected && d.open;) {
       const [j] = (await api("GET", `library/${kind}/${id}/subtitles`)).jobs, text = JSON.stringify(j);
-      if (j && text !== last) { last = text; const open = [...box.querySelectorAll("details")].map(x => x.open); box.replaceChildren(hunt(j)); box.querySelectorAll("details").forEach((x, i) => { x.open = !!open[i]; }); }
+      if (j && text !== last) { last = text; const open = [...box.querySelectorAll("details")].map(x => x.open); box.replaceChildren(hunt(j)); box.querySelectorAll("details").forEach((x, i) => { x.open = open[i] ?? x.open; }); }
       if (!j?.running) { if (body.timing && j) fresh.replaceChildren(timingReport(`?kind=${kind}&id=${id}`)); break; }
       await new Promise(r => setTimeout(r, 1000));
     }

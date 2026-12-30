@@ -12,6 +12,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from server import speech
 from server.connectors import ConnectorError
 from server.series import align, lines
 from server.series.engine import BuiltinSeries
@@ -969,3 +970,79 @@ async def test_what_came_of_a_bad_one_times_nothing(w):
     await asyncio.gather(*w.s.tasks)
     # the Dutch one has the wrong timing of the bad one, so the next English one is not timed with it
     assert w.s.now("film", id)["jobs"][0]["rows"][0]["state"] == "bad" and not path.with_suffix(".en.srt").exists()
+
+
+def said_at(times, by=0.0):
+    """Speech as it would be heard: the lines that somebody says, a little off."""
+    dice = random.Random(3)
+    return [(a + by + dice.gauss(0, .08), b + by + dice.gauss(0, .1)) for a, b in times]
+
+
+@run
+async def test_the_speech_check_is_only_tried(w):
+    id, path = await film(w, eng=text(ENGLISH, "en"))
+    for n, theirs in enumerate(await films_(w, 2)):
+        (w.root / f"Film {n}" / f"Film {n}.en.srt").write_bytes(srt(align.invented(77)[0], "en"))
+    w.store.put("subtitle_sites", {})           # needs no site
+    heard = {"speech": said_at(ENGLISH), "length": ENGLISH[-1][1] + 60, "took": 41.0, "track": "eng eac3 5.1"}
+
+    async def listen(video, going):
+        assert video == path
+        going(.5)
+        return heard
+
+    async def test():
+        await w.s.by_hand("film", id, speech=True)
+        await asyncio.gather(*w.s.tasks)
+        return w.s.now("film", id)["jobs"][0]["rows"][0]
+    before = path.stat()
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr("server.speech.listen", listen)
+        row = await test()
+        assert row["state"] == "good" and row["result"] == "Speech check: it works for this video.", row["steps"]
+        assert "Passed, as it is: 100% of the lines within half a second." in row["steps"] and "Passed: a subtitle read from back to front was refused." in row["steps"]
+        assert any(x.startswith("Passed: the subtitle of Film ") for x in row["steps"])
+        assert path.stat() == before and [*path.parent.iterdir()] == [path] and not w.net.calls
+        # speech of something else: the timing isn't found
+        heard["speech"] = said_at(align.invented(123)[0])
+        assert (await test())["result"] == "Speech check: the timing of this video wasn't found."
+
+        async def deaf(video, going):
+            raise speech.Deaf("silent")
+        m.setattr("server.speech.listen", deaf)
+        assert (await test())["result"] == "This video has no sound that can be listened to."
+
+
+def test_when_somebody_speaks():
+    step = speech.CHUNK / speech.RATE
+    chances = [0] * 10 + [.9] * 20 + [.4] * 3 + [.9] * 5 + [0] * 10 + [.9] * 2 + [0] * 10
+    # a short dip doesn't end it, and a click is nothing
+    assert speech.pieces(chances) == [(round(10 * step - speech.PAD, 3), round(38 * step + speech.PAD, 3))]
+
+
+def _sound(path, seconds, late=0.0, channels="5.1"):
+    """A video with only silence in it."""
+    import av
+    with av.open(str(path), "w") as box:
+        track = box.add_stream("ac3", rate=48000, layout=channels)
+        import numpy as np
+        for i in range(int(seconds * 48000 / 1536)):
+            frame = av.AudioFrame.from_ndarray(np.zeros((track.layout.nb_channels, 1536), np.float32), format="fltp", layout=channels)
+            frame.sample_rate, frame.pts = 48000, int(late * 48000) + i * 1536
+            box.mux(track.encode(frame))
+        box.mux(track.encode(None))
+    return path
+
+
+def test_listening_reads_the_sound(tmp_path):
+    """The whole way, with the program that listens, the model and a real sound track."""
+    async def test():
+        found = await speech.listen(_sound(tmp_path / "x.mkv", 20, late=5))
+        assert found["speech"] == [] and 24.5 < found["length"] < 26 and "ac3" in found["track"]
+        (tmp_path / "broken.mkv").write_bytes(b"not a video")
+        with pytest.raises(speech.Deaf, match="broken"):
+            await speech.listen(tmp_path / "broken.mkv")
+        mkv(tmp_path / "mute.mkv", eng=text(ENGLISH, "en"))
+        with pytest.raises(speech.Deaf):
+            await speech.listen(tmp_path / "mute.mkv")
+    asyncio.run(test())

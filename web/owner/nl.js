@@ -385,6 +385,10 @@ export const PAGE = {
   "Before this page was there, Thuisbios didn't keep everything, so its first days can be incomplete. Of titles that were removed from Sonarr or Radarr earlier, the history is gone there as well. A better version of something you had counts again.": "Voordat deze pagina er was, bewaarde Thuisbios niet alles, dus de eerste dagen kunnen onvolledig zijn. Van titels die al eerder uit Sonarr of Radarr zijn gehaald, is ook daar de geschiedenis weg. Een betere versie van iets wat je al had, telt opnieuw mee.",
   // completing the library
   "{} without English subtitles after the last try": "{} zonder Engelse ondertitels na de laatste poging", "What you already have": "Wat je al hebt", "Complete my library": "Mijn bibliotheek aanvullen", "Looks for the Dutch and English subtitles that your films and episodes miss. It first shows how many there are.": "Zoekt de Nederlandse en Engelse ondertitels die je films en afleveringen missen. Eerst zie je hoeveel dat er zijn.", "{} of {} done": "{} van {} klaar", "{} wait for another try": "{} wachten op een nieuwe poging", "{} not found": "{} niet gevonden", "Paused. The one that was being done is finished first.": "Gepauzeerd. Waar hij mee bezig was wordt eerst afgemaakt.", "Finished.": "Klaar.", "Today's {} downloads from OpenSubtitles are used. That site goes on tomorrow.": "De {} downloads van OpenSubtitles voor vandaag zijn op. Die site gaat morgen verder.", "Goes on in the background. New downloads go first.": "Gaat op de achtergrond door. Nieuwe downloads gaan voor.", "Go on": "Doorgaan", "Start": "Starten", "Counting what is missing. This can take a few minutes.": "Tellen wat er ontbreekt. Dit kan een paar minuten duren.", "{} and {} miss Dutch or English subtitles.": "Bij {} en {} ontbreken Nederlandse of Engelse ondertitels.", "Only Dutch is missing": "Alleen Nederlands ontbreekt", "Only English is missing": "Alleen Engels ontbreekt", "Both are missing": "Allebei ontbreken", "Nothing is missing here: everything has Dutch and English subtitles.": "Hier ontbreekt niets: alles heeft Nederlandse en Engelse ondertitels.", "Also the film that Radarr takes care of": "Ook de film die Radarr beheert", "Also the {} films that Radarr takes care of": "Ook de {} films die Radarr beheert", "Also look by itself after new downloads, which then go first": "Ook vanzelf zoeken na nieuwe downloads, die dan voorgaan", "At most {} downloads a day come from OpenSubtitles, so the rest stays for new downloads. What has to wait for that stays in line.": "Er komen hooguit {} downloads per dag van OpenSubtitles, zodat de rest voor nieuwe downloads blijft. Wat daarop moet wachten blijft in de rij.", "It can also download another release for its subtitles, one at a time.": "Hij kan ook een andere release downloaden voor de ondertitels, een tegelijk.",
+  // the test with speech
+  "Test with speech": "Testen met spraak",
+  "Compares the sound with the subtitles that are there, to see whether that finds the right timing. Changes nothing. Choose a video whose subtitles you know are right.": "Vergelijkt het geluid met de ondertitels die er zijn, om te zien of dat de juiste timing oplevert. Verandert niets. Kies een video waarvan je weet dat de ondertitels kloppen.",
+  "You can close this. It goes on, and Subtitles shows the result.": "Je kunt dit sluiten. Het gaat door, en bij Ondertitels zie je het resultaat.",
 };
 
 // What the server says, matched in S of words.js. Change a sentence there and this one has to follow; tests/test_language.py finds what is missing.
@@ -654,4 +658,32 @@ export const SERVER = {
   "This file beside the video doesn't fit it, so it isn't used: {}": "Dit bestand bij de video past er niet bij, dus het wordt niet gebruikt: {}",
   "The file that the timing is taken from is corrected too: {}": "Het bestand waar de timing van komt is ook verbeterd: {}",
   "OpenSubtitles is left for new downloads now: the library has had its share for today.": "OpenSubtitles is nu voor nieuwe downloads: de bibliotheek heeft zijn deel voor vandaag gehad.",
+  // the test with speech
+  "Test one episode at a time.": "Test één aflevering tegelijk.",
+  "This video has no sound that can be listened to.": "Deze video heeft geen geluid waarnaar geluisterd kan worden.",
+  "The sound of this video can't be read.": "Het geluid van deze video is niet te lezen.",
+  "Listening to this video took too long.": "Luisteren naar deze video duurde te lang.",
+  "Listening to the sound. That takes a few minutes for a film.": "Luistert naar het geluid. Voor een film duurt dat een paar minuten.",
+  "Listening to the sound: {}%.": "Luistert naar het geluid: {}%.",
+  "Listened in {} seconds. Somebody speaks {}% of the time.": "Geluisterd in {} seconden. Er wordt {}% van de tijd gesproken.",
+  "Passed, as it is: {}% of the lines within half a second.": "Gelukt, zoals het is: {}% van de regels binnen een halve seconde.",
+  "Failed, as it is: {}% of the lines within half a second.": "Mislukt, zoals het is: {}% van de regels binnen een halve seconde.",
+  "Failed, as it is: too unsure, so it would not be used.": "Mislukt, zoals het is: te onzeker, dus het zou niet worden gebruikt.",
+  "Passed, {s}: {}% of the lines within half a second.": "Gelukt, {}: {}% van de regels binnen een halve seconde.",
+  "Failed, {s}: {}% of the lines within half a second.": "Mislukt, {}: {}% van de regels binnen een halve seconde.",
+  "Failed, {s}: too unsure, so it would not be used.": "Mislukt, {}: te onzeker, dus het zou niet worden gebruikt.",
+  "3.7 seconds late": "3,7 seconden te laat",
+  "48 seconds early": "48 seconden te vroeg",
+  "other speed": "andere snelheid",
+  "other speed and 12 seconds late": "andere snelheid en 12 seconden te laat",
+  "25 seconds cut out halfway": "halverwege 25 seconden weggeknipt",
+  "three breaks added": "drie onderbrekingen toegevoegd",
+  "Passed: the subtitle of {} was refused.": "Gelukt: de ondertitel van {} is afgewezen.",
+  "Failed: the subtitle of {} was not refused.": "Mislukt: de ondertitel van {} is niet afgewezen.",
+  "Passed: a subtitle read from back to front was refused.": "Gelukt: een ondertitel van achter naar voren is afgewezen.",
+  "Failed: a subtitle read from back to front was not refused.": "Mislukt: een ondertitel van achter naar voren is niet afgewezen.",
+  "Speech check: the timing of this video wasn't found.": "Spraakcontrole: de timing van deze video is niet gevonden.",
+  "Speech check: a subtitle of something else wasn't refused.": "Spraakcontrole: een ondertitel van iets anders is niet afgewezen.",
+  "Speech check: right as it is, but only {} of {} broken ones were repaired.": "Spraakcontrole: klopt zoals het is, maar maar {} van de {} verstoorde zijn hersteld.",
+  "Speech check: it works for this video.": "Spraakcontrole: het werkt voor deze video.",
 };

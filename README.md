@@ -171,6 +171,12 @@ a torrent after sharing. This needs something to compare with: text or pictures 
 `Bad subtitle` puts one in the bin, never takes it again for that video and looks for the next. One that is built in stays in the video, but no longer
 counts. The page `Subtitles` under Settings keeps the list, with the reason and what came in its place, and can put it back.
 
+`Test with speech` on a film or episode tries whether the sound alone is enough to check timing. It listens to the whole video (the middle
+speaker, with surround), finds when somebody speaks, and matches the subtitles that are there to that: as they are, broken on purpose, and
+those of something else, which have to be refused. It changes nothing, and the search doesn't use it yet. Speech is recognised on your own
+server by [Silero VAD](https://github.com/snakers4/silero-vad) (MIT license), with PyAV and ONNX Runtime; they make the image about 235 MB
+larger. ONNX Runtime stays at 1.27, the version that sends nothing to Microsoft.
+
 Each site can go through the VPN, for searching and downloading. It then never falls back to your normal connection.
 
 That page also keeps the last 2,000 searches with each step. A search by hand that a restart cuts off starts again by itself. In the library a poster

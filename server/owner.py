@@ -318,6 +318,7 @@ class SubtitleSearch(BaseModel):
     season: int | None = Field(None, ge=0)
     episode: int | None = Field(None, ge=1)
     timing: bool = False        # only aligns the Dutch ones that are there again
+    speech: bool = False        # only tries whether the sound of the video can check timing
 
 
 class SubtitleRelease(BaseModel):
@@ -1172,7 +1173,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     async def find_subtitles(kind: Kind, id: int, body: SubtitleSearch):
         if kind == "series" and not hub.built_in("series"):         # only then the files are here
             raise HTTPException(404, "This title is no longer in the library.")
-        await subtitles.by_hand(kind, id, body.season, body.episode, body.timing)
+        await subtitles.by_hand(kind, id, body.season, body.episode, body.timing, body.speech)
 
     @app.post("/api/library/{kind}/{id}/subtitles/bad", dependencies=[me])
     async def bad_subtitle(kind: Kind, id: int, body: BadSubtitle):

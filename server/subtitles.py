@@ -28,6 +28,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+from . import speech
 from .borrow import SITE as RELEASE
 from .borrow import Borrow
 from .connectors import ConnectorError
@@ -67,6 +68,10 @@ LONG = 15 * 60              # seconds to read one video
 PAUSE = .5                  # seconds between two videos that are only looked into
 LEAST = 20                  # lines
 REPORTS = 300               # alignments that are kept in full
+DEAF = {"silent": "This video has no sound that can be listened to.", "broken": "The sound of this video can't be read.", "slow": "Listening to this video took too long."}
+BROKEN = {"late": "3.7 seconds late", "far": "48 seconds early", "speed": "other speed", "both": "other speed and 12 seconds late", "cut": "25 seconds cut out halfway", "breaks": "three breaks added"}
+OTHERS = 40                 # videos that are looked at to find the subtitle of something else
+OTHER_LINES = 200           # that such a one has at least
 SHARE = 2                   # the library uses at most one part in this many of the downloads of OpenSubtitles
 ALLOWED = 20                # downloads a day at OpenSubtitles, when it didn't say how many
 SHARED = "library"          # under this name the downloads of the library are counted
@@ -139,6 +144,7 @@ class Job:
     timing: bool = False        # looks for nothing, only aligns again what is there
     number: int = 0             # where it is kept
     library: bool = False
+    speech: bool = False        # only tries whether the timing can be checked with the sound
 
 
 # ---- does a subtitle belong to this release
@@ -678,7 +684,7 @@ class Subtitles:
 
     @staticmethod
     def shown(j: Job) -> dict:
-        return {"number": j.number, "kind": j.kind, "id": j.id, "label": j.label, "automatic": j.automatic, "library": j.library, "running": j.running, "ended": j.ended, "of": len(j.items), "rows": j.rows}
+        return {"number": j.number, "kind": j.kind, "id": j.id, "label": j.label, "automatic": j.automatic, "library": j.library, "speech": j.speech, "running": j.running, "ended": j.ended, "of": len(j.items), "rows": j.rows}
 
     def history(self, before: int) -> list[dict]:
         """The searches before this one, the newest first."""
@@ -720,7 +726,7 @@ class Subtitles:
                 if row["state"] == "running":
                     row |= {"state": "bad", "result": CUT}
             left = [i for i in j.items if i not in {r["item"] for r in j.rows if r["state"] != "bad" or r["result"] != CUT}]
-            again = bool(left) and not j.automatic and not j.loan and j.again < 3 and (j.timing or bool(self.sites.saved()))
+            again = bool(left) and not j.automatic and not j.loan and j.again < 3 and (j.timing or j.speech or bool(self.sites.saved()))
             note("subtitles: cut off by a restart", video=j.label, automatic=j.automatic, left=len(left), again=again)
             self.save(j)
             if again:
@@ -728,7 +734,7 @@ class Subtitles:
                     self.jobs.remove(j)
                     self.store.run("DELETE FROM subtitle_jobs WHERE id=?", j.number)
                 try:
-                    self.begin(j.kind, j.id, j.label, left, automatic=False, more=j.more, only=j.only, bad=j.bad, again=j.again + 1, timing=j.timing)
+                    self.begin(j.kind, j.id, j.label, left, automatic=False, more=j.more, only=j.only, bad=j.bad, again=j.again + 1, timing=j.timing, speech=j.speech)
                 except ConnectorError:      # you were faster
                     pass
 
@@ -765,7 +771,7 @@ class Subtitles:
             want = await self.about(job.kind, item)
             want.only, want.loan, want.library = job.only, job.loan, job.library
             row["label"] = want.label
-            good, text = await (self.retime(want, step) if job.timing else self.hunt(want, step, more, job.automatic))
+            good, text = await (self.listen_test(want, step) if job.speech else self.retime(want, step) if job.timing else self.hunt(want, step, more, job.automatic))
         except ConnectorError as e:
             text = str(e)
             final = not self._there(job.kind, item)
@@ -783,7 +789,7 @@ class Subtitles:
             note("subtitles: after a bad one", report=job.bad, video=row["label"], instead=want.placed if want else [], result=text)
             if want and want.left and not final and self.automatic()[job.kind]:          # goes on looking, like after a download
                 self.store.run("INSERT OR REPLACE INTO subtitle_hunts (kind,item,video,since,next,tries) VALUES (?,?,'',?,?,1)", job.kind, item, time.time(), time.time() + AGAIN[0])
-        if job.timing and not final:        # this says nothing about whether something has to be looked for
+        if (job.timing or job.speech) and not final:        # this says nothing about whether something has to be looked for
             return
         if final or want and want.left == []:
             self.store.run("DELETE FROM subtitle_hunts WHERE kind=? AND item=?", job.kind, item)
@@ -879,8 +885,8 @@ class Subtitles:
         bad = self.store.one("SELECT id FROM subtitle_bad WHERE kind=? AND item=? AND language IN ('nl','en') AND instead='' ORDER BY id DESC", loan["kind"], loan["item"])
         self.begin(loan["kind"], loan["title"], loan["label"], [loan["item"]], automatic=bool(loan["automatic"]), more=bool(loan["more"]), loan=loan | {"why": why}, bad=bad["id"] if bad else 0)
 
-    async def by_hand(self, kind: str, id: int, season: int | None = None, episode: int | None = None, timing: bool = False) -> None:
-        if not timing and not self.sites.saved():
+    async def by_hand(self, kind: str, id: int, season: int | None = None, episode: int | None = None, timing: bool = False, speech: bool = False) -> None:
+        if not (timing or speech) and not self.sites.saved():
             raise ConnectorError("Connect OpenSubtitles or SubDL first, under Settings, Subtitles.")
         if kind == "film":
             f = self.films.one(id)
@@ -891,7 +897,9 @@ class Subtitles:
             label = s["title"]
         if not items:
             raise ConnectorError("There is no file to find subtitles for.")
-        self.begin(kind, id, label, items, automatic=False, more=kind == "film" or bool(episode), timing=timing)
+        if speech and len(items) > 1:
+            raise ConnectorError("Test one episode at a time.")
+        self.begin(kind, id, label, items, automatic=False, more=kind == "film" or bool(episode), timing=timing, speech=speech)
 
     async def look_at(self, id: int) -> dict | None:
         """The subtitles of a film. Also of one that Radarr takes care of, when its file is known here."""
@@ -1226,6 +1234,80 @@ class Subtitles:
             gone = await self.swap(want, path, text)
             note("subtitles: aligned again", file=str(path.relative_to(want.root)), bin=gone)
         return (True, "Aligned again, with the same result. Nothing has changed.") if done and done == same else (True, "Dutch subtitles aligned again.") if done else (False, "Not aligned: too little of it surely fits this video.")
+
+    async def listen_test(self, want: Wanted, step) -> tuple[bool, str]:
+        """Whether the sound of this video is enough to check the timing of a subtitle with, tried with one that is right.
+        Changes nothing."""
+        good = await self.lines_of(want, step, self.distrusted(want))
+        spoken = lambda said: [(a, b) for a, b, x in said if not x.strip() or re.search(r"\w", match._said(x))]        # not what only describes a sound
+        known = spoken(good)
+        if len(known) < LEAST:
+            return False, "There is nothing in the video to compare the timing with."
+        step("Listening to the sound. That takes a few minutes for a film.")
+        shown = 0.0
+
+        def going(part: float) -> None:
+            nonlocal shown
+            if part - shown >= .02:
+                shown = part
+                step(f"Listening to the sound: {part:.0%}.", True)
+        try:
+            heard = await speech.listen(want.video, going)
+        except speech.Deaf as e:
+            return False, DEAF[e.args[0]]
+        share = sum(b - a for a, b in heard["speech"]) / heard["length"]
+        step(f"Listened in {round(heard['took'])} seconds. Somebody speaks {round(share * 100)}% of the time.", True)
+        other = await asyncio.to_thread(self.something_else, want)
+        rows = await asyncio.to_thread(speech.trial, known, heard["speech"], heard["length"], [(other[0], spoken(other[1]))] if other else [])
+        for x in rows:
+            if x["kind"] == "own":
+                if x["what"] == "none":
+                    step(f"Passed, as it is: {x['good']}% of the lines within half a second." if x["passed"] else f"Failed, as it is: {x['good']}% of the lines within half a second." if x["sure"] else "Failed, as it is: too unsure, so it would not be used.")
+                elif x["sure"]:
+                    step(f"Passed, {BROKEN[x['what']]}: {x['good']}% of the lines within half a second." if x["passed"] else f"Failed, {BROKEN[x['what']]}: {x['good']}% of the lines within half a second.")
+                else:
+                    step(f"Failed, {BROKEN[x['what']]}: too unsure, so it would not be used.")
+            elif x["what"]:
+                step(f"Passed: the subtitle of {x['what']} was refused." if x["passed"] else f"Failed: the subtitle of {x['what']} was not refused.")
+            else:
+                step("Passed: a subtitle read from back to front was refused." if x["passed"] else "Failed: a subtitle read from back to front was not refused.")
+        note("subtitles: speech test", video=want.video.name, track=heard["track"], length=heard["length"], took=heard["took"], speech=round(share, 2), lines=len(known), timed_to=want.timed_to, rows=rows)
+        right = rows[0]["passed"]
+        refused = all(x["passed"] for x in rows if x["kind"] == "other")
+        repaired = [x for x in rows if x["kind"] == "own" and x["what"] != "none"]
+        fixed = sum(x["passed"] for x in repaired)
+        if not right:
+            return False, "Speech check: the timing of this video wasn't found."
+        if not refused:
+            return False, "Speech check: a subtitle of something else wasn't refused."
+        if fixed < len(repaired):
+            return False, f"Speech check: right as it is, but only {fixed} of {len(repaired)} broken ones were repaired."
+        return True, "Speech check: it works for this video."
+
+    def something_else(self, want: Wanted) -> tuple[str, lines.Said] | None:
+        """The subtitle of another film or series that is built into its video, to see that it is refused."""
+        mine = self.store.one("SELECT series_id id FROM episodes WHERE id=?", want.item) if want.kind == "series" else {"id": want.item}
+        rows = []
+        if self.films:
+            rows += [("film", r["id"], r["title"], self.films.root / r["path"]) for r in self.store.all("SELECT id, title, json_extract(file,'$.path') path FROM films WHERE file IS NOT NULL ORDER BY added DESC")]
+        if self.series:
+            rows += [("series", r["series_id"], r["title"], self.series.root / r["path"]) for r in self.store.all("SELECT e.series_id, s.title, json_extract(e.file,'$.path') path FROM episodes e JOIN series s ON s.id=e.series_id WHERE e.file IS NOT NULL ORDER BY e.id DESC")]
+        for kind, title_id, title, video in [x for x in rows if (x[0], x[1]) != (want.kind, mine and mine["id"])][:OTHERS]:
+            if not video.is_file():
+                continue
+            # only what is read in no time: the lines that the index of the video knows, or a file beside it
+            for _, said in lines.witnesses(video):
+                if len(said) >= OTHER_LINES:
+                    return title, said
+            for x in tracks.separate(video):
+                if not x["image"] and not x["forced"] and Path(x["file"]).suffix.lower() in lines.WITH_TEXT:
+                    try:
+                        said = lines.of_file(video.parent / x["file"])
+                    except tracks.Unreadable:
+                        continue
+                    if len(said) >= OTHER_LINES:
+                        return title, said
+        return None
 
     def derived(self, want: Wanted, names: set[str]) -> frozenset[str]:
         """These files, and those that got their timing from one of them: none of those says anything about these."""

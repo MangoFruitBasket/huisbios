@@ -11,3 +11,10 @@ lxml==6.2.1
 python-dateutil==4.0.0
 PyYAML==6.0.5
 soupsieve==4.1.6
+# listening to the sound of a video (server/speech.py); onnxruntime from 1.28 or 1.29 on sends usage data to Microsoft on Linux
+av==19.1.0
+onnxruntime==1.27.0
+numpy==2.6.0
+flatbuffers==26.12.11
+packaging==26.4
+protobuf==7.37.1
