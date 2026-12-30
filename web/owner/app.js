@@ -167,15 +167,34 @@ function seek(typed = "") {
 function suggested({ items, errors, key, made }) {
   const notes = errors.map(e => h("p.note", {}, S(e)));
   if (!items.length) return [...notes, h("p.dim", {}, !key ? T("Popular titles show here once a TMDB key is filled in under Settings, Films without Radarr.") : made ? T("You have everything that is popular right now.") : T("The list of popular titles is being made. Open the search again in a minute."))];
+  // a row of films and a row of series that slide sideways
+  const tile = t => h(".pick", {}, h("button.film", { onclick: () => about(t) }, scored(poster(t), t), h("span.title", {}, t.title), h("span.dim.small", {}, t.year ?? "")),
+    h("button.quick", { onclick: () => add(t), "aria-label": T`Add ${t.title}` }, "+"));
   return [h("h2", {}, T("Popular now")), h("p.dim.small", {}, T("Trending this week on TMDB, without what you have already. Renewed every 12 hours.")), ...notes,
-    h(".posters.suggested", {}, items.map(t => h(".pick", {}, h("button.film", { onclick: () => about(t) }, kindOn(poster(t), t.kind), h("span.title", {}, t.title), h("span.dim.small", {}, t.year ?? "")),
-      h("button.quick", { onclick: () => add(t), "aria-label": T`Add ${t.title}` }, T("Add")))))];
+    ...[["film", KIND.film], ["series", KIND.series]].flatMap(([kind, label]) => { const list = items.filter(t => t.kind === kind); return list.length ? [h("h3", {}, label), h(".rail", {}, list.map(tile))] : []; })];
+}
+// The key for the scores on the posters of popular titles
+function scoresKey(s) {
+  const key = h("input", { type: "password", autocomplete: "off", placeholder: s.key ? T("Saved") : "" }), save = h("button.main", {}, T("Save"));
+  const put = async (value, text) => { save.disabled = true; try { await api("PUT", "scores", { key: value }); toast(text); show(true); } catch (e) { lost(e); } finally { save.disabled = false; } };
+  return h("section", {}, h("h2", {}, T("IMDb and Rotten Tomatoes scores")),
+    h("p.dim", {}, T("The popular titles in the search show their scores when MDBList is connected. A key is free: make an account there, then copy the key under Preferences, API. "), h("a", { href: "https://mdblist.com/preferences/#api", target: "_blank", rel: "noreferrer" }, T("Open MDBList"))),
+    h("form.row.filters", { onsubmit: e => { e.preventDefault(); if (key.value.trim()) put(key.value.trim(), T("Key works and is saved.")); } }, h("label", {}, T("API key"), key), save,
+      s.key && h("button", { type: "button", onclick: () => put("", T("The scores are switched off.")) }, T("Disconnect")), h("span", { class: s.key ? "good" : "dim" }, s.key ? T("Connected") : T("Not connected"))));
+}
+// In words, for the window with more about it: TMDB's own grade only when there is no other
+const grades = ({ scores, rating }) => scores?.imdb || scores?.rt ? [scores.imdb && `IMDb ${scores.imdb.toLocaleString(locale, { minimumFractionDigits: 1 })}`, scores.rt && `Rotten Tomatoes ${scores.rt}%`].filter(Boolean).join(", ")
+  : rating && T`Rated ${rating.toLocaleString(locale)} out of 10 on TMDB`;
+// The grades at the bottom of a poster
+function scored(box, { scores }) {
+  if (scores?.imdb || scores?.rt) box.append(h("span.scores", {}, scores.imdb && h("span.imdb", {}, `IMDb ${scores.imdb.toLocaleString(locale, { minimumFractionDigits: 1 })}`), scores.rt && h("span.rt", {}, `RT ${scores.rt}%`)));
+  return box;
 }
 // More about a title that isn't in the library yet. What the list already knows shows right away, the rest follows.
 async function about(t) {
   const more = h("div.stack", {}, h("p.dim", { role: "status" }, T("Loading")));
   const go = h("button.main", { onclick: () => { d.close(); add(t); } }, T("Add"));
-  const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.kind === "film" ? T("Film") : T("Series|one"), t.year].filter(Boolean).join(", ")), t.rating && h("p.small.dim", {}, T`Rated ${t.rating.toLocaleString(locale)} out of 10 on TMDB`))),
+  const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.kind === "film" ? T("Film") : T("Series|one"), t.year].filter(Boolean).join(", ")), grades(t) && h("p.small.dim", {}, grades(t)))),
     h("p", {}, t.overview), h(".row", {}, go, h("button", { onclick: () => d.close() }, T("Close"))), more));
   try {
     const full = await api("GET", "title/" + encodeURIComponent(t.ref));
@@ -684,8 +703,8 @@ const parts = {
     return [back(), box];
   },
   async apps() {
-    const list = await api("GET", "connections");
-    return [heading("apps"), h("section", {}, h("p.dim", {}, T("In Sonarr, Radarr, Prowlarr and Bazarr the API key is under Settings, General.")), await Promise.all(list.map(connection)))];
+    const [list, scores] = await Promise.all([api("GET", "connections"), api("GET", "scores")]);
+    return [heading("apps"), h("section", {}, h("p.dim", {}, T("In Sonarr, Radarr, Prowlarr and Bazarr the API key is under Settings, General.")), await Promise.all(list.map(connection))), scoresKey(scores)];
   },
   async players() {
     const list = await api("GET", "players");

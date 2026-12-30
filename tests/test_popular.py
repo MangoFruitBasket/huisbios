@@ -3,11 +3,13 @@ import asyncio
 import time
 
 import httpx
+import pytest
 
 from server.connectors import ConnectorError, Title
 from server.films.info import Films
 from server.hub import NotConnected
 from server.popular import EVERY, SHOWN, Popular
+from server.scores import Scores
 from server.series.guide import Guide
 from server.store import Store
 
@@ -15,8 +17,10 @@ from server.store import Store
 class Web:
     """TMDB's trending lists, and TVmaze by TheTVDB's number."""
     down, maze_down, asked = False, False, 0
+    scored, limit = [], 1000
 
     def __init__(self):
+        self.scored = []
         self.films = [self.film(n) for n in (1, 2, 3)] + [self.film(4, release_date="2999-01-01"), self.film(5, adult=True), self.film(6, vote_count=3)]
         self.series = [{"id": n, "genre_ids": [18], "vote_average": 8.04, "vote_count": 100} for n in (1, 2, 3)] + [{"id": 4, "genre_ids": [10767]}, {"id": 5}]
 
@@ -27,6 +31,17 @@ class Web:
     def __call__(self, r):
         self.asked += 1
         path = r.url.path
+        if "mdblist" in r.url.host:
+            if r.url.params["apikey"] != "mine":
+                return httpx.Response(401, json={"detail": "Invalid API key"})
+            if path == "/user":
+                return httpx.Response(200, json={"api_requests": 1000})
+            if len(self.scored) >= self.limit:
+                return httpx.Response(429, json={"error": "API Limit Reached!"})
+            self.scored.append(path)
+            if path == "/tmdb/movie/2/":
+                return httpx.Response(404, json={})
+            return httpx.Response(200, json={"ratings": [{"source": "imdb", "value": 7.84}, {"source": "tomatoes", "value": 0 if "show" in path else 91}, {"source": "trakt", "value": 80}]})
         if "tvmaze" in r.url.host:
             if self.maze_down:
                 raise httpx.ConnectError("down")
@@ -61,9 +76,9 @@ def make(tmp_path, key="k" * 32):
     if key:
         store.put("tmdb", {"api_key": key})
     films, guide = Films(store), Guide(store)
-    films.web = httpx.AsyncClient(transport=httpx.MockTransport(web))
-    guide.web = httpx.AsyncClient(transport=httpx.MockTransport(web))
-    return Popular(store, mine, films, guide), web, mine
+    scores = Scores(store)
+    films.web, guide.web, scores.web = (httpx.AsyncClient(transport=httpx.MockTransport(web)) for _ in range(3))
+    return Popular(store, mine, films, guide, scores), web, mine
 
 
 def refs(listing):
@@ -134,4 +149,46 @@ def test_never_more_than_fits(tmp_path):
     async def go():
         await popular.renew()
         assert sum(x["kind"] == "film" for x in (await popular.listing())["items"]) == SHOWN
+    asyncio.run(go())
+
+
+def test_scores_once_a_day_with_your_own_key(tmp_path):
+    popular, web, mine = make(tmp_path)
+
+    async def go():
+        await popular.renew()
+        await popular.score()
+        assert not web.scored and all(x["scores"] == {} for x in (await popular.listing())["items"])       # no key yet
+        with pytest.raises(ConnectorError):
+            await popular.scores.save_key("wrong")
+        assert not popular.scores.key
+        await popular.scores.save_key("mine")
+        await popular.score(now=True)
+        scores = {x["ref"]: x["scores"] for x in (await popular.listing())["items"]}
+        assert scores["tmdb:1"] == {"imdb": 7.8, "rt": 91} and scores["tvdb:101"] == {"imdb": 7.8}          # a 0 is no score
+        assert scores["tmdb:2"] == {}
+        assert "/tvdb/show/101/" in web.scored
+        asked = len(web.scored)
+        await popular.score()
+        assert len(web.scored) == asked                 # not again the same day, also not for what has none
+        await popular.scores.save_key("")
+        assert all(x["scores"] == {} for x in (await popular.listing())["items"]) and not popular.scores.kept()
+    asyncio.run(go())
+
+
+def test_scores_when_the_day_is_used_up(tmp_path):
+    popular, web, mine = make(tmp_path)
+    web.limit = 2
+
+    async def go():
+        await popular.renew()
+        await popular.scores.save_key("mine")
+        await popular.score()
+        assert len(popular.scores.kept()) == 2           # what came in is kept
+        web.limit = 1000
+        await popular.score()
+        assert len(web.scored) == 2                      # and it waits a while
+        popular.scores_wait = 0
+        await popular.score()
+        assert len(popular.scores.kept()) == len(web.scored) > 2
     asyncio.run(go())
