@@ -60,10 +60,10 @@ class Scores:
 
     @staticmethod
     def read(body: dict | None) -> dict:
-        """IMDb is out of 10, the Tomatometer out of 100. A title without one has nothing or a 0."""
+        """IMDb is out of 10, the critics (the Tomatometer) and the audience of Rotten Tomatoes out of 100. A title without one has nothing or a 0."""
         found = {}
         for x in (body or {}).get("ratings") or []:
-            name = {"imdb": "imdb", "tomatoes": "rt"}.get(x.get("source")) if isinstance(x, dict) else None
+            name = {"imdb": "imdb", "tomatoes": "rt", "popcorn": "audience", "tomatoesaudience": "audience"}.get(x.get("source")) if isinstance(x, dict) else None
             value = x.get("value") if name else None
             if isinstance(value, (int, float)) and 0 < value <= (10 if name == "imdb" else 100):
                 found[name] = round(value, 1) if name == "imdb" else round(value)
@@ -74,7 +74,7 @@ class Scores:
 
     def of(self, ref: str, kept: dict | None = None) -> dict:
         x = (self.kept() if kept is None else kept).get(ref) or {}
-        return {k: x[k] for k in ("imdb", "rt") if k in x}
+        return {k: x[k] for k in ("imdb", "rt", "audience") if k in x}
 
     async def fill(self, refs: list[str]) -> None:
         """Asks for what isn't known yet, or is a day old. When MDBList stops answering, what came in before it is kept."""
