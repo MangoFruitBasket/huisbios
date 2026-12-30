@@ -22,6 +22,7 @@ from .films import choose as film_choose
 from .films.engine import FIRST
 from .hub import KINDS, Hub, outcome
 from .players import Players
+from .popular import Popular
 from .push import Push, private
 from .requests import Requests
 from .series import hints
@@ -36,7 +37,7 @@ from .torrent.browse import CATEGORIES, Browser
 from .torrent.routine import Routine
 from .torrent.vpn import Pia, Vpn, parse_config
 from .usenet.client import Usenet
-from .web import NAME, Door, base_app
+from .web import NAME, Door, Ref, base_app
 from .week import WeekLink
 
 Kind = Literal["series", "film"]
@@ -358,7 +359,7 @@ def clean_url(url: str) -> str:
     return url
 
 
-def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser, usenet: Usenet, home: HomeAddress, push: Push, players: Players, subtitles: Subtitles, routine: Routine, week: WeekLink, stats: Stats):
+def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser, usenet: Usenet, home: HomeAddress, push: Push, players: Players, subtitles: Subtitles, routine: Routine, week: WeekLink, stats: Stats, popular: Popular):
     testing = asyncio.Lock()
     app = base_app("owner")
     door = Door(store, "owner", days=30)
@@ -442,6 +443,19 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     @app.get("/api/search", dependencies=[me])
     async def search(q: str):
         return await hub.search(q[:100])
+
+    @app.get("/api/popular", dependencies=[me])
+    async def popular_titles():
+        """For the search screen before anything is typed."""
+        return await popular.listing()
+
+    @app.get("/api/title/{ref}", dependencies=[me])
+    async def more_about(ref: Ref):
+        """One title with its episodes, also when it isn't in the library."""
+        t = await hub.about("series" if ref.startswith("tvdb") else "film", ref)
+        if not t:
+            raise HTTPException(404, "This title can't be found.")
+        return t
 
     @app.get("/api/options/{kind}", dependencies=[me])
     async def options(kind: Kind):
