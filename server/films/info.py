@@ -122,6 +122,19 @@ class Films:
                       "names": list(dict.fromkeys(n.strip() for n in names if n and n.strip())), "years": sorted(y for y in years if not out["year"] or abs(y - out["year"]) <= 1),
                       "collection": part.get("id"), "collection_title": part.get("name") or ""}
 
+    async def trailer(self, ref: str) -> str | None:
+        """A trailer on YouTube, as TMDB lists it. Series are known here by TheTVDB's number, which TMDB can look up."""
+        source, number = ref.split(":")
+        kind = "movie"
+        if source == "tvdb":
+            found = await self.ask(f"/find/{number}", external_source="tvdb_id") or {}
+            kind, number = "tv", next((x["id"] for x in found.get("tv_results") or []), None)
+        videos = number and await self.ask(f"/{kind}/{number}/videos") or {}
+        rows = [v for v in videos.get("results") or [] if v.get("site") == "YouTube" and v.get("type") in ("Trailer", "Teaser") and re.fullmatch(r"[\w-]{5,20}", v.get("key") or "")]
+        # a trailer before a teaser, the maker's own before others, and of a series the newest season
+        best = max(rows, key=lambda v: (v["type"] == "Trailer", bool(v.get("official")), v.get("published_at") or ""), default=None)
+        return f"https://www.youtube.com/watch?v={best['key']}" if best else None
+
     async def collection(self, id: int) -> dict | None:
         c = await self.ask(f"/collection/{id}")
         if not c:
