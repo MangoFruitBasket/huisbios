@@ -436,3 +436,90 @@ def test_waiting_to_share(manual):
         manual.add(c, name, "film")
     states = lambda: sorted(c.describe(t)["state"] for t in c.session.get_torrents())
     manual.until(c, lambda: states() == ["seeding", "waiting to share", "waiting to share"], 30)
+
+
+class Tunnel:
+    """boot.py and the torrent client, without a real tunnel. deaf is how many questions get no useful answer."""
+
+    def __init__(self, folder: Path, monkeypatch):
+        (folder / "agent").mkdir()
+        monkeypatch.setattr(vpn, "RUN", folder)
+        monkeypatch.setattr(vpn, "MY_IP", "")
+        monkeypatch.setenv("TORRENTS", "on")
+        self.folder, self.orders, self.deaf, self.there, self.late = folder, [], 0, False, 0.0
+        self.noted = []
+        monkeypatch.setattr(vpn, "note", lambda what, **facts: self.noted.append((what, facts.get("state"))))
+
+    async def boot(self, r, w):
+        do = json.loads(await r.readline())["do"]
+        self.orders.append(do)
+        if do == "up":
+            await self.sleep(self.late)
+        self.there = do == "up" or self.there and do != "down"
+        self.deaf -= (deaf := do == "status" and self.deaf > 0)
+        w.write(json.dumps({"ok": False, "error": "Not understood."} if deaf else {"ok": True, "up": self.there}).encode() + b"\n")
+        w.close()
+
+    async def agent(self, r, w):
+        await r.readuntil(b"\r\n\r\n")
+        w.write(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}")
+        w.close()
+
+    async def start(self):
+        self.sleep = asyncio.sleep
+        await asyncio.start_unix_server(self.boot, str(self.folder / "boot.sock"))
+        await asyncio.start_unix_server(self.agent, str(self.folder / "agent/agent.sock"))
+        store = type("S", (), {"get": lambda s, k, d=None: {"on": True, "provider": "wireguard", "tunnel": {"endpoint": "127.0.0.1"}} if k == "vpn" else d})()
+        v = vpn.Vpn(store)
+        return v, asyncio.create_task(v.keep())
+
+    async def until(self, what):
+        for _ in range(400):
+            if what():
+                return
+            await self.sleep(.02)
+        raise AssertionError((self.orders, self.noted))
+
+
+def test_a_late_answer_is_not_a_lost_vpn(tmp_path, monkeypatch):
+    t = Tunnel(tmp_path, monkeypatch)
+
+    async def go():
+        v, keep = await t.start()
+        await t.until(lambda: v.state == "on")
+        real = asyncio.sleep
+        monkeypatch.setattr(asyncio, "sleep", lambda s, *a: real(min(s, .01)))
+        t.deaf = vpn.ASKS - 1
+        v.wake.set()
+        await t.until(lambda: not t.deaf and t.orders[-1] == "status")
+        await real(.1)
+        assert v.state == "on" and "down" not in t.orders and t.orders.count("up") == 1
+        t.deaf = vpn.ASKS               # really no answer any more
+        v.wake.set()
+        await t.until(lambda: "down" in t.orders)
+        await t.until(lambda: ("vpn", "waiting") in t.noted)
+        v.wake.set()
+        await t.until(lambda: v.state == "on")
+        t.there = False                 # and a tunnel that is gone is noticed at once
+        v.wake.set()
+        await t.until(lambda: t.orders.count("up") == 3 and v.state == "on")
+        assert [s for w, s in t.noted if w == "vpn"] == ["connecting", "on", "waiting", "connecting", "on", "waiting", "connecting", "on"]
+        keep.cancel()
+    asyncio.run(go())
+
+
+def test_a_search_waits_for_the_vpn(tmp_path, monkeypatch):
+    t = Tunnel(tmp_path, monkeypatch)
+    t.late = .5
+
+    async def go():
+        v, keep = await t.start()
+        with pytest.raises(ConnectorError, match="torrent client is off"):          # the page with torrents doesn't wait
+            await v.ask("GET", "/status")
+        assert await v.ask_outside("POST", "/fetch", json={}) == {} and v.state == "on"
+        keep.cancel()
+        v.now("waiting", "The VPN server did not answer.")
+        v.away -= vpn.PATIENCE          # it has been away for long
+        with pytest.raises(ConnectorError, match="this site can't be asked"):
+            await asyncio.wait_for(v.ask_outside("POST", "/fetch", json={}), 1)
+    asyncio.run(go())

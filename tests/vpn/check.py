@@ -90,7 +90,7 @@ def check(side: Side):
     step("own downloads in Manual downloads, the others in Movie and TV Downloads")
     no_leaks("during a normal download")
 
-    web.put("/api/torrents/settings", json={"down_kb": 1000, "up_kb": 0, "ratio": 1, "active": 5}).raise_for_status()
+    web.put("/api/torrents/settings", json={"down_kb": 1000, "up_kb": 0, "ratio": 1, "active": 5, "sharing": 50}).raise_for_status()
     web.post("/api/torrents", json={"ticket": find("large")["ticket"]}).raise_for_status()
     until("large started", lambda: rows().get("large.bin", {}).get("done", 0) > 2_000_000, 60)
     side.cut()
@@ -113,7 +113,7 @@ def check(side: Side):
     time.sleep(2)
     no_leaks("when the tunnel is torn away during a download")
     until("reconnected", lambda: web.get("/api/vpn").json()["state"] == "on" and rows().get("large.bin"), 60)
-    web.put("/api/torrents/settings", json={"down_kb": 0, "up_kb": 0, "ratio": 1, "active": 5}).raise_for_status()
+    web.put("/api/torrents/settings", json={"down_kb": 0, "up_kb": 0, "ratio": 1, "active": 5, "sharing": 50}).raise_for_status()
     until("large file", lambda: rows().get("large.bin", {}).get("done") == SIZES["large"], 240)
     done("large")
     step("finished and intact")

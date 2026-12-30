@@ -19,6 +19,7 @@ from pathlib import Path
 import httpx
 
 from ..connectors import ConnectorError
+from ..diary import note
 from ..store import Store
 
 RUN = Path(os.environ.get("BOOT_DIR", "/tmp/huisbios"))
@@ -27,6 +28,8 @@ PIA_LIST = "https://serverlist.piaservers.net/vpninfo/servers/v6"
 PIA_TOKEN = "https://www.privateinternetaccess.com/api/client/v2/token"
 MY_IP = os.environ.get("IP_CHECK", "https://api.ipify.org")      # empty: don't compare addresses
 RETRY = (5, 15, 30, 60, 120, 300)
+ASKS = 5                # times that boot.py is asked whether the tunnel is up, before no answer counts as no tunnel
+PATIENCE = 45           # seconds that a search waits for the VPN after a start or a drop
 
 
 async def wg(command: str, stdin: str = "") -> str:
@@ -119,6 +122,7 @@ class Vpn:
         self.store = store
         self.mode = os.environ.get("TORRENTS", "compose")        # "on" when boot.py is in charge
         self.state, self.message = "off", ""
+        self.since = self.away = time.monotonic()               # when the state last changed, and since when there is no VPN
         self.seen: dict = {}
         self.wake = asyncio.Event()
         self.turn = asyncio.Lock()
@@ -147,6 +151,17 @@ class Vpn:
             raise ConnectorError("Set up the VPN first.")
         await self.save(c | {"on": on})
 
+    def now(self, state: str, message: str | None = None) -> None:
+        """Every change goes in the log, so that a short drop can be found afterwards."""
+        self.message = self.message if message is None else message
+        if state == self.state:
+            return
+        at = time.monotonic()
+        note("vpn", state=state, before=self.state, seconds=round(at - self.since, 1), **({"why": message} if message else {}))
+        if self.state == "on":
+            self.away = at
+        self.state, self.since = state, at
+
     # talking to boot.py and to the client
     async def boot(self, **order) -> dict:
         try:
@@ -158,10 +173,32 @@ class Vpn:
             finally:
                 w.close()
         except (OSError, ValueError, TimeoutError):
-            raise ConnectorError("The VPN part of Huisbios doesn't answer. Restart the container.") from None
+            raise ConnectorError("The VPN part of Thuisbios doesn't answer. Restart the container.") from None
         if not answer["ok"]:
             raise ConnectorError(answer["error"])
         return answer
+
+    async def up(self) -> bool:
+        """No answer in time says that this app was too busy to hear it, not that the tunnel is gone. Asking again is safe:
+        boot.py watches the tunnel by itself, and its rules let nothing out without it."""
+        end = time.monotonic() + 60
+        for left in range(ASKS - 1, -1, -1):
+            try:
+                return (await self.boot(do="status"))["up"]
+            except ConnectorError as e:
+                note("vpn: no answer from boot", error=str(e), asks_left=left)
+                if not left or time.monotonic() > end:
+                    raise
+            await asyncio.sleep(1)
+
+    async def ask_outside(self, method: str, path: str, **kw):
+        """For what goes to a site through the VPN. After a start or a short drop the VPN is there again within seconds,
+        so this waits for it. Not when it has been away for longer: then waiting doesn't help."""
+        while self.mode == "on" and self.state != "on" and self.config().get("on") and time.monotonic() - self.away < PATIENCE:
+            await asyncio.sleep(.2)
+        if self.state != "on":
+            raise ConnectorError("The VPN is not connected, so this site can't be asked.")
+        return await self.ask(method, path, **kw)
 
     async def ask(self, method: str, path: str, **kw):
         if self.state != "on":
@@ -179,7 +216,8 @@ class Vpn:
     # connection
     async def connect(self, attempt: int) -> None:
         c = self.config()
-        self.state, self.seen, self.port_order = "connecting", {}, {}
+        self.now("connecting")
+        self.seen, self.port_order = {}, {}
         if c["provider"] == "pia":
             tunnel, port = await Pia(c["username"], c["password"]).tunnel(c["region"], attempt)
         else:
@@ -198,7 +236,7 @@ class Vpn:
                 await asyncio.sleep(.1)
         else:
             raise ConnectorError("The torrent client did not start. See the container's log.")
-        self.state, self.message = "on", ""
+        self.now("on", "")
         self.seen = {"since": time.time(), "address": None, "own": None, "port": None, "port_error": ""}
         self.port_order, self.port_due = port, 0
         if c["provider"] == "wireguard" and c.get("keep_port"):
@@ -206,7 +244,8 @@ class Vpn:
         asyncio.create_task(self.compare())
 
     async def disconnect(self) -> None:
-        self.state, self.seen, self.port_order = "off", {}, {}
+        self.now("off")
+        self.seen, self.port_order = {}, {}
         if self.mode == "on":
             try:
                 await self.boot(do="down")
@@ -261,16 +300,18 @@ class Vpn:
             async with self.turn:
                 try:
                     if not self.config().get("on"):
-                        self.state, fails = "off", 0
+                        self.now("off")
+                        fails = 0
                     elif self.state != "on":
                         await self.connect(fails)
                         fails = 0
-                    elif not (await self.boot(do="status"))["up"]:
-                        self.state, self.message, wait = "waiting", "The connection was lost.", .1
+                    elif not await self.up():
+                        self.now("waiting", "The connection was lost.")
+                        wait = .1
                     elif self.port_order and time.monotonic() > self.port_due:
                         await self.renew_port()
                 except ConnectorError as e:
-                    self.state, self.message = "waiting", str(e)
+                    self.now("waiting", str(e))
                     wait = RETRY[min(fails, len(RETRY) - 1)]
                     fails += 1
                     try:
@@ -279,7 +320,9 @@ class Vpn:
                         pass
                 except Exception as e:      # this loop must never end
                     print("VPN manager:", repr(e), flush=True)
-                    self.state, self.message, wait = "waiting", "Something unexpected went wrong. See the container's log.", 30
+                    self.now("waiting", "Something unexpected went wrong. See the container's log.")
+                    note.failed("vpn, unexpected", e)
+                    wait = 30
             try:
                 await asyncio.wait_for(self.wake.wait(), wait)
                 fails = 0

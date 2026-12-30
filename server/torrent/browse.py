@@ -191,7 +191,7 @@ class Browser:
             if url.startswith("magnet:"):
                 return {"magnet": url}
             if vpn and not at_home(url):
-                return await self.vpn.ask("POST", "/fetch", json={"url": url, "headers": headers or {}})
+                return await self.vpn.ask_outside("POST", "/fetch", json={"url": url, "headers": headers or {}})
             try:
                 async with httpx.AsyncClient(timeout=60, trust_env=False, headers={"user-agent": "Mozilla/5.0 Huisbios"} | (headers or {})) as web:
                     async with web.stream("GET", url) as r:

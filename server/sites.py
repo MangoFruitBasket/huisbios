@@ -40,7 +40,9 @@ OPTIONAL = {"imdb", "imdbid", "tmdbid", "rageid", "tvdbid", "tvmazeid", "traktid
 TRACKERS = "".join("&tr=" + quote(t, safe="") for t in ("udp://tracker.opentrackr.org:1337/announce", "udp://open.demonii.com:1337/announce", "udp://open.stealth.si:80/announce",
                                                         "udp://tracker.torrent.eu.org:451/announce", "udp://exodus.desync.com:6969/announce", "udp://explodie.org:6969/announce"))
 BLOCKED = "This site only lets people in, not programs, so Thuisbios can't read it."
-HUMAN = (b"/cdn-cgi/challenge-platform", b"cf-turnstile", b"g-recaptcha", b"h-captcha", b"ddos-guard/js-challenge")
+# Only what is on the page that asks whether you are human. Cloudflare also puts a script from /cdn-cgi/challenge-platform in
+# every normal page: with that in this list, each search that found nothing looked like a site that keeps programs out.
+HUMAN = (b"_cf_chl_opt", b"/orchestrate/", b"cf-turnstile", b"g-recaptcha", b"h-captcha", b"ddos-guard/js-challenge")
 warnings.filterwarnings("ignore", module="bs4")
 
 

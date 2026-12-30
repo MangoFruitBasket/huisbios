@@ -77,10 +77,17 @@ def test_reads_an_api(w):
 
 
 def test_a_site_that_keeps_programs_out(w):
-    for answer in (b'<html><script src="/cdn-cgi/challenge-platform/x.js"></script></html>', ConnectorError("The indexer answered with error 503."), ConnectorError("The indexer rejected the login or API key.")):
+    for answer in (b'<html><title>Just a moment...</title><script>window._cf_chl_opt={cType:"managed"};a.src="/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1"</script></html>', ConnectorError("The indexer answered with error 503."), ConnectorError("The indexer rejected the login or API key.")):
         w.answer = answer
         with pytest.raises(ConnectorError, match="only lets people in"):
             go(w)
+
+
+def test_nothing_found_is_not_keeping_programs_out(w):
+    """Cloudflare puts these scripts in normal pages too."""
+    for script in ("scripts/jsd/main.js", "h/g/scripts/jsd/0a1b/main.js"):
+        w.answer = f'<html><p>No torrents</p><script>window.__CF$cv$params={{r:"1"}};a.src="/cdn-cgi/challenge-platform/{script}"</script></html>'.encode()
+        assert go(w) == []
 
 
 def test_only_public_sites_from_the_list():
