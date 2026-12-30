@@ -1034,6 +1034,16 @@ def test_speech_matching_tries_every_shift():
     assert not speech.match(english, heard[:5], end)[1]["sure"]
 
 
+def test_speech_that_starts_after_the_line_shows():
+    """As on a real film: every line comes half a second before anybody speaks and ends with the speech. The lines are not
+    moved the whole half second, and a repair that lands at half a second isn't called wrong over a rounding error."""
+    english = align.invented(5)[0]
+    heard = [(a + .5, b) for a, b in english if b - a > .8]
+    moved, about = speech.match(english, heard, english[-1][1] + 60)
+    assert about["sure"] and all(.2 <= c - a <= .3 for (a, _), (c, _) in zip(english, moved)), about
+    assert all(x["passed"] for x in speech.trial(english, heard, english[-1][1] + 60, []))
+
+
 def test_when_somebody_speaks():
     step = speech.CHUNK / speech.RATE
     chances = [0] * 10 + [.9] * 20 + [.4] * 3 + [.9] * 5 + [0] * 10 + [.9] * 2 + [0] * 10

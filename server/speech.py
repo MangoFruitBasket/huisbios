@@ -28,6 +28,7 @@ MODEL = Path(__file__).with_name("silero_vad.onnx")
 # Speech is found less exactly than lines of a subtitle, above all under loud sound, so it has a matching of its own.
 STEP = .1                   # seconds in which the sound and the shifts are counted
 FAR, NEAR = 120, .4         # seconds that a subtitle can be off, and what still counts as the same moment
+LINGER = 1.0                # how far the end of a line can be from the end of what is said
 ONSET = .5                  # what speech starting with the line is worth, against speech during all of it
 JUMP, AROUND = 12, (6, 18)  # how many lines a new shift halfway has to explain better; the two others have to agree
 # Fit is how much more somebody speaks during a line than usual, with the starts: 0 is chance. Invented films gave the
@@ -259,8 +260,10 @@ def _fit(lines: align.Lines, speech: Pieces, length: float, jumps: tuple[float, 
 
 
 def _moved(lines: align.Lines, speech: Pieces, speed: float, path: list[float]) -> align.Lines:
-    """The lines with their shifts, each stretch with one shift set exactly where speech starts."""
-    starts = [a for a, _ in speech]
+    """The lines with their shifts, each stretch with one shift set exactly: halfway between where the starts of the lines
+    meet the starts of speech and where their ends meet its ends. A subtitle can show up before anybody speaks, or stay
+    after: on one film every line came half a second early and ended with the speech."""
+    starts, ends = [a for a, _ in speech], [b for _, b in speech]
     out, i = [], 0
     while i < len(lines):
         j = next((j for j in range(i, len(lines)) if path[j] != path[i]), len(lines))
@@ -268,6 +271,8 @@ def _moved(lines: align.Lines, speech: Pieces, speed: float, path: list[float]) 
         for _ in range(3):
             near = [g for a, _ in lines[i:j] if abs(g := align._gap(starts, a * speed + shift)) < NEAR]
             shift += median(near) if near else 0
+        late = [g for _, b in lines[i:j] if abs(g := align._gap(ends, b * speed + shift)) < LINGER]
+        shift += median(late) / 2 if late else 0
         out += [(a * speed + shift, b * speed + shift) for a, b in lines[i:j]]
         i = j
     return out
@@ -295,7 +300,7 @@ def trial(lines: align.Lines, speech: Pieces, length: float, others: list[tuple[
         kept = [(was, now) for was, now in zip(lines, broken) if now]
         moved, about = match([now for _, now in kept], speech, length)
         off = sorted(abs(x[0] - was[0]) for (was, _), x in zip(kept, moved))
-        good = round(100 * sum(x <= .5 for x in off) / len(off))
+        good = round(100 * sum(round(x, 2) <= .5 for x in off) / len(off))         # half a second and a rounding error is half a second
         return {"what": what, "kind": "own", "good": good, "off": round(median(off), 2), "passed": about["sure"] and good >= 90} | about
     out = [row(name, damage(lines)) for name, damage in align.DAMAGE.items()]
     end = max(b for _, b in lines)
