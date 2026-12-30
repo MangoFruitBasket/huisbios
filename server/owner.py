@@ -468,6 +468,10 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
             task.add_done_callback(asked.discard)
         return {"key": bool(popular.scores.key)}
 
+    @app.get("/api/trailer/{ref}", dependencies=[me])
+    async def trailer(ref: Ref):
+        return {"url": await popular.films.trailer(ref) if popular.films.key else None}
+
     @app.get("/api/title/{ref}", dependencies=[me])
     async def more_about(ref: Ref):
         """One title with its episodes, also when it isn't in the library."""

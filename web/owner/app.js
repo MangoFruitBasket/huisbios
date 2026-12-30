@@ -175,18 +175,18 @@ function suggested({ items, errors, key, made }) {
 function scoresKey(s) {
   const key = h("input", { type: "password", autocomplete: "off", placeholder: s.key ? T("Saved") : "" }), save = h("button.main", {}, T("Save"));
   const put = async (value, text) => { save.disabled = true; try { await api("PUT", "scores", { key: value }); toast(text); show(true); } catch (e) { lost(e); } finally { save.disabled = false; } };
-  return h("section", {}, h("h2", {}, T("IMDb and Rotten Tomatoes scores")),
+  return h("section", {}, h("h2", {}, T("IMDb, Metacritic and Rotten Tomatoes scores")),
     h("p.dim", {}, T("The popular titles in the search show their scores when MDBList is connected. A key is free: make an account there, then copy the key under Preferences, API. "), h("a", { href: "https://mdblist.com/preferences/#api", target: "_blank", rel: "noreferrer" }, T("Open MDBList"))),
     h("form.row.filters", { onsubmit: e => { e.preventDefault(); if (key.value.trim()) put(key.value.trim(), T("Key works and is saved.")); } }, h("label", {}, T("API key"), key), save,
       s.key && h("button", { type: "button", onclick: () => put("", T("The scores are switched off.")) }, T("Disconnect")), h("span", { class: s.key ? "good" : "dim" }, s.key ? T("Connected") : T("Not connected"))));
 }
-// The grades of IMDb and Rotten Tomatoes, each with its mark. From 60 percent Rotten Tomatoes calls it fresh, and the popcorn stands up.
+// The grades of IMDb, Metacritic and Rotten Tomatoes, each with its mark. Metacritic is green from 61 and red below 40. From 60 percent Rotten Tomatoes calls it fresh, and the popcorn stands up.
 const mark = (name, text) => h("img", { src: `/app/${name}.svg`, alt: text, title: text });
 const score = (icon, value) => h("span.score", {}, icon, value);
 function grades({ scores }) {
-  const { imdb, rt, audience } = scores ?? {};
-  if (!imdb && !rt && !audience) return [];
+  const { imdb, meta, rt, audience } = scores ?? {};
   return [imdb && score(h("span.imdb", {}, "IMDb"), imdb.toLocaleString(locale, { minimumFractionDigits: 1 })),
+    meta && score(h("span.meta", { class: meta >= 61 ? "high" : meta >= 40 ? "mixed" : "low", role: "img", "aria-label": "Metacritic", title: "Metacritic" }, "M"), String(meta)),
     rt && score(mark(rt >= 60 ? "fresh" : "rotten", rt >= 60 ? T("Critics: fresh") : T("Critics: rotten")), `${rt}%`),
     audience && score(mark(audience >= 60 ? "popcorn" : "spilled", audience >= 60 ? T("Audience: liked it") : T("Audience: didn't like it")), `${audience}%`)].filter(Boolean);
 }
@@ -199,9 +199,11 @@ function scored(box, t) {
 // More about a title that isn't in the library yet. What the list already knows shows right away, the rest follows.
 async function about(t) {
   const more = h("div.stack", {}, h("p.dim", { role: "status" }, T("Loading")));
-  const go = h("button.main", { onclick: () => { d.close(); add(t); } }, T("Add"));
+  const go = h("button.main", { onclick: () => { d.close(); add(t); } }, T("Add")), watch = h("div");
   const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.kind === "film" ? T("Film") : T("Series|one"), t.year].filter(Boolean).join(", ")), grades(t).length ? h("p.small.scores.inline", {}, grades(t)) : t.rating && h("p.small.dim", {}, T`Rated ${t.rating.toLocaleString(locale)} out of 10 on TMDB`))),
-    h("p", {}, t.overview), h(".row", {}, go, h("button", { onclick: () => d.close() }, T("Close"))), more));
+    h("p", {}, t.overview), watch, h(".row", {}, go, h("button", { onclick: () => d.close() }, T("Close"))), more));
+  // the trailer is looked up on its own: without one, or without TMDB, the rest is all there
+  api("GET", "trailer/" + encodeURIComponent(t.ref)).then(({ url }) => url && watch.append(h("a.button.watch", { href: url, target: "_blank", rel: "noreferrer" }, "▶ " + T("Watch trailer"))), () => {});
   try {
     const full = await api("GET", "title/" + encodeURIComponent(t.ref));
     if (full.app) go.replaceWith(h("p.note", {}, already(full)));

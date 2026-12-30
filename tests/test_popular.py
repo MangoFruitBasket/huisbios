@@ -41,7 +41,7 @@ class Web:
             self.scored.append(path)
             if path == "/tmdb/movie/2/":
                 return httpx.Response(404, json={})
-            return httpx.Response(200, json={"ratings": [{"source": "imdb", "value": 7.84}, {"source": "tomatoes", "value": 0 if "show" in path else 91}, {"source": "popcorn", "value": 45}, {"source": "trakt", "value": 80}]})
+            return httpx.Response(200, json={"ratings": [{"source": "imdb", "value": 7.84}, {"source": "tomatoes", "value": 0 if "show" in path else 91}, {"source": "popcorn", "value": 45}, {"source": "metacritic", "value": 66}, {"source": "trakt", "value": 80}]})
         if "tvmaze" in r.url.host:
             if self.maze_down:
                 raise httpx.ConnectError("down")
@@ -50,6 +50,13 @@ class Web:
         if self.down:
             raise httpx.ConnectError("down")
         path = path.removeprefix("/3")
+        if path.startswith("/find/"):
+            assert r.url.params["external_source"] == "tvdb_id"
+            return httpx.Response(200, json={"tv_results": [{"id": 1}] if path == "/find/101" else []})
+        if path.endswith("/videos"):
+            v = lambda key, type="Trailer", official=True, when="2025", site="YouTube": {"key": key, "type": type, "official": official, "published_at": when, "site": site}
+            rows = [v("teaser1", "Teaser", when="2027"), v("fanmade1", official=False, when="2027"), v("season1", when="2025"), v("season2", when="2026"), v("vimeo1", site="Vimeo", when="2028"), v("bad key?", when="2028"), v("clip1", "Clip")]
+            return httpx.Response(200, json={"results": [] if path == "/movie/3/videos" else rows})
         if path.startswith("/trending/"):
             rows = self.films if "movie" in path else self.series
             return httpx.Response(200, json={"results": rows if r.url.params["page"] == "1" else rows[:1]})         # a title can be on two pages
@@ -165,7 +172,7 @@ def test_scores_once_a_day_with_your_own_key(tmp_path):
         await popular.scores.save_key("mine")
         await popular.score(now=True)
         scores = {x["ref"]: x["scores"] for x in (await popular.listing())["items"]}
-        assert scores["tmdb:1"] == {"imdb": 7.8, "rt": 91, "audience": 45} and scores["tvdb:101"] == {"imdb": 7.8, "audience": 45}          # a 0 is no score
+        assert scores["tmdb:1"] == {"imdb": 7.8, "meta": 66, "rt": 91, "audience": 45} and scores["tvdb:101"] == {"imdb": 7.8, "meta": 66, "audience": 45}          # a 0 is no score
         assert scores["tmdb:2"] == {}
         assert "/tvdb/show/101/" in web.scored
         asked = len(web.scored)
@@ -191,4 +198,15 @@ def test_scores_when_the_day_is_used_up(tmp_path):
         popular.scores_wait = 0
         await popular.score()
         assert len(popular.scores.kept()) == len(web.scored) > 2
+    asyncio.run(go())
+
+
+def test_trailer_of_a_film_and_a_series(tmp_path):
+    popular, web, mine = make(tmp_path)
+
+    async def go():
+        for ref in ("tmdb:1", "tvdb:101"):
+            assert await popular.films.trailer(ref) == "https://www.youtube.com/watch?v=season2"
+        assert await popular.films.trailer("tmdb:3") is None           # none listed
+        assert await popular.films.trailer("tvdb:999") is None         # a series TMDB doesn't know
     asyncio.run(go())
