@@ -138,6 +138,10 @@ class BuiltinFilms(Library):
         """Days after the cinema release before a film without another date is looked for."""
         return self.store.get("film_wait", choose.WAIT)
 
+    def bluray_first(self) -> bool:
+        """At the same resolution: does Bluray beat WEB even without subtitles? By itself subtitles decide first."""
+        return bool(self.store.get("film_bluray_first", False))
+
     def order(self) -> list[str]:
         kept = self.store.get("film_order", choose.ORDER)
         return kept if sorted(kept) == sorted(choose.ORDER) else choose.ORDER
@@ -537,7 +541,7 @@ class BuiltinFilms(Library):
     def judge(self, row: dict, every: list[dict], target: dict | None = None, by_hand: bool = False) -> choose.Choice:
         hit = choose.match(row, every)
         f, tail = hit or (target, None)
-        return choose.judge(row, f, tail, blocked=self.blocked, busy=bool(f) and self.busy(f), wanted_only=not by_hand, order=self.order(), largest=self.largest())
+        return choose.judge(row, f, tail, blocked=self.blocked, busy=bool(f) and self.busy(f), wanted_only=not by_hand, order=self.order(), largest=self.largest(), bluray_first=self.bluray_first())
 
     blocked = BuiltinSeries.blocked             # one list: a release is of a film or of a series
     refuse = BuiltinSeries.refuse
@@ -649,7 +653,7 @@ class BuiltinFilms(Library):
         if state != "trial":
             event = record(self.store, "grab", "film", f["title"], size=c.row["size"], source=c.row.get("source"), protocol=c.row["protocol"], release=c.row["title"])
             try:
-                why = picked.of_film(c, among or [c], self.order(), "hand" if by_hand else HOW.get())
+                why = picked.of_film(c, among or [c], self.order(), "hand" if by_hand else HOW.get(), self.bluray_first())
                 keep_why(self.store, event, why | {"errors": [str(e)[:300] for e in errors[:5]]})
             except Exception as e:          # it is being downloaded, and that is what counts
                 note.failed("films: why it was chosen", e)

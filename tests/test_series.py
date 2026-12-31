@@ -1276,6 +1276,27 @@ async def test_why_episodes_of_a_season(w):
 
 
 @run
+async def test_a_season_apart_for_subtitles_also_from_bluray_to_web(w):
+    """Separate WEB episodes with Dutch subtitles go before a Bluray season without, unless Bluray goes first. A better source alone takes nothing apart."""
+    id = await add(w, 1001, "future")
+    name = "Lighthouse.North.S02"
+    disc, streamed = row(f"{name}.1080p.BluRay.x264-A", 14000), row(f"{name}.1080p.WEB-DL-B", 14000)
+    episode = lambda tag, **kw: [row(f"{name}E{n:02}.1080p.{tag}-E", 1800, **kw) for n in range(1, 9)]
+
+    async def picks(*rows):
+        async def find(source, query, category, protocol):
+            last = query.split()[-1].lower() if query else ""
+            return [r for r in rows if r["protocol"] == protocol and (not last or f".{last}." in r["title"].lower())], []
+        w.browser.find = find
+        return {(x["title"], "all" if x["all"] else tuple(x["episodes"])) for x in (await w.e.would_pick(id, 2))["picks"]}
+    apart = {(x["title"], (n,)) for n, x in enumerate(episode("WEB-DL", subs=["Dutch", "English"]), 1)}
+    assert await picks(disc, *episode("WEB-DL", subs=["Dutch", "English"])) == apart
+    assert await picks(streamed, *episode("BluRay")) == {(streamed["title"], "all")}
+    w.store.put("series_bluray_first", True)
+    assert await picks(disc, *episode("WEB-DL", subs=["Dutch", "English"])) == {(disc["title"], "all")}
+
+
+@run
 async def test_why_a_season_in_one_piece(w):
     id = await add(w, 1001, "future")
     english, plain = row("Lighthouse.North.S02.1080p.WEB-DL-C", 14000, subs=["English"]), row("Lighthouse.North.S02.1080p.WEB-DL-B", 14000)
@@ -1332,7 +1353,11 @@ async def test_dutch_subtitles_are_not_lost(w):
     assert judged(w, proper).ok and judged(w, better, size=5000).ok
     e = w.store.one("SELECT id, file FROM episodes WHERE file IS NOT NULL")
     w.store.run("UPDATE episodes SET file=? WHERE id=?", json.dumps(json.loads(e["file"]) | {"subs": ["en", "nl"]}), e["id"])
-    assert "Dutch" in judged(w, proper).why[0] and judged(w, proper, subs=["Dutch"]).ok and judged(w, better, size=5000).ok
+    assert "Dutch" in judged(w, proper).why[0] and judged(w, proper, subs=["Dutch"]).ok
+    # Bluray instead of WEB of the same resolution is no reason to lose them, unless Bluray goes first
+    assert "Dutch" in judged(w, better, size=5000).why[0] and judged(w, better, size=5000, subs=["Dutch"]).ok
+    w.store.put("series_bluray_first", True)
+    assert judged(w, better, size=5000).ok
     w.store.put("series_order", ["dutch", *(k for k in choose.ORDER if k != "dutch")])
     assert "Dutch" in judged(w, better, size=5000).why[0] and judged(w, better, size=5000, subs=["Dutch"]).ok
     # what a file holds is written down when it is filed

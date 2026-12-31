@@ -302,6 +302,7 @@ class FilmSetup(BaseModel):
     mode: Literal["off", "trial", "on"] | None = None
     profile: Literal[*film_choose.PROFILES] | None = None
     order: list[Literal[*film_choose.ORDER]] | None = Field(None, min_length=len(film_choose.ORDER), max_length=len(film_choose.ORDER))
+    bluray_first: bool | None = None
     wait: int | None = Field(None, ge=1, le=730)         # days after the cinema release
     sizes: dict[Literal[*film_choose.LARGEST], Annotated[float, Field(ge=.2, le=200)]] | None = None         # GB per hour
     tmdb_key: str | None = Field(None, min_length=20, max_length=500, pattern=r"^[A-Za-z0-9._-]+$")
@@ -355,6 +356,7 @@ class SeriesSetup(BaseModel):
     mode: Literal["off", "trial", "on"] | None = None
     profile: int | None = Field(None, ge=1, le=6)
     order: list[Literal[*ORDER]] | None = Field(None, min_length=len(ORDER), max_length=len(ORDER))
+    bluray_first: bool | None = None
 
 
 def clean_url(url: str) -> str:
@@ -1064,7 +1066,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
             app_ = {"ok": False}
         count = {r["what"]: r["n"] for r in store.all("SELECT what, COUNT(*) n FROM series_log WHERE trial=1 GROUP BY what")}
         return {"mode": s.mode, "folder": folder["ok"], "sonarr": app_["ok"], "sonarr_known": bool(hub.config("series")), "both": await hub.in_both("series"), "indexers": any(x["on"] for x in browser.indexers()),
-                "series": len(s.every()), "copying": s.copying, "profile": store.get("series_profile", 5), "order": s.order(), "standard_order": ORDER, "profiles": (await s.options())["profiles"],
+                "series": len(s.every()), "copying": s.copying, "profile": store.get("series_profile", 5), "order": s.order(), "standard_order": ORDER, "bluray_first": s.bluray_first(), "profiles": (await s.options())["profiles"],
                 "compared": {"same": count.get("Same choice as Sonarr", 0), "other": count.get("Another choice than Sonarr", 0), "only": count.get("Only Sonarr took this", 0)},
                 "warnings": store.all("SELECT title, warning FROM series WHERE warning != '' ORDER BY title"),
                 "stuck": store.all("SELECT g.id, g.release, g.problem, s.title FROM grabs g JOIN series s ON s.id=g.series_id WHERE g.state='attention'"), "log": s.log(),
@@ -1078,6 +1080,8 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
             store.put("series_profile", body.profile)
         if body.order is not None:
             store.put("series_order", body.order)
+        if body.bluray_first is not None:
+            store.put("series_bluray_first", body.bluray_first)
         if body.mode is not None:
             await hub.own_series.switch(body.mode)
             hub.cache.clear()
@@ -1128,7 +1132,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         count = {r["what"]: r["n"] for r in store.all("SELECT what, COUNT(*) n FROM film_log WHERE trial=1 GROUP BY what")}
         rows = {r["keeper"]: r["n"] for r in store.all("SELECT keeper, COUNT(*) n FROM films GROUP BY keeper")}
         return {"mode": s.mode, "folder": s.root.is_dir() and os.access(s.root, os.W_OK | os.X_OK), "key": bool(s.info.key), "radarr": app_["ok"], "radarr_known": bool(hub.config("film")), "both": await hub.in_both("film") if s.mode == "on" else [], "indexers": any(x["on"] for x in browser.indexers()),
-                "own": rows.get("", 0), "copied": rows.get("radarr", 0), "copying": s.copying, "profile": store.get("film_profile", film_choose.STANDARD), "profiles": s.profiles(), "order": s.order(), "standard_order": film_choose.ORDER,
+                "own": rows.get("", 0), "copied": rows.get("radarr", 0), "copying": s.copying, "profile": store.get("film_profile", film_choose.STANDARD), "profiles": s.profiles(), "order": s.order(), "standard_order": film_choose.ORDER, "bluray_first": s.bluray_first(),
                 "sizes": s.largest(), "standard_sizes": film_choose.LARGEST, "wait": s.wait(), "standard_wait": film_choose.WAIT,
                 "compared": {"same": count.get("Same choice as Radarr", 0), "other": count.get("Another choice than Radarr", 0), "only": count.get("Only Radarr took this", 0)},
                 "warnings": store.all("SELECT title, warning FROM films WHERE warning != '' ORDER BY title"),
@@ -1140,7 +1144,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
             raise HTTPException(422, "The order must hold every preference once.")
         if body.tmdb_key is not None:
             await hub.own_films.info.save_key(body.tmdb_key)
-        for key, value in (("film_profile", body.profile), ("film_order", body.order), ("film_wait", body.wait), ("film_sizes", body.sizes and hub.own_films.largest() | body.sizes)):
+        for key, value in (("film_profile", body.profile), ("film_order", body.order), ("film_bluray_first", body.bluray_first), ("film_wait", body.wait), ("film_sizes", body.sizes and hub.own_films.largest() | body.sizes)):
             if value is not None:
                 store.put(key, value)
         if body.mode is not None:

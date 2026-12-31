@@ -657,6 +657,8 @@ def test_series_without_sonarr(owner, world):
     assert order == owner.get("/api/series").json()["standard_order"] and order[0] == "quality"
     assert owner.put("/api/series", json={"order": order[::-1]}).status_code == 200 and owner.get("/api/series").json()["order"] == order[::-1]
     assert {owner.put("/api/series", json={"order": x}).status_code for x in (order[1:], order[1:] + ["size"], order[1:] + order[1:2])} == {422}
+    assert owner.get("/api/series").json()["bluray_first"] is False
+    assert owner.put("/api/series", json={"bluray_first": True}).status_code == 200 and owner.get("/api/series").json()["bluray_first"] is True
     new = friend(owner, "Preview").get("/api/title/tvdb:2003").json()           # not in the library, and still with its episodes
     assert new["state"] is None and len(new["episodes"]) == 6 and new["episodes"][0]["date"] and not new["episodes"][0]["wanted"]
     # a friend's request goes to the new engine, with no change for the friend
@@ -814,6 +816,7 @@ def test_films_without_radarr(owner, world):
     # preferences and sizes
     assert put(order=s["order"][::-1], sizes={"2160": 14}).status_code == 200
     s = state()
+    assert s["bluray_first"] is False and put(bluray_first=True).status_code == 200 and state()["bluray_first"] is True and put(bluray_first=False).status_code == 200
     assert s["order"] == s["standard_order"][::-1] and s["sizes"]["2160"] == 14 and s["sizes"]["1080"] == 5 and put(sizes={"2160": 0}).status_code == 422
     # a friend's request, the bin and the players
     eva = friend(owner, "Eva", auto_approve=True)

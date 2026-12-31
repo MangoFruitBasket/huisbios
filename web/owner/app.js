@@ -466,7 +466,7 @@ const views = {
     const over = () => sure(T("Let Thuisbios do your series?"), T("Stop the Sonarr container right after this, otherwise both download the same episodes. Bazarr gets its series from Sonarr, so new episodes won't get subtitles from Bazarr any more. You can go back at any time."), T("Switch to Thuisbios"), async () => { await api("PUT", "series", { mode: "on" }); show(); });
     const copy = act(async () => { await api("POST", "series/copy"); show(); });
     const quality = h("select", { onchange: async e => { try { await api("PUT", "series", { profile: +e.target.value }); toast(T("Quality saved.")); } catch (x) { lost(x); } } }, s.profiles.map(p => h("option", { value: p.id, selected: p.id === s.profile }, p.name)));
-    const { wishes, reset } = ranking("series", s);
+    const { wishes, reset, picture } = ranking("series", s);
     const state = { on: ["on", T("Thuisbios does your series"), T("It looks for new episodes every 15 minutes and files them in your series folder.")],
       trial: ["waiting", T("Trial: Sonarr works, Thuisbios watches"), T("Thuisbios chooses what it would download and compares that with Sonarr. It doesn't download or change anything.")],
       off: ["idle", s.sonarr_known ? T("Sonarr does your series") : T("Not in use"), s.sonarr_known ? T("Copy your list first, then start a trial.") : T("Switch to Thuisbios to follow series here.")] }[s.mode];
@@ -489,7 +489,7 @@ const views = {
         s.mode === "off" && s.sonarr_known && s.series > 0 && h("p", {}, h("a", { href: "#series/move" }, T("Take copied series off the list"))),
         s.warnings.length > 0 && h("details", {}, h("summary", {}, T`${s.warnings.length} with a warning`), h("ul.list", {}, s.warnings.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.title), h("p.small.dim", {}, S(x.warning))))))),
         h(".row.filters", {}, h("label", {}, T("Quality for new series"), quality))),
-      h("section", {}, h(".row.apart", {}, h("h2", {}, T("Order of preferences")), reset), h("p.dim", {}, T("The first line counts most. The next one only decides between releases that are equal in everything above it. This is for new downloads: nothing is replaced only for its subtitles.")), wishes),
+      h("section", {}, h(".row.apart", {}, h("h2", {}, T("Order of preferences")), reset), h("p.dim", {}, T("The first line counts most. The next one only decides between releases that are equal in everything above it. This is for new downloads: nothing is replaced only for its subtitles.")), wishes, picture),
       happened(s.log),
       h("section", {}, h("p.dim.small", {}, T("Episode data comes from "), h("a", { href: "https://www.tvmaze.com", target: "_blank", rel: "noreferrer" }, "TVmaze"), T(" (CC BY-SA 4.0), scene numbering from "), h("a", { href: "https://thexem.info", target: "_blank", rel: "noreferrer" }, "TheXEM"), "."))];
   },
@@ -505,7 +505,7 @@ const views = {
     const copy = act(fetchList);
     const quality = h("select", { onchange: e => put({ profile: +e.target.value }, T("Quality saved.")) }, s.profiles.map(p => h("option", { value: p.id, selected: p.id === s.profile }, p.name)));
     const key = h("input", { type: "password", autocomplete: "off", required: true, minLength: 20, placeholder: s.key ? T("Saved") : "" }), check = h("button", { class: s.key ? "" : "main" }, T("Test and save"));
-    const { wishes, reset } = ranking("films", s);
+    const { wishes, reset, picture } = ranking("films", s);
     const wait = h("input", { type: "number", min: 1, max: 730, step: 1, required: true, value: s.wait });
     const NAMES = { sd: "SD", 720: "720p", 1080: "1080p", 2160: "4K" };
     const sizes = ["sd", "720", "1080", "2160"].map(k => {
@@ -538,7 +538,7 @@ const views = {
       h("section", {}, h("h2", {}, T("Films that are still in the cinema")), h("p", {}, T("Thuisbios waits for the digital or disc release. As long as no date is known for that, it starts looking this many days after the cinema release.")),
         h("form.row.filters", { onsubmit: e => { e.preventDefault(); put({ wait: +wait.value }, T("Choice saved.")); } }, h("label", {}, T("Days after the cinema release"), wait), h("button", {}, T("Save"))),
         h("p.small.dim", {}, T`The standard is ${s.standard_wait} days. More days help against cinema recordings under a false name.`)),
-      h("section", {}, h(".row.apart", {}, h("h2", {}, T("Order of preferences")), reset), h("p.dim", {}, T("The first line counts most. The next one only decides between releases that are equal in everything above it. This is for new downloads: nothing is replaced only for its subtitles.")), wishes),
+      h("section", {}, h(".row.apart", {}, h("h2", {}, T("Order of preferences")), reset), h("p.dim", {}, T("The first line counts most. The next one only decides between releases that are equal in everything above it. This is for new downloads: nothing is replaced only for its subtitles.")), wishes, picture),
       h("section", {}, h(".row.apart", {}, h("h2", {}, T("Largest size")), standard), h("p.dim", {}, T("In GB for each hour of film. Larger releases aren't picked by themselves. You can still choose them in a manual search.")),
         h("form.row.filters", { onsubmit: async e => { e.preventDefault(); await put({ sizes: Object.fromEntries(sizes.map(([k, x]) => [k, +x.input.value])) }, T("Sizes saved.")); } }, sizes.map(([k, x]) => h("label", {}, NAMES[k], x.input, x.hint)), h("button", {}, T("Save sizes")))),
       happened(s.log),
@@ -674,15 +674,23 @@ function ranking(path, s) {
     try { await api("PUT", path, { order }); s.order = order; draw(); toast(T("Order saved.")); if (at) { const li = wishes.children[order.indexOf(at[0])]; (li.querySelector(`[data-by="${at[1]}"]:not(:disabled)`) ?? li.querySelector("button:not(:disabled)")).focus(); } }
     catch (x) { lost(x); }
   };
+  const about = k => k === "quality" && !s.bluray_first ? T("The highest resolution that the profile allows") : WISH[k][1];
   const draw = () => {
     reset.disabled = s.order.join() === s.standard_order.join();
     wishes.replaceChildren(...s.order.map((k, i) => {
       const move = (by, sign, label) => h("button", { "data-by": by, "aria-label": label, title: label, disabled: !s.order[i + by], onclick: () => { const o = [...s.order]; [o[i], o[i + by]] = [o[i + by], o[i]]; reorder(o, [k, by]); } }, sign);
-      return h("li", {}, h("span.num.dim", {}, i + 1), h(".grow", {}, h("strong", {}, WISH[k][0]), h("p.dim.small", {}, WISH[k][1])), move(-1, "↑", T`Move ${WISH[k][0]} up`), move(1, "↓", T`Move ${WISH[k][0]} down`));
+      return h("li", {}, h("span.num.dim", {}, i + 1), h(".grow", {}, h("strong", {}, WISH[k][0]), h("p.dim.small", {}, about(k))), move(-1, "↑", T`Move ${WISH[k][0]} up`), move(1, "↓", T`Move ${WISH[k][0]} down`));
     }));
   };
   draw();
-  return { wishes, reset };
+  const source = h("select", { onchange: async e => {
+    try { await api("PUT", path, { bluray_first: e.target.value === "bluray" }); s.bluray_first = e.target.value === "bluray"; draw(); toast(T("Choice saved.")); }
+    catch (x) { e.target.value = s.bluray_first ? "bluray" : "subtitles"; lost(x); }
+  } }, [["subtitles", T("Subtitles decide first (standard)")], ["bluray", T("Bluray goes first, also without subtitles")]].map(([k, v]) => h("option", { value: k, selected: (k === "bluray") === s.bluray_first }, v)));
+  const picture = [h("h3.part", {}, T("Picture quality")),
+    h("p.dim.small", {}, T("It is two things. The resolution (720p, 1080p, 4K) says how sharp the picture is, and the source what it was made from. A Bluray usually has a little more detail than WEB, the copy from a streaming service, but at the same resolution that is hard to see, and a WEB copy often brings the service's subtitles with it. So by itself subtitles decide first, and Bluray or WEB only when the subtitles are equal. A recording from TV counts as lower than both.")),
+    h(".row.filters", {}, h("label", {}, T("Bluray or WEB of the same resolution"), source))];
+  return { wishes, reset, picture };
 }
 const happened = log => h("section", {}, h("h2", {}, T("What happened")), log.length ? h("ul.list", {}, log.map(x => h("li", {}, h(".grow", {}, h("strong", {}, [x.series, S(x.what)].filter(Boolean).join(": ")), x.tries ? h("details.small", {}, h("summary", {}, T("Show each try")), x.tries.map(t => h("p.dim.small", {}, S(t)))) : h("p.dim.small", {}, S(x.detail))), h("span.dim.small.num", {}, date(x.created * 1000, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))))) : h("p.dim", {}, T("Nothing yet.")));
 const stuck = (path, list) => list.length > 0 && h("section", {}, h("h2", {}, T("Downloaded, but not filed yet")), h("p.dim", {}, T("Thuisbios tries again every half hour.")), h("ul.list", {}, list.map(x => h("li", {}, h(".grow", {}, h("strong", {}, x.title), h("p.small", {}, x.release), h("p.small.bad", {}, S(x.problem))),
@@ -834,10 +842,10 @@ function downloaded(rows) {
 }
 
 // Why a release was taken: what else there was at that moment, and what was known about its subtitles
-const AHEAD = { edition: T("the edition you chose"), quality: T("picture quality"), repair: T("a repaired version"), both: T("Dutch and English subtitles"), dutch: T("Dutch subtitles"), other: T("subtitles in only other languages"),
+const AHEAD = { edition: T("the edition you chose"), quality: T("picture quality"), source: T("Bluray or WEB"), multi: T("no MULTi in its name"), repair: T("a repaired version"), both: T("Dutch and English subtitles"), dutch: T("Dutch subtitles"), other: T("subtitles in only other languages"),
   english: T("English subtitles"), size: T("file size"), usenet: T("NZB goes before torrent"), shared: T("fewer people share it"), newer: T("it is older"),
   whole: T("it isn't a whole season"), fewer: T("it holds more episodes"), first: T("it starts at a later episode"), pack: T("its subtitles don't beat those of the whole season") };
-const ORDERED = { quality: T("picture quality"), both: T("Dutch and English together"), dutch: T("Dutch subtitles"), other: T("not only other languages"), english: T("English subtitles"), season: T("season in one piece") };
+const ORDERED = { quality: T("picture quality"), both: T("Dutch and English together"), dutch: T("Dutch subtitles"), other: T("not only other languages"), english: T("English subtitles"), season: T("season in one piece"), source: T("Bluray or WEB") };
 const SEASON = { whole: T("No separate episode fitted your order better, so the season was taken in one piece."), rest: T("The season in one piece, for the episodes that didn't get a release of their own with better subtitles."),
   back: T("The release of its own didn't work out, so the season in one piece was used.") };
 function episodesOf(list) {

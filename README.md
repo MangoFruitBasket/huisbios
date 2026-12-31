@@ -141,8 +141,9 @@ ways, repairs it with the English one and shows what is left of the difference. 
 You can also choose a Dutch subtitle from elsewhere there. That one is repaired, and compared with the Dutch one of the episode
 on the lines that have the same words.
 
-By default releases with Dutch and English subtitles go first, then only Dutch, then English ones, but never over a better picture; you can change that order
-on the page about series. This looks at what indexers tell and at
+By default releases with Dutch and English subtitles go first, then only Dutch, then English ones, but never over a higher resolution; you can change that order
+on the pages about series and films. At the same resolution subtitles also decide before Bluray or WEB; on those pages you can let Bluray go first instead,
+also without subtitles. This looks at what indexers tell and at
 the name. A season in one piece without known Dutch subtitles gives way to separate episodes that have them, and one with only other
 languages also to separate episodes with English or unknown ones. The season is then only used for the rest. Missing subtitles never
 stop a download, and nothing you have is replaced for them. A release that is known to have its subtitles in the picture (HC, hardsub)

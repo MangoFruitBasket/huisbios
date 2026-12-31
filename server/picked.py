@@ -8,42 +8,47 @@ from __future__ import annotations
 from pathlib import Path
 
 from .series import hints, tracks
+from .series.choose import SUBTITLE_KEYS, compared, level, repair_at
 
 OTHERS, REFUSED = 20, 15        # releases that are written down besides the chosen one
-SUBTITLES = ("both", "dutch", "other", "english")           # what of the order is about subtitles
+SUBTITLES = (*SUBTITLE_KEYS, "multi")           # what of the order is about subtitles
 
 
-def of_film(c, among: list, order: list[str], how: str) -> dict:
+def of_film(c, among: list, order: list[str], how: str, bluray_first: bool = False) -> dict:
     """c was taken out of among, which is what there was, the best first. how is what started it; "hand" when you chose it yourself."""
-    at = order.index("quality") + 1
-    names = ["edition", *order[:at], "repair", "repair", *order[at:], "size", "usenet", "shared" if c.row["protocol"] == "torrent" else "newer"]
+    keys = compared(order, False, bluray_first)
+    at = repair_at(keys)
+    names = ["edition", *keys[:at], "repair", "repair", *keys[at:], "size", "usenet", "shared" if c.row["protocol"] == "torrent" else "newer"]
     failed = [x for x in among[:next((i for i, x in enumerate(among) if x is c), 0)] if x.ok]                # ranked higher, but couldn't be started
-    return _about(c, among, order, names, lambda x: hints.read(x.row | {"title": x.parsed.release_title}), how, failed)
+    return _about(c, among, compared(order, True, bluray_first), names, lambda x: hints.read(x.row | {"title": x.parsed.release_title}), how, failed)
 
 
-def of_episodes(c, among: list, order: list[str], how: str, failed: list = [], season: dict | None = None) -> dict:
+def of_episodes(c, among: list, order: list[str], how: str, failed: list = [], season: dict | None = None, bluray_first: bool = False) -> dict:
     """The same for episodes of a series. failed are those that were tried first and couldn't be started. season says what was
     done with a season in one piece: "apart" (c was taken instead of the season["pack"]), "whole", "rest" or "back"."""
-    keys = [k for k in order if k != "season"]
-    at = keys.index("quality") + 1
+    keys = compared(order, False, bluray_first)
+    at = repair_at(keys)
     names = [*keys[:at], "repair", "repair", *keys[at:], "usenet", "whole", "fewer", "first", "shared" if c.row["protocol"] == "torrent" else "newer", "size"]
     ids = {e["id"] for e in c.episodes}
     # a season in one piece is only held against other seasons
     among = [x for x in among if x is c or ids & {e["id"] for e in x.episodes} and (x.parsed.full_season or not c.parsed.full_season)]
     # among the newest uploads, nothing else is looked up for an episode that has both
     narrow = how == "news" and not season and not c.parsed.full_season
-    out = _about(c, among, order, names, lambda x: hints.read(x.row), how, failed, season, narrow)
+    out = _about(c, among, compared(order, True, bluray_first), names, lambda x: hints.read(x.row), how, failed, season, narrow)
     return out | {"episodes": sorted([e["season"], e["number"]] for e in c.episodes), "season": season and season["as"]}
 
 
 def _about(c, among: list, order: list[str], names: list[str], read, how: str, failed: list, season: dict | None = None, narrow: bool = False) -> dict:
     """names say what each part of a score is about; read gives what is known about the subtitles, the way the choosing read it."""
     option = lambda x: {"title": x.row["title"], "source": x.row.get("source") or "", "protocol": x.row["protocol"], "quality": x.parsed.quality.label, "size": x.row["size"] or 0, "subs": read(x)}
-    out = {"how": how, "earlier": c.row.get("kept"), "order": order, "picked": option(c) | {"why": c.why}}
+    out = {"how": how, "earlier": c.row.get("kept"), "order": [k for k in order if k != "multi"], "picked": option(c) | {"why": c.why}}
     if how == "hand":
         return out | {"verdict": "hand", "others": [], "refused": []}
     told = lambda x: any(read(x)[k] for k in ("listed", "named", "several"))
-    behind = lambda other: next((name for name, a, b in zip(names, c.score, other.score) if a != b), "")        # the first thing on which c is ahead
+    def behind(other) -> str:
+        """The first thing on which c is ahead. Of the same resolution, "picture quality" would say too little."""
+        first = next((name for name, a, b in zip(names, c.score, other.score) if a != b), "")
+        return "source" if first == "quality" and level(c.parsed.quality.name) == level(other.parsed.quality.name) else first
     plain = lambda x: tuple(v for name, v in zip(names, x.score) if name not in SUBTITLES)                     # how it ranks if subtitles don't matter
     pack = season.get("pack") if season else None
     suitable = [x for x in among if x.ok]

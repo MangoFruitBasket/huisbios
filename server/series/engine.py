@@ -480,7 +480,7 @@ class BuiltinSeries(Library):
             p = names.parse(r["title"])
             hit = choose.match_series(p, every, self.extra_names) if p else None
             mine = hit if hit and hit[0]["id"] == id else None
-            return choose.judge(r, p, s if mine else None, choose.match_episodes(p, s, eps, mine[1]) if mine else [], profile=s["profile"], blocked=self.blocked, under_way={}, wanted_only=False, order=self.order())
+            return choose.judge(r, p, s if mine else None, choose.match_episodes(p, s, eps, mine[1]) if mine else [], profile=s["profile"], blocked=self.blocked, under_way={}, wanted_only=False, order=self.order(), bluray_first=self.bluray_first())
 
         async def look(what: list[dict], whole: bool) -> list[choose.Choice]:
             now = {}
@@ -779,7 +779,11 @@ class BuiltinSeries(Library):
         else:
             eps = self.parts(s["id"]) if s else []
         found = choose.match_episodes(p, s, eps, season) if s else []
-        return choose.judge(row, p, s, found, profile=s["profile"] if s else 5, blocked=self.blocked, under_way=self.under_way(), wanted_only=not by_hand, order=self.order())
+        return choose.judge(row, p, s, found, profile=s["profile"] if s else 5, blocked=self.blocked, under_way=self.under_way(), wanted_only=not by_hand, order=self.order(), bluray_first=self.bluray_first())
+
+    def bluray_first(self) -> bool:
+        """At the same resolution: does Bluray beat WEB even without subtitles? By itself subtitles decide first."""
+        return bool(self.store.get("series_bluray_first", False))
 
     def order(self) -> list[str]:
         kept = list(self.store.get("series_order", choose.ORDER))
@@ -1001,14 +1005,15 @@ class BuiltinSeries(Library):
         look(episodes, whole) gives what there is, best first.
         """
         order, out, covered = self.order(), [], set()
-        most = choose.weight(pack.parsed.quality.name) if pack else 1000       # a better picture is no reason to take a season apart
-        mine = choose.wishes(pack.row, pack.parsed.quality.name, order, True, most) if pack else ()
+        most = pack.parsed.quality.name if pack else ""       # a better picture is no reason to take a season apart
+        first = self.bluray_first()
+        mine = choose.wishes(pack.row, pack.parsed.quality.name, order, True, most, first) if pack else ()
         ideal = {"title": "", "subs": ["Dutch", "English"]}
-        if pack and choose.wishes(ideal, pack.parsed.quality.name, order, False, most) <= mine:
+        if pack and choose.wishes(ideal, pack.parsed.quality.name, order, False, most, first) <= mine:
             return []
 
         def wins(c: choose.Choice) -> bool:
-            return c.ok and not c.parsed.full_season and choose.wishes(c.row, c.parsed.quality.name, order, False, most) > mine
+            return c.ok and not c.parsed.full_season and choose.wishes(c.row, c.parsed.quality.name, order, False, most, first) > mine
         for e in wanted:
             if e["id"] in covered:
                 continue
@@ -1099,7 +1104,7 @@ class BuiltinSeries(Library):
         if state != "trial":
             event = record(self.store, "grab", "series", s["title"], n=len(c.episodes), size=c.row["size"], source=c.row.get("source"), protocol=c.row["protocol"], release=c.row["title"])
             try:
-                why = picked.of_episodes(c, among or [c], self.order(), "hand" if by_hand else HOW.get(), failed, season)
+                why = picked.of_episodes(c, among or [c], self.order(), "hand" if by_hand else HOW.get(), failed, season, self.bluray_first())
                 keep_why(self.store, event, why | {"errors": [str(e)[:300] for e in errors[:5]]})
             except Exception as e:          # it is being downloaded, and that is what counts
                 note.failed("series: why it was chosen", e)

@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from ..series import hints, names
-from ..series.choose import BURNED_IN, DISC, weight, wishes, wrong_language
+from ..series.choose import BURNED_IN, DISC, compared, level, repair_at, weight, wishes, wrong_language
 from ..series.names import QUALITIES, clean_title
 
 GB = 1024 ** 3
@@ -156,7 +156,7 @@ def finished(film: dict) -> bool:
     return fits_edition(film["edition"], f.get("editions", ())) and (not film["upgrade"] or height(f["quality"]) >= PROFILES[film["profile"]][2])
 
 
-def judge(row: dict, film: dict | None, tail: str | None, *, blocked, busy: bool, wanted_only: bool = True, order: list[str] = ORDER, largest: dict = LARGEST) -> Choice:
+def judge(row: dict, film: dict | None, tail: str | None, *, blocked, busy: bool, wanted_only: bool = True, order: list[str] = ORDER, largest: dict = LARGEST, bluray_first: bool = False) -> Choice:
     sure = tail is not None
     tail = tail if sure else rest_of(row["title"])
     p = parse(row["title"], tail)
@@ -213,15 +213,16 @@ def judge(row: dict, film: dict | None, tail: str | None, *, blocked, busy: bool
                 no("What you have is the quality you chose.")
             elif weight(q.name) <= weight(f["quality"]):
                 no("The picture quality of what you have is as good or better.")
-            elif hints.read({"title": tail, "subs": row.get("subs")})["points"] < hints.DUTCH and "nl" in f.get("subs", ()) and order.index("dutch") < order.index("quality"):
+            elif hints.read({"title": tail, "subs": row.get("subs")})["points"] < hints.DUTCH and "nl" in f.get("subs", ()) and (
+                    order.index("dutch") < order.index("quality") or not bluray_first and level(f["quality"]) == level(q.name)):
                 no("What you have has Dutch subtitles, and this one may not.")
     if busy:
         no("It is already being downloaded.")
-    c.score = rank(row, p, tail, mine, per, order, largest)
+    c.score = rank(row, p, tail, mine, per, order, largest, bluray_first)
     return c
 
 
-def rank(row: dict, p: names.Parsed, tail: str, edition: bool, per: float, order: list[str], largest: dict) -> tuple:
+def rank(row: dict, p: names.Parsed, tail: str, edition: bool, per: float, order: list[str], largest: dict, bluray_first: bool = False) -> tuple:
     """The chosen edition, then what was set as most important, a sensible size, usenet before torrent, and seeders or age."""
     torrent, seeds = row["protocol"] == "torrent", row.get("seeds") or 0
     age = 0
@@ -230,9 +231,9 @@ def rank(row: dict, p: names.Parsed, tail: str, edition: bool, per: float, order
         age = -round(math.log10(max(days, 1)))
     except (ValueError, TypeError):
         pass
-    wanted = list(wishes(row | {"title": tail}, p.quality.name, order))
-    at = order.index("quality")
-    wanted[at + 1:at + 1] = [p.quality.real, p.quality.version]
+    wanted = list(wishes(row | {"title": tail}, p.quality.name, order, bluray_first=bluray_first))
+    at = repair_at(compared(order, False, bluray_first))
+    wanted[at:at] = [p.quality.real, p.quality.version]
     good = largest[group(p.quality.name)] * .75         # not the smallest, and not the largest either
     away = -round(abs(per - good) / good * 3) if per else -3
     return (edition, *wanted, away, not torrent, round(math.log10(seeds)) if torrent and seeds else age)

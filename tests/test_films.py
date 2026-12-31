@@ -270,7 +270,7 @@ async def test_from_adding_to_filing(w):
     # the history says why it was this one, and what came with it
     why = history(w)[0]
     assert why["verdict"] == "unknown" and why["how"] == "itself" and (why["found"], why["suitable"], why["told"]) == (4, 2, 0)
-    assert [(x["title"], x["behind"]) for x in why["others"]] == [("Paper.Harbour.2019.1080p.WEB-DL.H264-GRP", "quality")] and len(why["refused"]) == 2 and all(x["why"] for x in why["refused"])
+    assert [(x["title"], x["behind"]) for x in why["others"]] == [("Paper.Harbour.2019.1080p.WEB-DL.H264-GRP", "source")] and len(why["refused"]) == 2 and all(x["why"] for x in why["refused"])
     assert why["came"] == {"text": ["en", "nl"], "pictures": [], "unnamed": False, "unread": True}
     # nothing more is wanted, until another quality is chosen
     w.browser.rows.append(row("Paper.Harbour.2019.2160p.WEB-DL.HEVC-GRP", 18))
@@ -316,6 +316,38 @@ async def test_the_picture_decided_and_the_subtitles_came_along(w):
     why = history(w)[0]
     assert taken(w) == [better] and why["verdict"] == "same" and why["instead"] is None
     assert [(x["title"], x["behind"]) for x in why["others"]] == [(subbed, "quality")]
+
+
+@run
+async def test_subtitles_go_before_bluray_or_web(w):
+    """Sieb, 31 Dec: a Spanish "Bluray" without anything known about subtitles beat WEB releases with Dutch and English."""
+    bluray, web = "Paper.Harbour.2019.1080p.BluRay.x264-ONE", "Paper.Harbour.2019.1080p.WEB-DL.H264-TWO"
+    w.browser.rows = [row(bluray), row(web, subs=["Dutch", "English"])]
+    await add(w, 10)
+    why = history(w)[0]
+    assert taken(w) == [web] and why["verdict"] == "preference" and why["instead"]["title"] == bluray
+    assert [(x["title"], x["behind"]) for x in why["others"]] == [(bluray, "both")] and why["order"] == ["quality", "both", "dutch", "other", "english", "source"]
+
+
+@run
+async def test_bluray_first_when_the_owner_wants_that(w):
+    bluray, web = "Paper.Harbour.2019.1080p.BluRay.x264-ONE", "Paper.Harbour.2019.1080p.WEB-DL.H264-TWO"
+    w.store.put("film_bluray_first", True)
+    w.browser.rows = [row(bluray), row(web, subs=["Dutch", "English"])]
+    await add(w, 10)
+    why = history(w)[0]
+    assert taken(w) == [bluray] and why["verdict"] == "unknown"
+    assert [(x["title"], x["behind"]) for x in why["others"]] == [(web, "source")] and why["order"] == ["quality", "both", "dutch", "other", "english"]
+
+
+def test_what_counts_as_the_same_picture():
+    first = lambda *titles: max(titles, key=lambda n: choose.wishes({"title": n}, names.quality(n).name, choose.ORDER))
+    web, bluray = "A.1080p.WEB-DL", "A.1080p.BluRay"
+    assert first(web, bluray) == bluray and first("A.1080p.WEB-DL.NL.Subs", bluray) == "A.1080p.WEB-DL.NL.Subs"
+    # a higher resolution and a recording from TV are not a matter of subtitles
+    assert first("A.720p.BluRay.NL.Subs", web) == web and first("A.1080p.HDTV.NL.Subs", web) == web and first("A.1080p.BluRay.NL.Subs", "A.2160p.WEB-DL") == "A.2160p.WEB-DL"
+    # MULTi is about sound, so it only counts when the rest is equal
+    assert first("A.MULTi.1080p.WEB-DL", bluray) == bluray and first("A.MULTi.1080p.WEB-DL", web) == "A.MULTi.1080p.WEB-DL"
 
 
 @run
