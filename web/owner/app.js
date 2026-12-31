@@ -5,7 +5,7 @@ const root = $("#root");
 const KIND = { series: T("Series"), film: T("Films") };
 const kindOn = (box, kind) => { box.append(h("span.kind", {}, kind === "film" ? T("Film") : T("Series|one"))); return box; };
 const STATE = { available: T("Complete"), partial: T("Partly there"), downloading: T("Downloading"), wanted: T("Missing"), unreleased: T("Not released yet"),
-  pending: T("Waiting for you"), approved: T("Approved"), declined: T("Declined"), removed: T("Removed from library") };
+  pending: T("Waiting for you"), approved: T("Approved"), declined: T("Declined"), removed: T("File deleted") };
 const SCOPE = { all: T("All seasons"), first: T("First season"), last: T("Latest season"), future: T("Only new episodes") };
 const PAGES = { home: T("Home"), library: T("Library"), missing: T("Missing"), downloads: T("Downloads"), subtitles: T("Subtitles"), requests: T("Requests"), indexers: T("Indexers"), settings: T("Settings") };
 const BELOW = { torrents: T("Torrents"), nzb: T("NZB"), history: T("History") };          // pages under Downloads: in the menu on a computer, buttons at the top on a phone

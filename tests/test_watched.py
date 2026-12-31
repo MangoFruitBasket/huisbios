@@ -126,3 +126,22 @@ def test_older_requests_learn_whether_the_series_ended(w):
     asyncio.run(w.requests.fill_airing())
     rows = w.mine(w.anna)
     assert (rows["tvdb:1"]["airing"], rows["tmdb:2"]["airing"]) == ("ended", None)
+
+
+def test_a_deleted_title_stays_away_until_it_is_asked_for_again(w):
+    added = []
+
+    async def lookup(ref):
+        return [Title("film", ref, "Copper Sky")]
+
+    async def add(*a, **kw):
+        added.append(a)
+    w.hub.library = lambda kind: type("L", (), {"lookup": staticmethod(lookup)})()
+    w.hub.add = add
+    w.request("tmdb:1", w.anna)
+    del w.hub.now["tmdb:1"]           # you deleted it
+    assert w.mine(w.anna)["tmdb:1"]["progress"] == "removed" and not added
+    user = {"id": w.anna, "weekly_limit": 0, "auto_approve": 0}
+    asyncio.run(w.requests.create(user, "film", "tmdb:1", "all"))
+    rows = asyncio.run(w.requests.mine(w.anna))
+    assert [r["progress"] for r in rows] == ["pending"] and not added

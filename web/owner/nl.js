@@ -41,7 +41,7 @@ export const PAGE = {
   "Nothing is deleted, also not in {}. Keep {} running for what you leave there.": "Er wordt niets verwijderd, ook niet in {}. Laat {} draaien voor wat je daar laat staan.",
   "{} moved back to {}.": "{} teruggezet naar {}.", "{} moved to Thuisbios.": "{} overgezet naar Thuisbios.", "{} not moved back:": "{} niet teruggezet:", "{} not moved, so {} keeps doing these:": "{} niet overgezet, dus {} blijft deze doen:",
   "Complete": "Compleet", "Partly there": "Deels aanwezig", "Downloading": "Wordt gedownload", "Missing": "Ontbreekt", "Not released yet": "Nog niet uit",
-  "Waiting for you": "Wacht op jou", "Approved": "Goedgekeurd", "Declined": "Afgewezen", "Removed from library": "Uit bibliotheek verwijderd",
+  "Waiting for you": "Wacht op jou", "Approved": "Goedgekeurd", "Declined": "Afgewezen", "File deleted": "Bestand verwijderd",
   "All seasons": "Alle seizoenen", "First season": "Eerste seizoen", "Latest season": "Nieuwste seizoen", "Only new episodes": "Alleen nieuwe afleveringen",
   "Version {}": "Versie {}", "Home": "Home", "Library": "Bibliotheek", "Downloads": "Downloads", "Torrents": "Torrents", "NZB": "NZB", "Requests": "Aanvragen", "Indexers": "Indexers", "Settings": "Instellingen",
   "Series": "Series", "Series|one": "Serie", "Films": "Films", "Film": "Film", "Series without Sonarr": "Series zonder Sonarr",

@@ -169,7 +169,7 @@ def build(store: Store, hub: Hub, requests: Requests, push: Push, week: WeekLink
     @app.get("/api/requests")
     async def mine(user: dict = Depends(door.user)):
         keys = ("id", "kind", "ref", "title", "year", "poster", "overview", "scope", "progress", "reason", "created", "done", "airing")
-        return [{k: r[k] for k in keys} for r in await requests.listing(user["id"])]
+        return [{k: r[k] for k in keys} for r in await requests.mine(user["id"])]
 
     @app.post("/api/requests")
     async def ask(body: Ask, user: dict = Depends(door.user)):

@@ -7,7 +7,7 @@ const TEXT = {
     openApp: "Open in the app", haveApp: "Do you have the Android app?", inAlready: n => `You're logged in as ${n}. To use this invitation, log out and open the link again.`,
     find: "What do you want to watch?", hint: "Search for a film or series", none: "Nothing found. Check the spelling or try the original title.",
     failed: "Part of the search isn't working right now, so results may be missing.", mine: "Your requests", fresh: "New on the server", results: "Search results",
-    noRequests: "You haven't asked for anything yet. Search for a title to start.", ask: "Request", askRest: "Request the rest", withdraw: "Withdraw", language: "Language", device: "Same as this device", close: "Close",
+    noRequests: "You haven't asked for anything yet. Search for a title to start.", ask: "Request", askAgain: "Request again", askRest: "Request the rest", withdraw: "Withdraw", language: "Language", device: "Same as this device", close: "Close",
     season: n => n ? `Season ${n}` : "Specials", episodes: n => n === 1 ? "1 episode" : `${n} episodes`, of: (a, b) => `${a} of ${b} ready`, loading: "Loading episodes", loadingFilm: "Loading",
     ready: "Ready to watch", airs: d => `Airs ${d}`, aired: d => `Aired ${d}`, looking: d => `Aired ${d}, being searched for`, noDate: "Date not known yet", next: "Next episode", noNext: "No date known for a next episode.",
     dates: { cinema: "In cinemas", digital: "Digital release", disc: "Disc release" }, noInfo: "The details can't be loaded right now.",
@@ -16,7 +16,7 @@ const TEXT = {
     all: "All seasons", first: "Only the first season", last: "Only the latest season", reason: "Reason",
     quota: (u, l) => l ? `${Math.max(l - u, 0)} of ${l} requests left this week` : "",
     state: { available: "Ready to watch", partial: "Partly available", downloading: "Downloading", wanted: "Being searched for", unreleased: "Not released yet",
-      pending: "Waiting for approval", approved: "Approved", declined: "Declined", removed: "Removed" },
+      pending: "Waiting for approval", approved: "Approved", declined: "Declined", removed: "File deleted" },
     error: { already_there: "This is already on the server or on its way.", already_asked: "You already asked for this.", limit: "You've used all your requests for this week.",
       not_found: "This title can't be found right now.", invite: "This invitation was used or has expired. Ask for a new one.", name_taken: "That name is taken. Choose another.",
       decided: "This request was already handled.", offline: "No connection to the server.", 401: "That name and password don't match.", 429: "Too many attempts. Wait a while and try again.",
@@ -28,7 +28,7 @@ const TEXT = {
     openApp: "Openen in de app", haveApp: "Heb je de Android-app?", inAlready: n => `Je bent ingelogd als ${n}. Log uit en open de link opnieuw om deze uitnodiging te gebruiken.`,
     find: "Wat wil je kijken?", hint: "Zoek een film of serie", none: "Niets gevonden. Controleer de spelling of probeer de originele titel.",
     failed: "Een deel van het zoeken werkt nu niet, dus er kunnen resultaten ontbreken.", mine: "Jouw aanvragen", fresh: "Nieuw op de server", results: "Zoekresultaten",
-    noRequests: "Je hebt nog niets aangevraagd. Zoek een titel om te beginnen.", ask: "Aanvragen", askRest: "Vraag de rest aan", withdraw: "Intrekken", language: "Taal", device: "Zoals dit apparaat", close: "Sluiten",
+    noRequests: "Je hebt nog niets aangevraagd. Zoek een titel om te beginnen.", ask: "Aanvragen", askAgain: "Opnieuw aanvragen", askRest: "Vraag de rest aan", withdraw: "Intrekken", language: "Taal", device: "Zoals dit apparaat", close: "Sluiten",
     season: n => n ? `Seizoen ${n}` : "Specials", episodes: n => n === 1 ? "1 aflevering" : `${n} afleveringen`, of: (a, b) => `${a} van ${b} klaar`, loading: "Afleveringen laden", loadingFilm: "Laden",
     ready: "Klaar om te kijken", airs: d => `Te zien vanaf ${d}`, aired: d => `Uitgezonden op ${d}`, looking: d => `Uitgezonden op ${d}, wordt gezocht`, noDate: "Datum nog niet bekend", next: "Volgende aflevering", noNext: "Nog geen datum bekend voor een volgende aflevering.",
     dates: { cinema: "In de bioscoop", digital: "Digitaal uit", disc: "Op schijf uit" }, noInfo: "De details kunnen nu niet worden geladen.",
@@ -37,7 +37,7 @@ const TEXT = {
     all: "Alle seizoenen", first: "Alleen het eerste seizoen", last: "Alleen het nieuwste seizoen", reason: "Reden",
     quota: (u, l) => l ? `Nog ${Math.max(l - u, 0)} van ${l} aanvragen deze week` : "",
     state: { available: "Klaar om te kijken", partial: "Deels beschikbaar", downloading: "Wordt gedownload", wanted: "Wordt gezocht", unreleased: "Nog niet uit",
-      pending: "Wacht op goedkeuring", approved: "Goedgekeurd", declined: "Afgewezen", removed: "Verwijderd" },
+      pending: "Wacht op goedkeuring", approved: "Goedgekeurd", declined: "Afgewezen", removed: "Bestand verwijderd" },
     error: { already_there: "Deze staat al op de server of is onderweg.", already_asked: "Je hebt deze al aangevraagd.", limit: "Je aanvragen voor deze week zijn op.",
       not_found: "Deze titel is nu niet te vinden.", invite: "Deze uitnodiging is gebruikt of verlopen. Vraag om een nieuwe.", name_taken: "Die naam is al bezet. Kies een andere.",
       decided: "Deze aanvraag is al afgehandeld.", offline: "Geen verbinding met de server.", 401: "Die naam en dat wachtwoord kloppen niet samen.", 429: "Te veel pogingen. Wacht even en probeer het opnieuw.",
@@ -131,7 +131,7 @@ function open(i, mine = false) {
   const go = h("button.main", { onclick: async () => {
     go.disabled = true;
     try {
-      const r = await api("POST", "requests", { kind: i.kind, ref: i.ref, scope: pick ? scope.value : "all" });
+      const r = await api("POST", "requests", { kind: i.kind, ref: i.ref, scope: pick ? scope.value : i.scope || "all" });
       d.close(); toast(t.asked); showQuota(r.quota); $(".find input").value = ""; find(); fill(); scrollTo(0, 0);
     } catch (e) { go.disabled = false; lost(e); }
   } }, i.state === "partial" ? t.askRest : t.ask);
@@ -163,12 +163,15 @@ async function watched(e, r, done) {
 }
 // there is something to watch, and they haven't said they're done with it
 const canFinish = r => !r.done && ["available", "partial"].includes(r.progress);
+// what was deleted can be asked for again, so it opens like a title that isn't there
+const look = r => r.progress === "removed" ? open({ ...r, state: null }) : open({ ...r, state: r.progress }, true);
 const ticket = r => h("article.ticket", {}, poster(r),
-  h(".body", {}, h("h3", {}, h("button.peek", { onclick: () => open({ ...r, state: r.progress }, true) }, r.title)), h("p.dim.small", {}, [t[r.kind], r.year, r.scope !== "all" && t[r.scope]].filter(Boolean).join(", ")),
+  h(".body", {}, h("h3", {}, h("button.peek", { onclick: () => look(r) }, r.title)), h("p.dim.small", {}, [t[r.kind], r.year, r.scope !== "all" && t[r.scope]].filter(Boolean).join(", ")),
     r.reason && h("p.small", {}, `${t.reason}: ${r.reason}`)),
   h(".stub", {}, r.done ? h("span.state.available", {}, t.finished) : stateOf(r.progress),
     r.done ? h("button.plain", { onclick: e => watched(e, r, false) }, t.unfinish)
       : canFinish(r) && h("button", { onclick: e => watched(e, r, true) }, t.finish),
+    r.progress === "removed" && h("button", { onclick: () => look(r) }, t.askAgain),
     r.progress === "pending" && h("button", { onclick: async e => {
     e.target.disabled = true;
     try { showQuota((await api("DELETE", "requests/" + r.id)).quota); } catch (x) { lost(x); }

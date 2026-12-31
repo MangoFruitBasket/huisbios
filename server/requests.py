@@ -177,6 +177,15 @@ class Requests:
         """You chose to keep or remove it: it leaves the list, until someone says it again."""
         self.store.run("INSERT OR REPLACE INTO decided VALUES (?,?)", ref, time.time())
 
+    async def mine(self, user_id: int) -> list[dict]:
+        """A friend's own list. What was deleted and then asked for again shows once, as the newer request."""
+        seen, out = set(), []
+        for r in await self.listing(user_id):          # the newest first
+            if r["progress"] != "removed" or r["ref"] not in seen:
+                out.append(r)
+            seen.add(r["ref"])
+        return out
+
     async def listing(self, user_id: int | None = None, watched: bool = False) -> list[dict]:
         """watched: all requests for the titles that someone said something about, however old."""
         where = "WHERE id IN (SELECT request_id FROM request_people WHERE user_id=?)" if user_id else ""
