@@ -21,10 +21,10 @@ from ..series import files as shared
 from ..series import hints, names, subs, tracks
 from ..series.choose import CHOICES
 from ..series.engine import HALF_DAY, INCOMING, QUARTER, RETRY, SHARE_DAYS, SHARED, STALLED, STRAY, BuiltinSeries
-from ..searches import Kept, Line, News, Reuse, Searches, found_earlier, started_by, twice
-from ..stats import about_grab, record
+from ..searches import HOW, Kept, Line, News, Reuse, Searches, found_earlier, started_by, twice
+from ..stats import about_grab, keep_came, keep_why, record
 from ..store import Store
-from . import choose, files
+from . import choose, files, picked
 from .info import Films
 
 FIRST = 1_000_000_000
@@ -600,7 +600,7 @@ class BuiltinFilms(Library):
             async def work(reuse: Reuse | None) -> bool:
                 nonlocal choices, errors
                 choices, errors = await self.look(f, more=more, reuse=reuse)
-                return await self.best(choices)
+                return await self.best(choices, errors)
             got = await twice(work, again)
             if not got and (errors and not choices or any(c.ok for c in choices)):         # nobody could be asked, or a downloader is still starting
                 if not f["tries"]:
@@ -617,17 +617,17 @@ class BuiltinFilms(Library):
         finally:
             self.searching.discard(id)
 
-    async def best(self, choices: list[choose.Choice]) -> bool:
+    async def best(self, choices: list[choose.Choice], errors: list[str] = []) -> bool:
         """Takes the best one, and the next when that one can't be fetched."""
         for c in [c for c in choices if c.ok][:4]:
             try:
-                await self.take(c)
+                await self.take(c, among=choices, errors=errors)
                 return True
             except ConnectorError as e:
                 self.note(c.film["title"], "Could not start", f"{c.row['title']}: {e}")
         return False
 
-    async def take(self, c: choose.Choice, by_hand: bool = False) -> None:
+    async def take(self, c: choose.Choice, by_hand: bool = False, among: list[choose.Choice] = [], errors: list[str] = []) -> None:
         f, state, job = c.film, "downloading", ""
         if f["keeper"] or not self.works:           # Radarr's film: only what would have been chosen
             if by_hand:
@@ -637,7 +637,12 @@ class BuiltinFilms(Library):
             job = await self.download(c.row)
         self.begin(f["id"], c.row["title"], c.row["protocol"], job, c.row.get("source") or "", c.row["size"], state, by_hand)
         if state != "trial":
-            record(self.store, "grab", "film", f["title"], size=c.row["size"], source=c.row.get("source"), protocol=c.row["protocol"], release=c.row["title"])
+            event = record(self.store, "grab", "film", f["title"], size=c.row["size"], source=c.row.get("source"), protocol=c.row["protocol"], release=c.row["title"])
+            try:
+                why = picked.about(c, among or [c], self.order(), self.largest(), "hand" if by_hand else HOW.get())
+                keep_why(self.store, event, why | {"errors": [str(e)[:300] for e in errors[:5]]})
+            except Exception as e:          # it is being downloaded, and that is what counts
+                note.failed("films: why it was chosen", e)
         self.past.add(f["id"], "trial" if state == "trial" else "taken", row=c.row, how="list" if by_hand else "")
         self.note(f["title"], "Would download it" if state == "trial" else "Downloading the film", f"{c.row['title']} from {c.row.get('source')}" + (". You chose this one." if by_hand else found_earlier(c.row)), state == "trial")
 
@@ -825,10 +830,12 @@ class BuiltinFilms(Library):
         self.copied[g["id"]] = [0, size, time.monotonic(), 0, 0.0]
         going()
         more = subs.from_folders(source, [path], {path: [f["title"]]}, g["release"]).get(path, [])
+        came = picked.came_with(path, more)         # while it is all still where it was downloaded
         form = self.store.get("film_names", {}).get("file", files.FILE)
         label = " ".join(choose.TAGS[e] for e in sorted(editions) if choose.TAGS[e])
         target = files.place(path, f, files.file_name(f, p.quality, p.group or "", label, Path(g["release"]).name, form), self.root, move, going, more)
         self.store.run("UPDATE films SET file=? WHERE id=?", json.dumps(self.describe(target, f, p, editions, g["release"]) | ({"manual": True} if g["manual"] else {})), f["id"])
+        keep_came(self.store, "film", g["release"], came)
         return True
 
     @staticmethod

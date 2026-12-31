@@ -415,6 +415,12 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         await stats.fresh()
         return stats.downloads(kind, q[:100], before)
 
+    @app.get("/api/history/{id}/why", dependencies=[me])
+    async def why_taken(id: int):
+        if not (out := stats.why(id)):
+            raise HTTPException(404, "This download is no longer in the history.")
+        return out
+
     # home
     @app.get("/api/overview", dependencies=[me])
     async def overview():

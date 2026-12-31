@@ -18,6 +18,7 @@ from server.searches import News
 from server.posters import Posters
 from server.series import files as shared
 from server.series import names
+from server.stats import Stats, record
 from server.store import Store
 from tests.test_series import Browser, Client, day, run, settle, stamp, texts
 
@@ -266,6 +267,11 @@ async def test_from_adding_to_filing(w):
     assert sorted(p.name for p in at.iterdir()) == [f"Paper Harbour (2019) Bluray-1080p.{x}" for x in ("en.srt", "mkv", "nl.srt")]
     assert w.nzb.cleaned == ["Paper.Harbour.2019.1080p.BluRay.x264-GRP"] and w.told == ["film"]
     assert (await w.e.titles())[0].state == "available" and w.e.one(id)["file"]["subs"] == ["en", "nl"]
+    # the history says why it was this one, and what came with it
+    why = history(w)[0]
+    assert why["verdict"] == "unknown" and why["how"] == "itself" and (why["found"], why["suitable"], why["told"]) == (4, 2, 0)
+    assert [(x["title"], x["behind"]) for x in why["others"]] == [("Paper.Harbour.2019.1080p.WEB-DL.H264-GRP", "quality")] and len(why["refused"]) == 2 and all(x["why"] for x in why["refused"])
+    assert why["came"] == {"text": ["en", "nl"], "pictures": [], "unnamed": False, "unread": True}
     # nothing more is wanted, until another quality is chosen
     w.browser.rows.append(row("Paper.Harbour.2019.2160p.WEB-DL.HEVC-GRP", 18))
     await w.e.news()
@@ -284,6 +290,51 @@ async def test_from_adding_to_filing(w):
         os.utime(p, (time.time() - 8 * 86400,) * 2)
     await w.e.upkeep()
     assert not any(p.exists() for p in old) and "Deleted from the bin after 7 days: 3" in [x["what"] for x in w.e.log()]
+
+
+def history(w) -> list[dict]:
+    """Why each download in the history was taken, the newest first."""
+    s = Stats(w.store)
+    return [s.why(x["id"])["pick"] for x in s.downloads("film")["rows"] if x["explained"]]
+
+
+@run
+async def test_the_subtitle_preference_made_the_difference(w):
+    plain, subbed = "Paper.Harbour.2019.1080p.BluRay.x264-ONE", "Paper.Harbour.2019.1080p.BluRay.x264-TWO"
+    w.browser.rows = [row(plain), row(subbed, subs=["Dutch", "English"])]
+    await add(w, 10)
+    why = history(w)[0]
+    assert taken(w) == [subbed] and why["verdict"] == "preference" and why["instead"]["title"] == plain
+    assert why["picked"]["subs"]["listed"] == ["nl", "en"] and [(x["title"], x["behind"]) for x in why["others"]] == [(plain, "both")]
+
+
+@run
+async def test_the_picture_decided_and_the_subtitles_came_along(w):
+    better, subbed = "Paper.Harbour.2019.1080p.BluRay.x264-GRP", "Paper.Harbour.2019.720p.BluRay.NL.Subs-GRP"
+    w.browser.rows = [row(subbed, 4), row(better, subs=["Dutch"])]
+    await add(w, 10)
+    why = history(w)[0]
+    assert taken(w) == [better] and why["verdict"] == "same" and why["instead"] is None
+    assert [(x["title"], x["behind"]) for x in why["others"]] == [(subbed, "quality")]
+
+
+@run
+async def test_why_by_hand(w):
+    w.browser.rows = [row("Winter.Timetable.{}.1080p.WEB-DL.H264-GRP".format(MOVIES[11]["release_date"][:4]))]
+    id = await add(w, 11)
+    rows, _ = await w.e.by_hand(id)
+    await w.e.grab(rows[0]["guid"], rows[0]["indexer_id"])
+    why = history(w)[0]
+    assert why["verdict"] == why["how"] == "hand" and not why["others"]
+
+
+def test_what_another_app_took(tmp_path):
+    s = Stats(store := Store(tmp_path))
+    record(store, "grab", "film", "A", release="A.2019.NL.Subs.1080p", app="Radarr", job="J")
+    record(store, "grab", "film", "B", release="B.2019.1080p")          # from before this was kept
+    old, theirs = sorted(s.downloads()["rows"], key=lambda x: x["app"] != "Thuisbios")
+    assert theirs["explained"] and not old["explained"]
+    assert s.why(theirs["id"])["pick"] is None and s.why(theirs["id"])["subs"]["named"] == ["nl"] and s.why(999) is None
 
 
 @run

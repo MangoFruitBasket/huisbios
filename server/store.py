@@ -49,6 +49,8 @@ CREATE TABLE IF NOT EXISTS events (
   protocol TEXT NOT NULL, release TEXT NOT NULL, why TEXT NOT NULL, app TEXT NOT NULL, key TEXT UNIQUE, job TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS events_at ON events(at);
 CREATE INDEX IF NOT EXISTS events_job ON events(job) WHERE job!='';
+-- of a download: why that release was taken
+CREATE TABLE IF NOT EXISTS picks (event INTEGER PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE, data TEXT NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS one_open_request ON requests(ref) WHERE status IN ('pending','working');
 """
 

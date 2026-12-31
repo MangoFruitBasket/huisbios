@@ -827,8 +827,53 @@ function downloaded(rows) {
     h("strong", {}, x.title || x.release, x.n > 1 && h("span.dim.small", {}, " " + one(x.n, "episode"))),
     x.release && x.release !== x.title && h("p.small.file", {}, x.release),
     h("p.dim.small", {}, [NZB[x.protocol], x.source, x.size && size(x.size), x.app !== "Thuisbios" && T`via ${x.app}`].filter(Boolean).join(", ")),
-    ended(x) && h("p.small", { class: x.state === "failed" ? "bad" : "dim" }, ended(x))),
+    ended(x) && h("p.small", { class: x.state === "failed" ? "bad" : "dim" }, ended(x)),
+    x.explained && h("p.small", {}, h("button.plain.others", { onclick: () => whyTaken(x) }, T("Why this one?")))),
   h("span.dim.small.num", {}, time(x.at)))))]);
+}
+
+// Why a release was taken: what else there was at that moment, and what was known about its subtitles
+const AHEAD = { edition: T("the edition you chose"), quality: T("picture quality"), repair: T("a repaired version"), both: T("Dutch and English subtitles"), dutch: T("Dutch subtitles"), other: T("subtitles in only other languages"),
+  english: T("English subtitles"), size: T("file size"), usenet: T("NZB goes before torrent"), shared: T("fewer people share it"), newer: T("it is older") };
+const ORDERED = { quality: T("picture quality"), both: T("Dutch and English together"), dutch: T("Dutch subtitles"), other: T("not only other languages"), english: T("English subtitles") };
+const STARTED = { itself: T("Found by a search that Thuisbios did by itself."), asked: T("Found by a search that you started."), news: T("Found among the newest uploads.") };
+const subsOf = s => expected(s).text || T("Nothing known about subtitles");
+const releaseLine = (r, extra) => h("li", {}, h(".grow", {}, h("strong.small.file", {}, r.title), h("p.dim.small", {}, [NZB[r.protocol], r.quality, r.size && size(r.size), r.source].filter(Boolean).join(", ")),
+  h("p.small", { class: expected(r.subs).look }, subsOf(r.subs)), extra));
+function cameWith(c) {
+  const names = list => list.map(x => LANGUAGE.of(x)).join(", ");
+  const all = [c.text.length > 0 && names(c.text), c.pictures.length > 0 && T`as pictures only: ${names(c.pictures)}`, c.unnamed && T("one without a language")].filter(Boolean);
+  if (c.unread) all.push(T("what is inside the video couldn't be read"));
+  return T`Came with the download: ${all.join(". ") || T("no subtitles")}.`;
+}
+function verdict(p) {
+  if (p.verdict === "hand") return T("You chose this one yourself.");
+  if (p.verdict === "unknown") return T("Nothing was known about its subtitles beforehand, so what came with it is luck.");
+  if (p.verdict === "only") return T("It was the only suitable release, so there was nothing to choose between.");
+  if (p.verdict === "same") return T("Your subtitle preference made no difference: the same release would have been taken without it.");
+  return T("Your subtitle preference made the difference.");
+}
+function explanation(d) {
+  const p = d.pick;
+  if (!p) return [h("p", {}, T`${d.app} chose this one, not Thuisbios. Your subtitle preference had no part in it, so any subtitles you got are luck.`),
+    h("p.small.dim", {}, expected(d.subs).text || T("The name says nothing about subtitles."))];
+  return [h("p", {}, h("strong", {}, verdict(p))),
+    p.instead && h("p.small", {}, T`Without it, this one would have been taken: ${p.instead.title}. ${subsOf(p.instead.subs)}.`),
+    p.came && h("p", {}, cameWith(p.came)),
+    h("p.small.dim", {}, [p.how !== "hand" && STARTED[p.how], p.earlier && T`Taken from the releases found on ${moment(p.earlier)}.`].filter(Boolean).join(" ")),
+    h("h3", {}, T("Expected subtitles")), h("p.small", { class: expected(p.picked.subs).look }, subsOf(p.picked.subs)), p.picked.why.map(w => h("p.small.bad", {}, S(w))),
+    p.verdict !== "hand" && [
+      h("h3", {}, T("Other suitable releases")), p.others.length ? h("ul.list", {}, p.others.map(r => releaseLine(r, h("p.small.dim", {}, r.behind === "failed" ? T("Ranked higher, but couldn't be started.") : r.behind ? T`Lost on: ${AHEAD[r.behind]}.` : T("Equal to the chosen one, which came first."))))) : h("p.dim.small", {}, T("There were none.")),
+      p.refused.length > 0 && h("details", {}, h("summary", {}, T("Releases that weren't suitable")), h("ul.list", {}, p.refused.map(r => releaseLine(r, r.why.map(w => h("p.small.bad", {}, S(w))))))),
+      h("p.small.dim", {}, T`${one(p.found, "release")} found, ${p.suitable} suitable. Of the suitable ones, something was known about the subtitles of ${p.told}.`),
+      h("p.small.dim", {}, T`Your order at that time: ${p.order.map(k => ORDERED[k]).join(", ")}.`),
+      errors(p.errors || [])]];
+}
+async function whyTaken(x) {
+  const box = h(".stack", {}, h("p.dim", { role: "status" }, T("Loading")));
+  const d = modal(h(".stack", {}, h("h2", {}, T("Why this one?")), h("p.small.file", {}, x.release), box, h(".row", {}, h("button", { onclick: () => d.close() }, T("Close")))));
+  try { box.replaceChildren(...explanation(await api("GET", `history/${x.id}/why`)).flat(Infinity).filter(Boolean)); }
+  catch (e) { box.replaceChildren(h("p.note", {}, e.message)); }
 }
 
 // The statistics page. Each chart has one thing in it, so its heading says what the colour is

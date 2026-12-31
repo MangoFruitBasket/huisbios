@@ -14,6 +14,7 @@ from pathlib import Path
 
 from .connectors.base import ConnectorError
 from .diary import note
+from .series import hints
 from .store import Store
 
 EVERY, SOON = 6 * 3600, 600         # seconds between two copies of the history, and at least before one for the page
@@ -26,11 +27,23 @@ PROTOCOL = {"1": "usenet", "2": "torrent", "usenet": "usenet", "torrent": "torre
 
 
 def record(store: Store, what: str, kind: str, title: str, *, n: int = 1, size: int = 0, source: str = "", protocol: str = "", release: str = "", why: str = "",
-           at: float | None = None, app: str = OWN, key: str | None = None, job: str = "") -> None:
+           at: float | None = None, app: str = OWN, key: str | None = None, job: str = "") -> int:
     """what is grab, filed, failed, subtitle, or own for a link or file you added yourself, which only the history shows. For a subtitle, source is the site and
-    release the language. The same key is only counted once."""
-    store.run("INSERT INTO events (at,what,kind,title,n,size,source,protocol,release,why,app,key,job) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET n=MAX(n, excluded.n)",
-              at or time.time(), what, kind, title, n, size or 0, source or "", protocol or "", release, why[:600], app, key, job)
+    release the language. The same key is only counted once. Gives the number of a new line."""
+    return store.run("INSERT INTO events (at,what,kind,title,n,size,source,protocol,release,why,app,key,job) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET n=MAX(n, excluded.n)",
+              at or time.time(), what, kind, title, n, size or 0, source or "", protocol or "", release, why[:600], app, key, job).lastrowid
+
+
+def keep_why(store: Store, event: int, about: dict) -> None:
+    """Why the release of this line was taken (films/picked.py)."""
+    store.run("INSERT OR REPLACE INTO picks (event,data) VALUES (?,?)", event, json.dumps(about))
+
+
+def keep_came(store: Store, kind: str, release: str, came: dict) -> None:
+    """Which subtitles were in that download after all."""
+    row = store.one("SELECT p.event, p.data FROM picks p JOIN events e ON e.id=p.event WHERE e.kind=? AND e.release=? ORDER BY e.id DESC LIMIT 1", kind, release)
+    if row:
+        keep_why(store, row["event"], json.loads(row["data"]) | {"came": came})
 
 
 def about_grab(store: Store, what: str, kind: str, title: str, g: dict, why: str = "", at: float | None = None) -> None:
@@ -189,12 +202,24 @@ class Stats:
                 x |= {"state": "done", "ended": r["at"], "why": ""}
             elif r["what"] == "failed" and x["state"] != "done":
                 x |= {"state": "failed", "ended": r["at"], "why": r["why"]}
+        kept = {r["event"] for r in self.store.all("SELECT event FROM picks")}
+        for x in found:
+            # of what another app took there is only the name to go by, but that it chose is worth knowing
+            x["explained"] = x["id"] in kept or x["app"] != OWN and x["kind"] != "other"
         q = q.strip().lower()
         found = [x for x in reversed(found) if (not kind or x["kind"] == kind) and (not q or q in f"{x['title']} {x['release']} {x['source']}".lower())]
         found.sort(key=lambda x: -x["at"])
         start = next((i + 1 for i, x in enumerate(found) if x["id"] == before), 0) if before else 0
         return {"rows": found[start:start + SHOWN], "more": len(found) > start + SHOWN, "problems": [self.problems[a.label] for a in self.apps() if a.label in self.problems],
                 "reading": self.copying.locked()}
+
+    def why(self, id: int) -> dict | None:
+        """Why the release of this download was taken, or nothing when there is no such download."""
+        e = self.store.one("SELECT title, release, app, kind FROM events WHERE id=?", id)
+        if not e:
+            return None
+        row = self.store.one("SELECT data FROM picks WHERE event=?", id)
+        return e | {"pick": json.loads(row["data"]) if row else None, "subs": hints.read({"title": e["release"]})}
 
     def about(self, first: date | None, last: date | None) -> dict:
         start = {r["app"]: r["at"] for r in self.store.all("SELECT app, MIN(at) at FROM events GROUP BY app ORDER BY app=? DESC, app", OWN)}
