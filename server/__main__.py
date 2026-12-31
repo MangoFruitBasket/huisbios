@@ -100,7 +100,7 @@ async def main():
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop)
-    keepers = [asyncio.create_task(x.keep()) for x in (vpn, usenet, series, films, home, push, subtitles, routine, stats, popular, viewing)] + [asyncio.create_task(watch([series, films]))]
+    keepers = [asyncio.create_task(x.keep()) for x in (vpn, usenet, series, films, home, push, subtitles, routine, stats, popular, viewing)] + [asyncio.create_task(watch([series, films])), asyncio.create_task(requests.fill_airing())]
     await asyncio.gather(*(s._serve() for s in servers))
     for k in keepers:
         k.cancel()

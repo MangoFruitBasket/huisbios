@@ -24,6 +24,16 @@ class Requests:
         self.store, self.hub = store, hub
         self.push = None        # sends the notifications, set at the start
 
+    async def fill_airing(self) -> None:
+        """Once after a start: requests from before it was kept whether a series has ended. What can't be found now is tried again after the next start."""
+        for r in self.store.all("SELECT DISTINCT ref FROM requests WHERE kind='series' AND airing IS NULL"):
+            try:
+                title = next((t for t in await self.hub.library("series").lookup(r["ref"]) if t.ref == r["ref"]), None)
+            except ConnectorError:
+                continue
+            if title and title.airing:
+                self.store.run("UPDATE requests SET airing=? WHERE ref=? AND airing IS NULL", title.airing, r["ref"])
+
     def used(self, user_id: int) -> int:
         return self.store.one("SELECT COUNT(*) n FROM request_people p JOIN requests r ON r.id=p.request_id "
                               "WHERE p.user_id=? AND p.created>? AND r.status!='declined'",

@@ -115,3 +115,14 @@ def test_asked_again_after_that_is_not_finished(w):
     w.say(rid, w.anna)
     w.request("tvdb:1", w.anna, kind="series", status="pending")          # the rest
     assert asyncio.run(w.requests.done_titles()) == []
+
+
+def test_older_requests_learn_whether_the_series_ended(w):
+    async def lookup(ref):
+        return [Title("series", ref, ref, airing="ended")]
+    w.hub.library = lambda kind: type("L", (), {"lookup": staticmethod(lookup)})()
+    w.request("tvdb:1", w.anna, kind="series", status="pending")
+    w.request("tmdb:2", w.anna, status="pending")
+    asyncio.run(w.requests.fill_airing())
+    rows = w.mine(w.anna)
+    assert (rows["tvdb:1"]["airing"], rows["tmdb:2"]["airing"]) == ("ended", None)
