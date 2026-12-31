@@ -35,7 +35,7 @@ def record(store: Store, what: str, kind: str, title: str, *, n: int = 1, size: 
 
 
 def keep_why(store: Store, event: int, about: dict) -> None:
-    """Why the release of this line was taken (films/picked.py)."""
+    """Why the release of this line was taken (picked.py)."""
     store.run("INSERT OR REPLACE INTO picks (event,data) VALUES (?,?)", event, json.dumps(about))
 
 

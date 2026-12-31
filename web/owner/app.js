@@ -835,21 +835,29 @@ function downloaded(rows) {
 
 // Why a release was taken: what else there was at that moment, and what was known about its subtitles
 const AHEAD = { edition: T("the edition you chose"), quality: T("picture quality"), repair: T("a repaired version"), both: T("Dutch and English subtitles"), dutch: T("Dutch subtitles"), other: T("subtitles in only other languages"),
-  english: T("English subtitles"), size: T("file size"), usenet: T("NZB goes before torrent"), shared: T("fewer people share it"), newer: T("it is older") };
-const ORDERED = { quality: T("picture quality"), both: T("Dutch and English together"), dutch: T("Dutch subtitles"), other: T("not only other languages"), english: T("English subtitles") };
+  english: T("English subtitles"), size: T("file size"), usenet: T("NZB goes before torrent"), shared: T("fewer people share it"), newer: T("it is older"),
+  whole: T("it isn't a whole season"), fewer: T("it holds more episodes"), first: T("it starts at a later episode"), pack: T("its subtitles don't beat those of the whole season") };
+const ORDERED = { quality: T("picture quality"), both: T("Dutch and English together"), dutch: T("Dutch subtitles"), other: T("not only other languages"), english: T("English subtitles"), season: T("season in one piece") };
+const SEASON = { whole: T("No separate episode fitted your order better, so the season was taken in one piece."), rest: T("The season in one piece, for the episodes that didn't get a release of their own with better subtitles."),
+  back: T("The release of its own didn't work out, so the season in one piece was used.") };
+function episodesOf(list) {
+  const seasons = [...new Set(list.map(e => e[0]))];
+  return seasons.map(s => { const n = list.filter(e => e[0] === s).map(e => e[1]); return `${T`Season ${s}`}, ${n.length === 1 ? T`Episode ${n[0]}` : T`Episodes ${n.join(", ")}`}`; }).join(". ");
+}
 const STARTED = { itself: T("Found by a search that Thuisbios did by itself."), asked: T("Found by a search that you started."), news: T("Found among the newest uploads.") };
 const subsOf = s => expected(s).text || T("Nothing known about subtitles");
 const releaseLine = (r, extra) => h("li", {}, h(".grow", {}, h("strong.small.file", {}, r.title), h("p.dim.small", {}, [NZB[r.protocol], r.quality, r.size && size(r.size), r.source].filter(Boolean).join(", ")),
   h("p.small", { class: expected(r.subs).look }, subsOf(r.subs)), extra));
 function cameWith(c) {
   const names = list => list.map(x => LANGUAGE.of(x)).join(", ");
-  const all = [c.text.length > 0 && names(c.text), c.pictures.length > 0 && T`as pictures only: ${names(c.pictures)}`, c.unnamed && T("one without a language")].filter(Boolean);
+  const all = [c.text.length > 0 && names(c.text), c.some?.length > 0 && T`only with some episodes: ${names(c.some)}`, c.pictures.length > 0 && T`as pictures only: ${names(c.pictures)}`, c.unnamed && T("one without a language")].filter(Boolean);
   if (c.unread) all.push(T("what is inside the video couldn't be read"));
-  return T`Came with the download: ${all.join(". ") || T("no subtitles")}.`;
+  return T`Came with the download: ${all.join("; ") || T("no subtitles")}.`;
 }
 function verdict(p) {
   if (p.verdict === "hand") return T("You chose this one yourself.");
   if (p.verdict === "unknown") return T("Nothing was known about its subtitles beforehand, so what came with it is luck.");
+  if (p.verdict === "fresh") return T("It came by with Dutch and English subtitles expected, so nothing else was looked up.");
   if (p.verdict === "only") return T("It was the only suitable release, so there was nothing to choose between.");
   if (p.verdict === "same") return T("Your subtitle preference made no difference: the same release would have been taken without it.");
   return T("Your subtitle preference made the difference.");
@@ -858,8 +866,11 @@ function explanation(d) {
   const p = d.pick;
   if (!p) return [h("p", {}, T`${d.app} chose this one, not Thuisbios. Your subtitle preference had no part in it, so any subtitles you got are luck.`),
     h("p.small.dim", {}, expected(d.subs).text || T("The name says nothing about subtitles."))];
-  return [h("p", {}, h("strong", {}, verdict(p))),
-    p.instead && h("p.small", {}, T`Without it, this one would have been taken: ${p.instead.title}. ${subsOf(p.instead.subs)}.`),
+  const without = i => p.season === "apart" ? T`Without it, this episode would have come with the whole season: ${i.title}. ${subsOf(i.subs)}.` : T`Without it, this one would have been taken: ${i.title}. ${subsOf(i.subs)}.`;
+  return [p.episodes && h("p.small.dim", {}, episodesOf(p.episodes)),
+    h("p", {}, h("strong", {}, verdict(p))),
+    p.instead && h("p.small", {}, without(p.instead)),
+    SEASON[p.season] && h("p.small", {}, SEASON[p.season]),
     p.came && h("p", {}, cameWith(p.came)),
     h("p.small.dim", {}, [p.how !== "hand" && STARTED[p.how], p.earlier && T`Taken from the releases found on ${moment(p.earlier)}.`].filter(Boolean).join(" ")),
     h("h3", {}, T("Expected subtitles")), h("p.small", { class: expected(p.picked.subs).look }, subsOf(p.picked.subs)), p.picked.why.map(w => h("p.small.bad", {}, S(w))),
