@@ -126,6 +126,7 @@ a.watch { display: flex; align-items: center; justify-content: center; color: va
 .names { margin: 0; padding: .5rem 0 .5rem 1.25rem; max-height: 12rem; overflow: auto; }
 .picking { margin-top: 1.25rem; } .picking .filters { margin-bottom: .75rem; } .choice .row { margin: 0; }
 section > p + .filters { margin-top: .75rem; }
+h3.part { margin: 1.1rem 0 .3rem; }
 
 /* Statistics */
 .range { margin-top: 1rem; } .range label { flex: 0 1 11rem; } .range select, .range input { width: 100%; }

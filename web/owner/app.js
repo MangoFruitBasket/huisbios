@@ -417,7 +417,8 @@ const views = {
       h("section", {}, vpnBox(vpn))];
     if (on) out.push(h("section", {}, h("h2", {}, T("Your torrents")), list.error ? h("p.note", {}, list.error) : [
       h("p.dim.num", {}, T`${pace(list.status.down)} down, ${pace(list.status.up)} up`, list.slow_until && [". ", h("a", { href: "#settings/torrents" }, T`Slower until ${list.slow_until}`)]),
-      list.rows.length ? h("ul.list", {}, list.rows.map(torrent)) : h("p.dim", {}, T("Nothing here yet. Find something below, or add a link or file."))]));
+      list.rows.length ? [[T("Downloading"), list.rows.filter(t => !complete(t)), T("Nothing is downloading now.")], [T("Seeding"), list.rows.filter(complete), T("Nothing is seeding now.")]].map(([name, rows, none]) =>
+        [h("h3.part", {}, rows.length ? `${name} (${rows.length})` : name), rows.length ? h("ul.list", {}, rows.map(torrent)) : h("p.dim", {}, none)]) : h("p.dim", {}, T("Nothing here yet. Find something below, or add a link or file."))]));
     // the search box and results stay in place while the rest of the page refreshes, until you go to another page
     browser.torrent ??= finder(src, "torrent");
     out.push(browser.torrent);
@@ -1029,6 +1030,8 @@ const toBin = list => sure(T`Move ${one(list.length, "extra file")} to the bin?`
   show();
   return T`${one(moved, "file")} moved to the bin.`;
 });
+// everything is in: it seeds, waits for its turn to, or is finished with that. After an error only the size tells
+const complete = t => ["seeding", "waiting to share", "done"].includes(t.state) || t.state === "error" && t.size > 0 && t.done >= t.size;
 function torrent(t) {
   const part = t.size ? 100 * t.done / t.size : 0, item = a => act(async () => { await api("POST", `torrents/${t.hash}/${a}`); show(); });
   const stopped = ["paused", "done", "error"].includes(t.state), files = h("input", { type: "checkbox" });
