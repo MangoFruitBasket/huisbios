@@ -80,13 +80,13 @@ export const AIRING = {
 };
 const DRAWN = {
   continuing: '<path d="M18.5 9A7 7 0 1 0 19 13.5" fill="none"/><path d="M19.5 4.5V10H14" fill="none"/>',
-  ended: '<path d="M6.5 21V4" fill="none"/><path d="M6.5 4.5h11l-2.5 4 2.5 4h-11z" fill="currentColor"/>',
+  ended: '<path d="M6.5 21V4" fill="none"/><path d="M6.5 4.5h11l-2.5 4 2.5 4h-11z" fill="none"/>',
   undecided: '<path d="M8.5 8.8a3.6 3.6 0 1 1 5.2 3.2c-1.2.7-1.7 1.3-1.7 2.8" fill="none"/><path d="M12 19.2h.01" fill="none"/>',
   upcoming: '<circle cx="12" cy="12" r="8" fill="none"/><path d="M12 7.5V12l3.5 2" fill="none"/>',
 };
 export function airingMark(kind) {
   const x = h("span.airing", { class: kind, role: "img", "aria-label": AIRING[kind], title: AIRING[kind] });
-  x.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">${DRAWN[kind]}</svg>`;
+  x.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${DRAWN[kind]}</svg>`;
   return x;
 }
 export function poster(item) {
