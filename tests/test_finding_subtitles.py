@@ -1005,7 +1005,9 @@ async def test_the_speech_check_is_only_tried(w):
         await w.s.by_hand("film", id, speech=True)
         await asyncio.gather(*w.s.tasks)
         return w.s.now("film", id)["jobs"][0]["rows"][0]
-    before = path.stat()
+    # not when it was last read: reading it is the whole point
+    written = lambda: (s := path.stat()) and (s.st_ino, s.st_size, s.st_mtime_ns)
+    before = written()
     with pytest.MonkeyPatch.context() as m:
         m.setattr("server.speech.listen", listen)
         row = await test()
@@ -1016,7 +1018,7 @@ async def test_the_speech_check_is_only_tried(w):
         # kept, with what was heard and when the lines are, but none of their words
         kept = json.loads(w.s.reports("film", id))
         assert kept["speech_test"] and len(kept["lines"]) == len(ENGLISH) and kept["speech"] and kept["heard"] == "0990" and len(kept["rows"]) == 9
-        assert path.stat() == before and [*path.parent.iterdir()] == [path] and not w.net.calls
+        assert written() == before and [*path.parent.iterdir()] == [path] and not w.net.calls
         # speech of something else: the timing isn't found
         heard["speech"] = said_at(align.invented(123)[0])
         assert (await test())["result"] == "Speech check: the timing of this video wasn't found."
