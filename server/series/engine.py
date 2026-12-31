@@ -12,6 +12,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from ..connectors.arr import poster_of
 from ..connectors.base import ConnectorError, Library, QueueItem, Title
 from ..connectors.torrents import COMPLETE
 from ..diary import note, speed
@@ -20,7 +21,7 @@ from ..posters import Posters
 from ..searches import Kept, Line, News, Reuse, Searches, found_earlier, started_by, twice
 from ..stats import about_grab, record
 from ..store import Store
-from . import align, choose, files, hints, lines, names, numbering, subs, tracks
+from . import align, choose, files, hints, kept, lines, names, numbering, subs, tracks
 from .guide import Guide, number_scene
 
 SCHEMA = """
@@ -38,6 +39,7 @@ CREATE TABLE IF NOT EXISTS grabs (
   source TEXT NOT NULL DEFAULT '', size INTEGER NOT NULL DEFAULT 0, quality TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'downloading', problem TEXT NOT NULL DEFAULT '',
   created REAL NOT NULL, moved REAL NOT NULL, done INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS refused_releases (release TEXT NOT NULL, source TEXT NOT NULL, why TEXT NOT NULL, created REAL NOT NULL, PRIMARY KEY (release, source));
+CREATE TABLE IF NOT EXISTS series_kept (tvdb INTEGER PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS leftovers (protocol TEXT NOT NULL, job TEXT NOT NULL, PRIMARY KEY (protocol, job));
 CREATE TABLE IF NOT EXISTS series_log (id INTEGER PRIMARY KEY, created REAL NOT NULL, series TEXT NOT NULL, what TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', trial INTEGER NOT NULL DEFAULT 0);
 """
@@ -192,6 +194,35 @@ class BuiltinSeries(Library):
                 out[e] = json.loads(g["quality"])
         return out
 
+    # ---- what was taken over from Sonarr, see kept.py
+    def kept_of(self, tvdb: int) -> dict | None:
+        r = self.store.one("SELECT data FROM series_kept WHERE tvdb=?", tvdb)
+        return json.loads(r["data"]) if r else None
+
+    def keep_of(self, tvdb: int, data: dict | None) -> None:
+        if data:
+            self.store.run("INSERT OR REPLACE INTO series_kept (tvdb,data) VALUES (?,?)", tvdb, json.dumps(data))
+        else:
+            self.store.run("DELETE FROM series_kept WHERE tvdb=?", tvdb)
+
+    async def shows_of(self, ref: str) -> list[dict]:
+        """The show behind tvdb:N. From TVmaze, and otherwise what was kept when it came over from Sonarr."""
+        found = await self.guide.search(ref)
+        data = None if found else self.kept_of(int(ref.split(":")[1]))
+        return [data["show"]] if data else found
+
+    async def source_of(self, maze: int, tvdb: int) -> tuple[dict, list[dict], list[str]]:
+        """Like guide.details. maze 0: TVmaze doesn't have it, and what Sonarr said is all there is.
+        Put the episodes through kept.merge, after the last wait: a move can change what is kept in the meantime."""
+        if maze:
+            return await self.guide.details(maze)
+        if not (data := self.kept_of(tvdb)):
+            raise ConnectorError("TVmaze doesn't have this series, so Thuisbios can't follow it.")
+        return data["show"], [], data["show"]["names"]
+
+    def imdb_kept(self, s: dict) -> str:
+        return ((self.kept_of(s["tvdb"]) or {}).get("show") or {}).get("imdb") or ""
+
     # ---- the Library contract
     async def check(self, write: bool = True) -> str:
         if not self.root.is_dir() or not os.access(self.root, os.X_OK | (os.W_OK if write else os.R_OK)):
@@ -227,17 +258,23 @@ class BuiltinSeries(Library):
         if term.startswith("tvdb:"):
             title, _ = await self.preview(term)
             return [title] if title else []
-        return [self.found(s) for s in await self.guide.search(term)]
+        found = await self.guide.search(term)
+        there = {s["tvdb"] for s in found}
+        # one that TVmaze doesn't have, or has without TheTVDB's number, can still be found by its name after removing it
+        own = [json.loads(r["data"])["show"] for r in self.store.all("SELECT data FROM series_kept")]
+        found += [s for s in own if s["tvdb"] not in there and term.strip().lower() in s["title"].lower()]
+        return [self.found(s) for s in found]
 
     @staticmethod
     def found(s: dict) -> Title:
         return Title("series", f"tvdb:{s['tvdb']}", s["title"], s["year"], s["overview"], s["poster"], known=s.get("known", 0))
 
     async def preview(self, ref: str) -> tuple[Title | None, list[dict]]:
-        shows = await self.guide.search(ref)
+        shows = await self.shows_of(ref)
         if not shows:
             return None, []
-        _, eps, _ = await self.guide.details(shows[0]["maze"])
+        _, eps, _ = await self.source_of(shows[0]["maze"], shows[0]["tvdb"])
+        eps = kept.merge(eps, self.kept_of(shows[0]["tvdb"]))
         title = self.found(shows[0])
         title.seasons = [{"number": n, "monitored": False, "have": 0, "total": sum(e["season"] == n for e in eps)} for n in sorted({e["season"] for e in eps})]
         return title, [{"id": None, "season": e["season"], "number": e["number"], "title": e["title"], "date": e["stamp"] or e["date"], "have": False, "monitored": False} for e in eps]
@@ -255,11 +292,12 @@ class BuiltinSeries(Library):
         tvdb = int(ref.split(":")[1])
         if self.store.one("SELECT 1 FROM series WHERE tvdb=?", tvdb):
             raise ConnectorError("This series is already in the library.")
-        found = await self.guide.search(ref)
+        found = await self.shows_of(ref)
         if not found:
             raise ConnectorError("TVmaze doesn't have this series, so Thuisbios can't follow it.")
+        was = (self.kept_of(tvdb) or {}).get("folder")          # it can have had a folder of another name in Sonarr
         profile = profile or self.store.get("series_profile", 5)
-        id = self.insert(found[0], profile if profile in choose.PROFILES else 5)
+        id = self.insert(found[0], profile if profile in choose.PROFILES else 5, was if was and (self.root / was).is_dir() else None)
         try:
             await self.refresh(id)
         except BaseException:
@@ -582,19 +620,23 @@ class BuiltinSeries(Library):
     # ---- episode data
     async def refresh(self, id: int) -> None:
         s = self.one(id)
-        show, eps, other = await self.guide.details(s["maze"])
-        warning = ""
+        show, eps, other = await self.source_of(s["maze"], s["tvdb"])
+        warning, rows, failed = "", None, None
         try:
             await self.guide.renew_xem()
-            number_scene(eps, rows := await self.guide.scene_map(s["tvdb"]))
-            scene = int(bool(rows))
+            rows = await self.guide.scene_map(s["tvdb"])
         except ConnectorError as e:
-            # keep the numbering we had
+            failed = e
+        eps = kept.merge(eps, self.kept_of(s["tvdb"]))
+        if not failed:
+            number_scene(eps, rows)
+            scene = int(bool(rows))
+        else:           # keep the numbering we had
             old = {(e["season"], e["number"]): e for e in self.parts(id)}
             for x in eps:
                 was = old.get((x["season"], x["number"]), {})
                 x["scene"], x["scene2"] = was.get("scene"), was.get("scene2")
-            scene, warning = s["scene"], str(e) if s["scene"] else ""
+            scene, warning = s["scene"], str(failed) if s["scene"] else ""
         have = {(e["season"], e["number"]): e for e in self.parts(id)}
         follow = {n: any(e["monitored"] for e in have.values() if e["season"] == n) for n in {k[0] for k in have}}
         with self.store.transaction():
@@ -623,15 +665,20 @@ class BuiltinSeries(Library):
             found = await asyncio.to_thread(files.scan, self.root / s["path"])
         at: dict[int, tuple] = {}
         lost, every = [], []
+        linked = (self.kept_of(s["tvdb"]) or {}).get("files") or {}
         for path, p in found:
             # our own files use the ordinary numbering, whatever the scene does
             hit = choose.match_episodes(p, s, eps, scene=False) if p and not p.full_season else []
+            link = None if hit else linked.get(str(path.relative_to(self.root / s["path"])))
+            if link:                # the name can't be read, but Sonarr said which episodes these are
+                hit = [e for e in eps if [e["season"], e["number"]] in link["episodes"]]
             if not hit:
                 lost.append(str(path.relative_to(self.root)))
                 continue
             known = next((e["file"] for e in hit if e["file"] and e["file"]["path"] == str(path.relative_to(self.root))), None)
-            f = known or files.describe(path, self.root, p.quality, p.group, p.languages)
-            if not p.split_episode:
+            f = known or files.describe(path, self.root, names.Quality(link["quality"], link["version"], link["real"]) if link else p.quality,
+                                        link["group"] if link else p.group, link["languages"] if link else p.languages)
+            if link or not p.split_episode:
                 every.append((f, hit))
             for e in hit:
                 # your own choice first, then quality, and between equals the one that is in use
@@ -1457,15 +1504,8 @@ class BuiltinSeries(Library):
                     continue
                 id = None
                 try:
-                    found = await self.guide.search(f"tvdb:{tvdb}")
-                    if not found:
-                        raise ConnectorError("TVmaze doesn't have it.")
                     theirs = await sonarr.get("episode", seriesId=x["id"])
-                    id = self.insert(found[0] | {"kind": x.get("seriesType") or found[0]["kind"]}, self.profile_like(x, self._profiles), self.folder_of(x), bool(x.get("monitored")))
-                    await self.refresh(id)
-                    self.follow_like(id, theirs)
-                    await self.look_at_files(id)
-                    problem = self.compare_numbers(id, theirs)
+                    id, there, problem, _ = await self.bring(sonarr, x, theirs, self.profile_like(x, self._profiles), bool(x.get("monitored")))
                     if not problem and any(e.get("hasFile") for e in theirs) and not (self.root / self.folder_of(x)).is_dir():
                         problem = f"Folder not found: Sonarr keeps it in {x.get('path')}, and that isn't in the series folder of Thuisbios. So Thuisbios doesn't follow it."
                     self.leave_known(id, theirs, x["title"])
@@ -1485,18 +1525,12 @@ class BuiltinSeries(Library):
 
     async def take_in(self, sonarr, x: dict, profiles: dict) -> tuple[int, str]:
         """One series of Sonarr, not followed yet. Changes nothing in Sonarr or on disk. An error means that it has to stay there."""
-        found = await self.guide.search(f"tvdb:{x.get('tvdbId') or 0}")
-        if not found:
-            raise ConnectorError("TVmaze doesn't have this series, so Thuisbios can't follow it.")
         folder = self.folder_of(x)
         if self.store.one("SELECT 1 FROM series WHERE path=?", folder):
             raise ConnectorError(f"Another series in Thuisbios uses the folder {folder}.")
         theirs = await sonarr.get("episode", seriesId=x["id"])
-        id = self.insert(found[0] | {"kind": x.get("seriesType") or found[0]["kind"]}, self.profile_like(x, profiles), folder, False)
-        await self.refresh(id)
-        self.follow_like(id, theirs)
-        there, _ = await self.look_at_files(id)
-        if problem := self.compare_numbers(id, theirs):
+        id, there, problem, said = await self.bring(sonarr, x, theirs, self.profile_like(x, profiles), False)
+        if problem:
             raise ConnectorError(problem)
         if any(e.get("hasFile") for e in theirs):
             if not (self.root / folder).is_dir():
@@ -1505,7 +1539,84 @@ class BuiltinSeries(Library):
                 raise ConnectorError(f"Thuisbios doesn't recognise any of the episodes in the folder {folder}.")
         lost = self.leave_known(id, theirs, x["title"])
         await self.leave_content(sonarr, id, theirs, (profiles.get(x.get("qualityProfileId")) or {}).get("upgradeAllowed"), x["id"])
-        return id, f"Episodes that weren't recognised: {lost}. Thuisbios doesn't look for these." if lost else ""
+        if lost:
+            said.append(f"Episodes that weren't recognised: {lost}. Thuisbios doesn't look for these.")
+        return id, " ".join(said)
+
+    async def bring(self, sonarr, x: dict, theirs: list[dict], profile: int, monitored: bool) -> tuple[int, int, str, list[str]]:
+        """Puts a series of Sonarr in the library and looks at its files. Gives its id, how many episodes have a file, why it
+        can't be followed (or nothing), and what to tell the owner about what was taken over from Sonarr."""
+        tvdb, today = x.get("tvdbId") or 0, time.strftime("%Y-%m-%d")
+        found = await self.guide.search(f"tvdb:{tvdb}") if tvdb else []
+        show = found[0] if found else await self.by_name(x, theirs, today) if tvdb else None
+        if not show and not (tvdb and theirs):
+            raise ConnectorError("TVmaze doesn't have this series, so Thuisbios can't follow it.")
+        missing = not show
+        show = (show or kept.show_from(x, poster_of(x))) | {"kind": x.get("seriesType") or (show or {}).get("kind") or "standard"}
+        data = {"show": show | {"names": show.get("names") or [], "imdb": x.get("imdbId") or ""}, "folder": self.folder_of(x), "files": {}}
+        before, id = self.kept_of(tvdb), None
+        try:
+            # first TVmaze as it is, unless it doesn't have the series. Without TheTVDB's number it is kept in any case, to add it again.
+            self.keep_of(tvdb, None if found else data | kept.take(theirs, {e["seasonNumber"] for e in theirs} if missing else set(), today))
+            id = self.insert(show, profile, self.folder_of(x), monitored)
+
+            async def look() -> tuple[int, list[str]]:
+                await self.refresh(id)
+                self.follow_like(id, theirs)
+                return await self.look_at_files(id)
+
+            there, lost = await look()
+            problem = self.compare_numbers(id, theirs)
+            own: set[int] = set()
+            if problem:
+                seasons = {e["seasonNumber"] for e in theirs if e["seasonNumber"]}
+                # the seasons that differ come from Sonarr; if that isn't enough, all of them
+                for own in (numbering.differing(self.parts(id), kept.rows(theirs), today), seasons):
+                    self.keep_of(tvdb, data | kept.take(theirs, own, today))
+                    self.store.run("DELETE FROM episodes WHERE series_id=?", id)          # just made, so nothing is lost
+                    there, lost = await look()
+                    if not (problem := self.compare_numbers(id, theirs)):
+                        break
+            matched = 0
+            if lost and theirs:
+                folder = self.root / self.one(id)["path"]
+                unread = {str((self.root / p).relative_to(folder)) for p in lost}
+                if linked := kept.links(theirs, await sonarr.get("episodefile", seriesId=x["id"]), unread):
+                    now = self.kept_of(tvdb) or data | kept.take(theirs, set(), today)
+                    self.keep_of(tvdb, now | {"files": linked})
+                    there, lost = await self.look_at_files(id)
+                    matched = len(linked)
+        except BaseException:
+            if id:
+                self.store.run("DELETE FROM series WHERE id=?", id)
+            self.keep_of(tvdb, before)
+            raise
+        said = []
+        if missing:
+            said.append("TVmaze doesn't have it, so Thuisbios keeps Sonarr's list of episodes.")
+            if not show["ended"]:
+                said.append("New episodes won't show up by themselves.")
+        elif own and not problem:
+            running = not show["ended"] and x.get("status") != "ended"
+            said.append("Where TVmaze counts differently, Thuisbios took over Sonarr's numbering.")
+            last = max((e["seasonNumber"] for e in theirs if (e.get("airDate") or "9999") < today), default=0)
+            if running and last in own:
+                said.append(f"New episodes of season {last} may not show up by themselves.")
+        if matched:
+            said.append(f"Files that Sonarr matched to their episode: {matched}.")
+        return id, there, problem, said
+
+    async def by_name(self, x: dict, theirs: list[dict], today: str) -> dict | None:
+        """TVmaze sometimes has a series without TheTVDB's number. Found by name, it must have the same episodes as Sonarr has."""
+        for r in await self.guide.maze("/search/shows", q=kept.bare(x["title"])) or []:
+            s = self.guide.show(r["show"])
+            years = x.get("year") and s["year"] and abs(x["year"] - s["year"]) > 1
+            if s["tvdb"] not in (0, x["tvdbId"]) or years or not kept.same_name(s["title"], x["title"]):
+                continue
+            _, eps, other = await self.guide.details(s["maze"])
+            if kept.same_show(eps, theirs, today):
+                return s | {"tvdb": x["tvdbId"], "names": other}
+        return None
 
     async def leave_content(self, sonarr, id: int, theirs: list[dict], upgrades: bool | None, their_id: int) -> None:
         """A file that Sonarr was content with isn't downloaded again in another quality."""

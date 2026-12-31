@@ -1054,8 +1054,8 @@ class Subtitles:
             s = self.series.one(e["series_id"])
             if s["id"] not in self.imdb:
                 try:
-                    show = await self.series.guide.maze(f"/shows/{s['maze']}") or {}
-                    self.imdb[s["id"]] = (show.get("externals") or {}).get("imdb") or ""
+                    show = await self.series.guide.maze(f"/shows/{s['maze']}") or {} if s["maze"] else {}
+                    self.imdb[s["id"]] = (show.get("externals") or {}).get("imdb") or self.series.imdb_kept(s)
                 except ConnectorError:          # by name works as well
                     pass
             want = Wanted(kind, item, f"{s['title']} S{e['season']:02}E{e['number']:02}", s["title"], self.series.root / e["file"]["path"], self.series.root, e["file"].get("release") or "", s["year"], self.imdb.get(s["id"], ""), None, e["season"], e["number"], self.series)

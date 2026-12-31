@@ -471,6 +471,11 @@ export const SERVER = {
   "Folder not found: Sonarr keeps it in {}, and that isn't in the series folder of Thuisbios.": "Map niet gevonden: Sonarr bewaart deze in {}, en dat staat niet in de seriemap van Thuisbios.",
   "Thuisbios doesn't recognise any of the episodes in the folder {}.": "Thuisbios herkent geen van de afleveringen in de map {}.",
   "Episodes that weren't recognised: {}. Thuisbios doesn't look for these.": "Afleveringen die niet zijn herkend: {}. Thuisbios zoekt hier niet naar.",
+  "TVmaze doesn't have it, so Thuisbios keeps Sonarr's list of episodes.": "TVmaze heeft deze niet, dus Thuisbios bewaart de afleveringenlijst van Sonarr.",
+  "New episodes won't show up by themselves.": "Nieuwe afleveringen verschijnen niet vanzelf.",
+  "Where TVmaze counts differently, Thuisbios took over Sonarr's numbering.": "Waar TVmaze anders telt, heeft Thuisbios de nummering van Sonarr overgenomen.",
+  "New episodes of season {} may not show up by themselves.": "Nieuwe afleveringen van seizoen {} verschijnen mogelijk niet vanzelf.",
+  "Files that Sonarr matched to their episode: {}.": "Bestanden die Sonarr aan hun aflevering koppelde: {}.",
   "Radarr has a file of this film in {}, and Thuisbios can't find it in the films folder.": "Radarr heeft een bestand van deze film in {}, en Thuisbios vindt het niet in de filmmap.",
   "What you have came from Sonarr, which was content with it.": "Wat je hebt komt uit Sonarr, en dat was er tevreden mee.",
   // languages, states and other single words

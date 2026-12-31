@@ -96,10 +96,12 @@ async def test_series_over_and_back(w):
 @run
 async def test_what_does_not_fit_stays_with_sonarr(w):
     sonarr(w)
-    job = await move(w, "tvdb:1001", "tvdb:1003", "tvdb:9999", "tvdb:5555", "tvdb:1006")
+    w.a.more["episode"] = lambda q, ask=w.a.more["episode"]: [] if q["seriesId"] == "3" else ask(q)          # nothing to go by at all
+    job = await move(w, "tvdb:1003", "tvdb:9999", "tvdb:5555", "tvdb:1006")
     assert [x["title"] for x in job["done"]] == ["Signal Box"]
-    assert [x["why"].split(" ")[0] for x in job["left"]] == ["Numbering", "Folder", "TVmaze", "It"], job["left"]
+    assert [x["why"].split(" ")[0] for x in job["left"]] == ["Folder", "TVmaze", "It"], job["left"]
     assert [s["title"] for s in w.e.every()] == ["Signal Box"] and [k for k, v in followed(w.a).items() if not v] == ["Signal Box"]
+    assert not w.store.all("SELECT * FROM series_kept")
     assert "Not moved" in [x["what"] for x in w.e.log()]
 
 

@@ -37,8 +37,9 @@ def began(eps: list[dict]) -> date | None:
     return min((date.fromisoformat(e["date"]) for e in eps if e["date"]), default=None)
 
 
-def compare(ours: list[dict], theirs: list[dict], today: str) -> tuple[int, int]:
-    """How many episodes have another number, and how many could be compared. Both lists: season, number, title and date."""
+def look(ours: list[dict], theirs: list[dict], today: str) -> tuple[list[int], list[int], set[int], int]:
+    """Their seasons of the episodes that don't fit, once per episode: those that are wrong, and those of which the title has another number.
+    Then every season, of either side, that such a title touches, and how many episodes could be compared."""
     ours, theirs = ([e | {"plain": plain(e["title"])} for e in x if e["season"]] for x in (ours, theirs))
     mine = {(e["season"], e["number"]): e for e in ours}
     named: dict[str, list] = {}
@@ -55,7 +56,10 @@ def compare(ours: list[dict], theirs: list[dict], today: str) -> tuple[int, int]
         away = {m: abs((d - start).days) for m in {e["season"] for e in ours} if (d := began(seasons(ours, m)))}
         return n in away and away[n] <= SEASON and all(away[n] < x for m, x in away.items() if m != n)
 
-    wrong = moved = checked = 0
+    wrong: list[int] = []
+    moved: list[int] = []
+    touched: set[int] = set()
+    checked = 0
     fits: dict[int, bool] = {}
     for e in theirs:
         if not e["date"] or e["date"] >= today:
@@ -64,16 +68,36 @@ def compare(ours: list[dict], theirs: list[dict], today: str) -> tuple[int, int]
         key = e["season"], e["number"]
         own = mine.get(key)
         if not own:
-            wrong += 1
+            wrong.append(e["season"])
         elif e["plain"] and e["plain"] != own["plain"] and len(named.get(e["plain"], [])) == 1:
-            moved += 1                  # the same title has another number
+            moved.append(e["season"])   # the same title has another number
+            touched.add(named[e["plain"]][0][0])
         elif e["plain"] and own["plain"] and alike(e["plain"], own["plain"]):
             continue
         elif own["date"] and abs((date.fromisoformat(own["date"]) - date.fromisoformat(e["date"])).days) <= NEAR:
             continue
         elif e["plain"] and own["plain"]:
-            wrong += 1                  # another title and another date
+            wrong.append(e["season"])   # another title and another date
         else:
-            wrong += not fits.setdefault(e["season"], same_season(e["season"]))
+            if not fits.setdefault(e["season"], same_season(e["season"])):
+                wrong.append(e["season"])
+    return wrong, moved, touched, checked
+
+
+def compare(ours: list[dict], theirs: list[dict], today: str) -> tuple[int, int]:
+    """How many episodes have another number, and how many could be compared. Both lists: season, number, title and date."""
+    wrong_in, moved_in, _, checked = look(ours, theirs, today)
+    wrong, moved = len(wrong_in), len(moved_in)
     few = checked * .05
     return (wrong + moved if wrong + moved > max(2, few) or moved > max(1, few) else 0), checked
+
+
+def differing(ours: list[dict], theirs: list[dict], today: str) -> set[int]:
+    """Their seasons that can't be followed as ours has them. Stricter than compare(): once a series is known to differ, a season is only
+    followed when nothing in it points the other way. An episode that they have a file of counts as out, whatever its date says."""
+    wrong, moved, touched, _ = look(ours, theirs, today)
+    out = set(wrong) | set(moved) | touched
+    numbers = lambda eps: {(e["season"], e["number"]) for e in eps if e["season"]}
+    old = lambda eps: numbers(e for e in eps if e.get("has_file") or e["date"] and e["date"] < today)
+    out |= {s for s, _ in (old(theirs) - numbers(ours)) | (old(ours) - numbers(theirs))}
+    return out & {e["season"] for e in theirs if e["season"]}

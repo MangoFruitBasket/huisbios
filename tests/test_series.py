@@ -1004,17 +1004,19 @@ async def test_trial_touches_nothing(w):
     w.e.sonarr = Sonarr
     await w.e.copy_from(Sonarr())
     await settle(w.e)
-    assert w.e.copying["copied"] == 3 and w.e.copying["skipped"] == ["Unknown One: TVmaze doesn't have it."]
-    harbor, light, box = w.e.every()
+    # what TVmaze doesn't have, or numbers differently, comes with Sonarr's list
+    assert w.e.copying["copied"] == 4 and not w.e.copying["skipped"]
+    harbor, light, box, unknown = w.e.every()
+    assert unknown["maze"] == 0 and not unknown["warning"]
     assert harbor["warning"].startswith("Folder") and not harbor["monitored"]
     assert [e["monitored"] for e in w.e.parts(harbor["id"])] == [False] * 3 + [True] * 3      # Sonarr has the first three
     assert box["profile"] == 4 and box["path"] == "Signal Box" and set(have(w, box["id"])) == {(1, 1)}
     assert [e["monitored"] for e in w.e.parts(box["id"]) if e["season"]] == [True, True, False]
-    assert "Numbering" in light["warning"] and not light["monitored"]
+    assert not light["warning"] and light["monitored"] and {(e["season"], e["number"]) for e in w.e.parts(light["id"])} == {(s, n) for s in (1, 2, 3, 4) for n in range(1, 5)}
     w.browser.rows = [row("Signal.Box.S01E02.1080p.WEB-DL-GRP"), row("Signal.Box.S01E03.1080p.WEB-DL-GRP"), row("Lighthouse.North.S02E03.1080p.WEB-DL-GRP")]
     await w.e.news()
     await w.e.news()
-    assert [x["detail"] for x in w.e.log() if x["what"].startswith("Would")] == ["Signal.Box.S01E02.1080p.WEB-DL-GRP from Test"]
+    assert sorted(x["detail"] for x in w.e.log() if x["what"].startswith("Would")) == ["Lighthouse.North.S02E03.1080p.WEB-DL-GRP from Test", "Signal.Box.S01E02.1080p.WEB-DL-GRP from Test"]
     w.store.put("series_compared", time.time() - 9000)
     old = (NOW - timedelta(hours=1)).isoformat()
     history += [{"date": old, "sourceTitle": t, "series": {"tvdbId": 1006}, "episode": {"seasonNumber": 1, "episodeNumber": n}} for t, n in
