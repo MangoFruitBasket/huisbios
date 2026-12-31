@@ -1,8 +1,11 @@
 """The log that people share when something is wrong."""
+import asyncio
 import json
 import time
 
-from server import diary
+import httpx
+
+from server import diary, web
 
 
 def test_nothing_private_gets_out():
@@ -45,3 +48,22 @@ def test_disks(tmp_path):
     time.sleep(.1)
     assert "disks" in m.look()
     assert len(diary.about({"downloads": tmp_path})) >= 3 and "test_diary" in diary.stacks()
+
+
+def test_a_slow_answer_is_in_the_log(monkeypatch):
+    said = []
+    monkeypatch.setattr(web, "SLOW", 0.05)
+    monkeypatch.setattr(web.note, "seldom", lambda key, seconds, what, **facts: said.append((what, facts)))
+    app = web.base_app("owner")
+
+    @app.get("/week/{key}")
+    async def week(key: str):
+        await asyncio.sleep(.1 if key == "secretkey" else 0)
+
+    async def ask():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://here") as client:
+            await client.get("/week/quick")
+            await client.get("/week/secretkey")
+
+    asyncio.run(ask())
+    assert [(what, facts["page"]) for what, facts in said] == [("slow answer", "/week/{key}")]          # the key stays out

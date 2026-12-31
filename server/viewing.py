@@ -25,6 +25,7 @@ from .players import Players
 from .store import Store
 
 EVERY = 600             # seconds between readings on its own
+SOON = 300              # a page that shows it asks for a reading when the last one is older than this
 PAGE = 500
 MOST = 50_000           # plays in one reading
 PLACES = ("requests", "library")        # where it can be shown, each with its own switch per player
@@ -52,19 +53,17 @@ class Viewing:
     def shown(self, place: str) -> list[str]:
         return [p for p in self.players.saved() if self.switches(p)[place]]
 
-    async def fresh(self, age: float = 60, wait: float | None = 2) -> None:
-        """Reads again when that was a while ago, without keeping a page waiting for long."""
-        if not self.players.saved():
-            return
-        if self.reading is None or self.reading.done():
-            if time.monotonic() - self.read_at < age:
-                return
+    def fresh(self, age: float = SOON) -> asyncio.Task | None:
+        """Starts a reading when the last one was a while ago. A page never waits for it: it shows what was kept,
+        and what is new is there the next time."""
+        if (self.reading is None or self.reading.done()) and time.monotonic() - self.read_at >= age and self.players.saved():
             self.reading = asyncio.create_task(self.read())
-        await asyncio.wait([self.reading], timeout=wait)
+        return self.reading
 
     async def keep(self) -> None:
         while True:
-            await self.fresh(age=EVERY - 5, wait=None)
+            if reading := self.fresh(age=EVERY - 5):
+                await asyncio.wait([reading])
             await asyncio.sleep(EVERY)
 
     async def read(self) -> None:

@@ -15,12 +15,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .connectors import ConnectorError
+from .diary import note
 from .posters import Posters
 from .requests import RequestError
 from .store import Store
 
 WEB = Path(__file__).parent.parent / "web"
 NAME = os.environ.get("APP_NAME", "Thuisbios")
+SLOW = 1.0          # seconds: an answer to a page that takes longer goes into the log
 CSP = ("default-src 'self'; img-src 'self' https: data:; object-src 'none'; base-uri 'none'; "
        "form-action 'self'; frame-ancestors 'none'")
 
@@ -130,7 +132,12 @@ def base_app(folder: str) -> FastAPI:
         # other websites can't send this header, so they can't act on your behalf
         if request.method not in ("GET", "HEAD") and request.headers.get("x-app") != "huisbios":
             return JSONResponse({"detail": "Blocked."}, 403)
+        start = time.monotonic()
         response = await call_next(request)
+        if request.method == "GET" and (seconds := time.monotonic() - start) >= SLOW:
+            # the address as it is written in the code: a secret link doesn't end up in the log
+            page = getattr(request.scope.get("route"), "path", "?")
+            note.seldom(f"slow {page}", 60, "slow answer", page=page, took=f"{seconds:.1f}s")
         response.headers["Content-Security-Policy"] = CSP
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
