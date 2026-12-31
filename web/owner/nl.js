@@ -442,6 +442,17 @@ export const PAGE = {
   "Releases that weren't suitable": "Releases die niet geschikt waren",
   "{} found, {} suitable. Of the suitable ones, something was known about the subtitles of {}.": "{} gevonden, {} geschikt. Van de geschikte was bij {} iets over de ondertitels bekend.",
   "Your order at that time: {}.": "Je volgorde op dat moment: {}.",
+  "it isn't a whole season": "het is geen heel seizoen",
+  "it holds more episodes": "er zitten meer afleveringen in",
+  "it starts at a later episode": "hij begint bij een latere aflevering",
+  "its subtitles don't beat those of the whole season": "de ondertitels zijn niet beter dan die van het hele seizoen",
+  "season in one piece": "seizoen in één stuk",
+  "No separate episode fitted your order better, so the season was taken in one piece.": "Geen losse aflevering paste beter bij je volgorde, dus is het seizoen in één stuk genomen.",
+  "The season in one piece, for the episodes that didn't get a release of their own with better subtitles.": "Het seizoen in één stuk, voor de afleveringen die geen eigen release met betere ondertitels kregen.",
+  "The release of its own didn't work out, so the season in one piece was used.": "De eigen release lukte niet, dus is het seizoen in één stuk gebruikt.",
+  "only with some episodes: {}": "alleen bij sommige afleveringen: {}",
+  "It came by with Dutch and English subtitles expected, so nothing else was looked up.": "Hij kwam voorbij met Nederlandse en Engelse ondertitels verwacht, dus is er niets anders opgezocht.",
+  "Without it, this episode would have come with the whole season: {}. {}.": "Zonder was deze aflevering met het hele seizoen meegekomen: {}. {}.",
 };
 
 // What the server says, matched in S of words.js. Change a sentence there and this one has to follow; tests/test_language.py finds what is missing.

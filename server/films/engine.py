@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from ..connectors.base import ConnectorError, Library, QueueItem, Title, own_days
+from .. import picked
 from ..diary import note, speed
 from ..moving import Mover
 from ..posters import Posters
@@ -24,7 +25,7 @@ from ..series.engine import HALF_DAY, INCOMING, QUARTER, RETRY, SHARE_DAYS, SHAR
 from ..searches import HOW, Kept, Line, News, Reuse, Searches, found_earlier, started_by, twice
 from ..stats import about_grab, keep_came, keep_why, record
 from ..store import Store
-from . import choose, files, picked
+from . import choose, files
 from .info import Films
 
 FIRST = 1_000_000_000
@@ -639,7 +640,7 @@ class BuiltinFilms(Library):
         if state != "trial":
             event = record(self.store, "grab", "film", f["title"], size=c.row["size"], source=c.row.get("source"), protocol=c.row["protocol"], release=c.row["title"])
             try:
-                why = picked.about(c, among or [c], self.order(), self.largest(), "hand" if by_hand else HOW.get())
+                why = picked.of_film(c, among or [c], self.order(), "hand" if by_hand else HOW.get())
                 keep_why(self.store, event, why | {"errors": [str(e)[:300] for e in errors[:5]]})
             except Exception as e:          # it is being downloaded, and that is what counts
                 note.failed("films: why it was chosen", e)

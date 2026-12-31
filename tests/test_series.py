@@ -14,6 +14,7 @@ import pytest
 from server.connectors import ConnectorError
 from server.series import choose, files, hints, subs, tracks
 from server.series.engine import BuiltinSeries
+from server.stats import Stats
 from server.store import Store
 
 NOW = datetime.now(timezone.utc)
@@ -1236,6 +1237,89 @@ async def test_subtitles_in_the_choice(w):
             j["state"] = "failed"
     await round_(w)
     assert held() == {danish["title"]: set(ids.values())} and grabbed(w).count(danish["title"]) == 1
+
+
+def history(w) -> dict[str, dict]:
+    """Why each download in the history was taken, by release."""
+    s = Stats(w.store)
+    return {x["release"]: s.why(x["id"])["pick"] for x in s.downloads("series")["rows"] if x["explained"]}
+
+
+@run
+async def test_why_episodes_of_a_season(w):
+    id = await add(w, 1001, "future")
+    name = "Lighthouse.North.S02"
+    danish = row(f"{name}.DKsubs.1080p.WEB-DL-A", 14000, days=1)
+    one, two = row(f"{name}E01.1080p.WEB-DL-E", 1800, subs=["English"]), row(f"{name}E02.1080p.WEB-DL-E", 1800, subs=["Dutch", "English"])
+
+    async def find(source, query, category, protocol):
+        last = query.split()[-1].lower() if query else ""
+        return [r for r in (danish, one, two) if r["protocol"] == protocol and (not last or f".{last}." in r["title"].lower())], []
+    w.browser.find = find
+    await w.e.watch_season(id, 2, True)
+    await settle(w.e)
+    why = history(w)
+    assert set(why) == {danish["title"], one["title"], two["title"]}
+    # taken on its own, only because of the subtitles
+    a = why[one["title"]]
+    assert (a["verdict"], a["season"], a["episodes"]) == ("preference", "apart", [[2, 1]]) and a["instead"]["title"] == danish["title"]
+    # the rest came with the season
+    b = why[danish["title"]]
+    assert (b["verdict"], b["season"], b["episodes"]) == ("only", "rest", [[2, n] for n in range(3, 9)])
+    job = next(j for j in w.nzb if j["name"] == one["title"])
+    folder = w.down / "NzbDownloads/TV Downloads" / one["title"]
+    video(folder, one["title"] + ".mkv")
+    (folder / (one["title"] + ".en.srt")).write_text("hi")
+    job["state"] = "done"
+    await round_(w)
+    assert history(w)[one["title"]]["came"] == {"text": ["en"], "some": [], "pictures": [], "unnamed": False, "unread": True}
+
+
+@run
+async def test_why_a_season_in_one_piece(w):
+    id = await add(w, 1001, "future")
+    english, plain = row("Lighthouse.North.S02.1080p.WEB-DL-C", 14000, subs=["English"]), row("Lighthouse.North.S02.1080p.WEB-DL-B", 14000)
+    w.browser.rows = [plain, english]
+    await w.e.watch_season(id, 2, True)
+    await settle(w.e)
+    a = history(w)[english["title"]]
+    assert (a["verdict"], a["season"], a["instead"]["title"]) == ("preference", "whole", plain["title"])
+    assert [(x["title"], x["behind"]) for x in a["others"]] == [(plain["title"], "english")]
+
+
+@run
+async def test_why_one_episode(w):
+    await add(w, 1006, "future")
+    id = w.e.every()[0]["id"]
+    w.store.run("UPDATE episodes SET monitored=1 WHERE series_id=? AND season=1 AND number=2", id)
+    w.store.run("UPDATE series SET monitored=1 WHERE id=?", id)
+    plain, dutch = row("Signal.Box.S01E02.1080p.WEB-DL-A"), row("Signal.Box.S01E02.Dutch.Subs.1080p.WEB-DL-B", days=9)
+    broken = row("Signal.Box.S01E02.EN+NL.Subs.1080p.WEB-DL-C")
+    w.browser.rows = [plain, dutch, broken]
+    real = w.e.download
+
+    async def download(r):
+        if r["title"] == broken["title"]:
+            raise ConnectorError("No.")
+        return await real(r)
+    w.e.download = download
+    await w.e.search(id)
+    a = history(w)[dutch["title"]]
+    assert a["verdict"] == "preference" and a["season"] is None and a["instead"]["title"] == plain["title"] and a["episodes"] == [[1, 2]]
+    assert [(x["title"], x["behind"]) for x in a["others"]] == [(broken["title"], "failed"), (plain["title"], "dutch")]
+
+
+@run
+async def test_why_from_the_newest_uploads(w):
+    await add(w, 1006, "future")
+    id = w.e.every()[0]["id"]
+    w.store.run("UPDATE episodes SET monitored=1 WHERE series_id=? AND season=1", id)
+    w.store.run("UPDATE series SET monitored=1 WHERE id=?", id)
+    both = row("Signal.Box.S01E02.EN+NL.Subs.1080p.WEB-DL-C")
+    w.browser.rows = [both]
+    await w.e.news()
+    a = history(w)[both["title"]]
+    assert a["verdict"] == "fresh" and a["how"] == "news"
 
 
 @run
