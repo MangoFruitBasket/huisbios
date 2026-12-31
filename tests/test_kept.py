@@ -207,3 +207,58 @@ async def test_what_still_does_not_fit_leaves_nothing_behind(w, monkeypatch):
     sonarr(w, theirs(season(1, 6, -200) + season(2, 6, -158), {(1, 1): 5}), [{"id": 5, "relativePath": "not/here.mkv"}])
     job = await move(w, "tvdb:2000")
     assert "doesn't recognise" in job["left"][0]["why"] and not w.e.every() and tree(w) == before and followed(w.a)["Workshop"]
+
+
+def special(eps):
+    """TVmaze calls the last one a special."""
+    return eps[:-1] + [eps[-1] | {"number": None}]
+
+
+@adding
+async def test_found_by_name_when_tvmaze_has_one_as_a_special(w, monkeypatch):
+    eps = season(1, 5, -200)
+    monkeypatch.setitem(SHOWS, 20, (show(20, None, "Workshop"), special(eps), []))
+    files_ = {(1, n): 1 for n in range(1, 6)}
+    for n in range(1, 6):
+        video(w.root / "Workshop/Season 1", f"Workshop - S01E0{n} - {eps[n - 1]['name']} WEBDL-1080p.mkv")
+    before = tree(w)
+    sonarr(w, theirs(eps, files_))
+    job = await move(w, "tvdb:2000")
+    assert job["done"][0]["why"] == "Where TVmaze counts differently, Thuisbios took over Sonarr's numbering.", job
+    s, = w.e.every()
+    assert s["maze"] == 20 and codes(w, s["id"]) == full({1: 5}) == sorted(have(w, s["id"])) and tree(w) == before
+    await w.e.refresh(s["id"])
+    assert codes(w, s["id"]) == full({1: 5})
+
+
+@adding
+async def test_linked_later(w, monkeypatch):
+    eps = season(1, 5, -200)
+    video(w.root / "Workshop/Season 1", "Workshop - S01E05 - Story ae WEBDL-1080p.mkv")
+    before = tree(w)
+    sonarr(w, theirs(eps, {(1, 5): 1}))
+    await move(w, "tvdb:2000")
+    s, = w.e.every()
+    assert s["maze"] == 0
+    w.e.mover.app = lambda: None                    # Sonarr is off
+    await w.e.look_again(s["id"])
+    assert w.e.one(s["id"])["maze"] == 0
+    # TVmaze gets it; the upkeep finds it within half a day
+    monkeypatch.setitem(SHOWS, 20, (show(20, None, "Workshop"), special(eps), []))
+    w.store.run("UPDATE series SET refreshed=refreshed-50000")
+    ids = [e["id"] for e in w.e.parts(s["id"])]
+    await w.e.upkeep()
+    await settle(w.e)
+    assert w.e.one(s["id"])["maze"] == 20 and w.e.kept_of(2000)["own"] == [0, 1]
+    assert [e["id"] for e in w.e.parts(s["id"])] == ids and list(have(w, s["id"])) == [(1, 5)] and tree(w) == before and not grabbed(w)
+    assert "Found at TVmaze" in [x["what"] for x in w.e.log()]
+
+
+@adding
+async def test_another_show_of_that_name_is_not_linked(w, monkeypatch):
+    sonarr(w, theirs(season(1, 5, -200)))
+    await move(w, "tvdb:2000")
+    s, = w.e.every()
+    monkeypatch.setitem(SHOWS, 20, (show(20, None, "Workshop"), season(1, 5, -900, "Other"), []))
+    await w.e.look_again(s["id"])
+    assert w.e.one(s["id"])["maze"] == 0

@@ -1408,8 +1408,13 @@ class BuiltinSeries(Library):
     async def _upkeep(self) -> None:
         if self.mode == "trial":
             await self.compare_choices()
-        for s in self.store.all("SELECT id, ended, refreshed FROM series ORDER BY refreshed"):
-            if time.time() - s["refreshed"] > (7 * 86400 if s["ended"] else HALF_DAY):
+        for s in self.store.all("SELECT id, maze, ended, refreshed FROM series ORDER BY refreshed"):
+            if time.time() - s["refreshed"] > (7 * 86400 if s["ended"] and s["maze"] else HALF_DAY):
+                if not s["maze"]:
+                    try:
+                        await self.look_again(s["id"])
+                    except ConnectorError:
+                        pass                # its own list works without TVmaze
                 try:
                     await self.refresh(s["id"])
                     await self.look_at_files(s["id"])
@@ -1548,7 +1553,7 @@ class BuiltinSeries(Library):
         can't be followed (or nothing), and what to tell the owner about what was taken over from Sonarr."""
         tvdb, today = x.get("tvdbId") or 0, time.strftime("%Y-%m-%d")
         found = await self.guide.search(f"tvdb:{tvdb}") if tvdb else []
-        show = found[0] if found else await self.by_name(x, theirs, today) if tvdb else None
+        show = found[0] if found else await self.by_name(x, kept.rows(theirs), today) if tvdb else None
         if not show and not (tvdb and theirs):
             raise ConnectorError("TVmaze doesn't have this series, so Thuisbios can't follow it.")
         missing = not show
@@ -1568,7 +1573,8 @@ class BuiltinSeries(Library):
             there, lost = await look()
             problem = self.compare_numbers(id, theirs)
             own: set[int] = set()
-            if problem:
+            # found by name: then even one episode that isn't where Sonarr has it comes from Sonarr's list
+            if problem or not found and not missing and numbering.differing(self.parts(id), kept.rows(theirs), today):
                 seasons = {e["seasonNumber"] for e in theirs if e["seasonNumber"]}
                 # the seasons that differ come from Sonarr; if that isn't enough, all of them
                 for own in (numbering.differing(self.parts(id), kept.rows(theirs), today), seasons):
@@ -1606,7 +1612,24 @@ class BuiltinSeries(Library):
             said.append(f"Files that Sonarr matched to their episode: {matched}.")
         return id, there, problem, said
 
-    async def by_name(self, x: dict, theirs: list[dict], today: str) -> dict | None:
+    async def look_again(self, id: int) -> None:
+        """For a series that TVmaze didn't have when it came over: perhaps it has now, and then new episodes can come."""
+        s, today = self.one(id), time.strftime("%Y-%m-%d")
+        data = self.kept_of(s["tvdb"])
+        if not data:
+            return
+        x = {"title": s["title"], "year": s["year"], "tvdbId": s["tvdb"]}
+        found = await self.guide.search(f"tvdb:{s['tvdb']}")
+        show = found[0] if found else await self.by_name(x, data["episodes"], today)
+        if not show:
+            return
+        _, eps, _ = await self.guide.details(show["maze"])
+        with self.store.transaction():
+            self.keep_of(s["tvdb"], kept.linked(data, show, eps, today))
+            self.store.run("UPDATE series SET maze=? WHERE id=?", show["maze"], id)
+        self.note(s["title"], "Found at TVmaze", "New episodes can show up by themselves from now on.")
+
+    async def by_name(self, x: dict, eps_there: list[dict], today: str) -> dict | None:
         """TVmaze sometimes has a series without TheTVDB's number. Found by name, it must have the same episodes as Sonarr has."""
         for r in await self.guide.maze("/search/shows", q=kept.bare(x["title"])) or []:
             s = self.guide.show(r["show"])
@@ -1614,7 +1637,7 @@ class BuiltinSeries(Library):
             if s["tvdb"] not in (0, x["tvdbId"]) or years or not kept.same_name(s["title"], x["title"]):
                 continue
             _, eps, other = await self.guide.details(s["maze"])
-            if kept.same_show(eps, theirs, today):
+            if kept.same_show(eps, eps_there, today):
                 return s | {"tvdb": x["tvdbId"], "names": other}
         return None
 

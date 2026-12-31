@@ -476,6 +476,7 @@ export const SERVER = {
   "Where TVmaze counts differently, Thuisbios took over Sonarr's numbering.": "Waar TVmaze anders telt, heeft Thuisbios de nummering van Sonarr overgenomen.",
   "New episodes of season {} may not show up by themselves.": "Nieuwe afleveringen van seizoen {} verschijnen mogelijk niet vanzelf.",
   "Files that Sonarr matched to their episode: {}.": "Bestanden die Sonarr aan hun aflevering koppelde: {}.",
+  "Found at TVmaze": "Gevonden bij TVmaze", "New episodes can show up by themselves from now on.": "Nieuwe afleveringen kunnen vanaf nu vanzelf verschijnen.",
   "Radarr has a file of this film in {}, and Thuisbios can't find it in the films folder.": "Radarr heeft een bestand van deze film in {}, en Thuisbios vindt het niet in de filmmap.",
   "What you have came from Sonarr, which was content with it.": "Wat je hebt komt uit Sonarr, en dat was er tevreden mee.",
   // languages, states and other single words

@@ -61,18 +61,22 @@ def merge(eps: list[dict], data: dict | None) -> list[dict]:
     return out
 
 
-def same_show(ours: list[dict], theirs: list[dict], today: str) -> bool:
-    """Is a show that was found by its name the one that Sonarr has? Nearly all that Sonarr has must be there under the same number."""
-    eps = rows(theirs)
+def same_show(ours: list[dict], eps: list[dict], today: str) -> bool:
+    """Is a show that was found by its name the one that Sonarr has? Nearly all of Sonarr's episodes (eps, in our form) must be there:
+    under the same number, or with the same title on the same day, as TVmaze can make a special of what Sonarr counts in a season."""
     out = [e for e in eps if e["season"] and e["date"] and e["date"] < today]
     mine = {(e["season"], e["number"]): e for e in ours}
 
+    def titled(own: dict, e: dict) -> bool:
+        a, b = numbering.plain(own["title"]), numbering.plain(e["title"])
+        return bool(a and b and numbering.alike(a, b))
+
+    def dated(own: dict, e: dict) -> bool:
+        return bool(own["date"]) and abs((date.fromisoformat(own["date"]) - date.fromisoformat(e["date"])).days) <= numbering.NEAR
+
     def there(e: dict) -> bool:
         own = mine.get((e["season"], e["number"]))
-        if not own:
-            return False
-        a, b = numbering.plain(own["title"]), numbering.plain(e["title"])
-        return bool(a and b and numbering.alike(a, b)) or bool(own["date"]) and abs((date.fromisoformat(own["date"]) - date.fromisoformat(e["date"])).days) <= numbering.NEAR
+        return bool(own) and (titled(own, e) or dated(own, e)) or any(titled(x, e) and dated(x, e) for x in ours)
     return bool(out) and sum(map(there, out)) >= SAME * len(out) and not numbering.compare(ours, eps, today)[0]
 
 
@@ -93,6 +97,13 @@ def show_from(x: dict, poster: str | None) -> dict:
             "started": x.get("status") != "upcoming", "overview": x.get("overview") or "", "poster": poster, "language": "" if language == "Unknown" else language,
             "runtime": x.get("runtime") or 0, "kind": x.get("seriesType") or "standard", "names": [a["title"] for a in x.get("alternateTitles") or [] if a.get("title")],
             "imdb": x.get("imdbId") or ""}
+
+
+def linked(data: dict, show: dict, ours: list[dict], today: str) -> dict:
+    """What is kept, once TVmaze turns out to have a series that came from Sonarr as a whole. From then on only the seasons
+    that differ stay Sonarr's, and always the specials: the files here are numbered that way."""
+    own = numbering.differing(ours, data["episodes"], today) | {0}
+    return data | {"show": data["show"] | {"maze": show["maze"]}, "own": sorted(own), "episodes": [e for e in data["episodes"] if e["season"] in own]}
 
 
 def links(theirs: list[dict], records: list[dict], lost: set[str]) -> dict:
