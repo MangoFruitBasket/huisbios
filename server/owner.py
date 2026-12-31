@@ -314,6 +314,11 @@ class Player(BaseModel):
     api_key: str = Field("", max_length=300)
 
 
+class Viewers(BaseModel):
+    requests: bool | None = None
+    library: bool | None = None
+
+
 class SubtitleSite(BaseModel):
     api_key: str = Field("", max_length=300)
     username: str = Field("", max_length=100)
@@ -521,7 +526,8 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
             raise HTTPException(404, "This title is no longer in the library.")
         own_film = hub.own_films.about(id) if kind == "film" and hub.built_in(kind) else None
         await viewing.fresh()
-        return t.dict() | {"viewers": viewing.of(t.ref), "looked": hub.own(kind).looked(id) if hub.built_in(kind) else None} | {"episodes": await hub.library(kind).episodes(id), "busy": id in await hub.busy(kind)} | ({"own": own_film} if own_film else {}) | \
+        episodes = await hub.library(kind).episodes(id)
+        return t.dict() | {"looked": hub.own(kind).looked(id) if hub.built_in(kind) else None} | viewing.in_window(t.ref, episodes) | {"episodes": episodes, "busy": id in await hub.busy(kind)} | ({"own": own_film} if own_film else {}) | \
             ({"own": {k: hub.own_series.one(id)[k] for k in ("profile", "language", "wanted_language")} | {"languages": CHOICES, "profiles": (await hub.own_series.options())["profiles"]}} if kind == "series" and hub.built_in(kind) else {})
 
     @app.get("/api/library/{kind}/{id}/searches", dependencies=[me])
@@ -954,8 +960,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     @app.get("/api/requests", dependencies=[me])
     async def request_list():
         await viewing.fresh()
-        seen = viewing.totals()
-        return [r | {"viewers": seen.get(r["ref"], [])} for r in await requests.listing()]
+        return await viewing.on_requests(hub, await requests.listing())
 
     @app.get("/api/requests/{id}/title", dependencies=[me])
     async def request_title(id: int):
@@ -1196,7 +1201,11 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     # Plex and Jellyfin
     @app.get("/api/players", dependencies=[me])
     async def all_players():
-        return players.public()
+        return viewing.public()
+
+    @app.put("/api/players/{player}/viewers", dependencies=[me])
+    async def show_viewers(player: Literal["plex", "jellyfin"], body: Viewers):
+        viewing.switch(player, {k: v for k, v in body.model_dump().items() if v is not None})
 
     @app.put("/api/players/{player}", dependencies=[me])
     async def save_player(player: Literal["plex", "jellyfin"], body: Player):

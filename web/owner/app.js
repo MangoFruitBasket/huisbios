@@ -726,7 +726,7 @@ const parts = {
   },
   async players() {
     const list = await api("GET", "players");
-    return [heading("players"), h("section", {}, h("p.dim", {}, T("When Thuisbios has filed something, it asks your player to look at its folders. This works for what Thuisbios does itself.")), h("p.dim", {}, T("Thuisbios also reads who watched what from it, and shows that on requests and on films and episodes.")), list.map(playerForm))];
+    return [heading("players"), h("section", {}, h("p.dim", {}, T("When Thuisbios has filed something, it asks your player to look at its folders. This works for what Thuisbios does itself.")), h("p.dim", {}, T("Thuisbios also reads from it who watched what, or ticked it as watched.")), list.map(playerForm))];
   },
   async subtitles() {
     const s = await api("GET", "subtitles"), any = s.sites.some(x => x.on && x.id !== "release");
@@ -1196,7 +1196,7 @@ function ticket(r) {
   return h("article.ticket", { class: open ? "open" : "" }, poster(r),
     h(".body", {}, h("h3", {}, h("button.peek", { onclick: act(() => peek(r)) }, r.title)), h("p.dim.small", {}, [r.kind === "film" ? T("Film") : T("Series|one"), r.year, r.kind === "series" && SCOPE[r.scope]].filter(Boolean).join(", ")),
       h("p.small", {}, T`For ${r.people.join(", ") || T("a removed friend")}, ${date(r.created * 1000)}`), r.reason && h("p.small", {}, T`Reason: ${r.reason}`),
-      r.viewers?.length > 0 && h("p.small.good", {}, watchedBy(r.viewers.map(v => r.kind === "series" ? `${v.name} (${one(v.n, "episode")})` : v.name)))),
+      r.viewers?.length > 0 && h("p.small.good", {}, watchedBy(r.viewers.map(v => r.kind === "series" ? `${v.name} (${v.all ? T("all episodes") : one(v.n, "episode")})` : v.name)))),
     h(".stub", {}, open ? [h("button.main", { onclick: act(async () => { try { await api("POST", `requests/${r.id}/approve`, {}); } finally { show(); } }, T`${r.title} approved.`) }, T("Approve")),
       h("button", { onclick: () => decide(r) }, T("More options"))] : stateOf(r.progress)));
 }
@@ -1487,7 +1487,7 @@ async function title(kind, id) {
     }
   };
   if (kind === "film" || t.own) setTimeout(follow);
-  const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.year, size(t.size)].filter(Boolean).join(", ")), stateOf(t.busy ? "downloading" : t.state), kind === "film" && t.viewers?.["0:0"] && h("p.small.good", {}, watchedBy(t.viewers["0:0"])), mine, dates(t))), live, h("p", {}, t.overview), followed(kind, id, t, () => { d.close(); title(kind, id); }),
+  const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.year, size(t.size)].filter(Boolean).join(", ")), stateOf(t.busy ? "downloading" : t.state), kind === "film" && t.viewers?.["0:0"] && h("p.small.good", {}, watchedBy(t.viewers["0:0"])), kind === "series" && t.watched_all?.length > 0 && h("p.small.good", {}, T`All episodes watched by ${t.watched_all.join(", ")}`), mine, dates(t))), live, h("p", {}, t.overview), followed(kind, id, t, () => { d.close(); title(kind, id); }),
     h(".row", {}, (t.monitored || !t.own || kind === "series") && h("button.main", { onclick: act(() => api("POST", `library/${kind}/${id}/search`, {}), T("Search started.")) }, kind === "film" ? T("Search now") : T("Search all missing")),
       (kind === "film" || t.own) && h("button", { onclick: () => releases(kind, id, {}, t.title) }, T("Manual search")), search, h("button", { onclick: () => d.close() }, T("Close"))),
     kind === "film" && t.looked && searchInfo(kind, id, null, t.looked, t.looked.news, t.looked.indexers),
@@ -1608,6 +1608,8 @@ function changePassword() {
   } }, h("h2", {}, T("Change password")), h("input", { hidden: true, autocomplete: "username", value: me.user }), h("label", {}, T("Current password"), current), h("label", {}, T("New password (at least 10 characters)"), fresh), h("label", {}, T("New password again"), again), error,
     h(".row", {}, go, h("button", { type: "button", onclick: () => d.close() }, T("Cancel")))));
 }
+const viewerSwitch = (p, place, text) => h("label.tick", {}, h("input", { type: "checkbox", checked: p.show[place], onchange: async e => {
+  try { await api("PUT", `players/${p.id}/viewers`, { [place]: e.target.checked }); toast(T("Saved")); } catch (x) { lost(x); e.target.checked = !e.target.checked; } } }), text);
 function playerForm(p) {
   const url = h("input", { required: true, value: p.url, placeholder: `http://192.168.1.10:${p.id === "plex" ? 32400 : 8096}` }), key = h("input", { type: "password", autocomplete: "off", required: !p.on, placeholder: p.on ? T("Saved") : "" }), go = h("button", { class: p.on ? "" : "main" }, p.on ? T("Save and test") : T("Connect"));
   return h(".conn", {}, h(".row.apart", {}, h("h3", {}, p.label), h("span", { class: p.on ? "good" : "dim" }, p.on ? T("Connected") : T("Not connected"))),
@@ -1617,7 +1619,9 @@ function playerForm(p) {
       try { const { libraries } = await api("PUT", "players/" + p.id, { url: url.value.trim(), api_key: key.value.trim() }); toast(T`${p.label} works and is saved. It has ${one(libraries, "library", "libraries")} with films or series.`); show(); }
       catch (x) { lost(x); go.disabled = false; }
     } }, h("label", {}, T("Address"), url), h("label", {}, p.id === "plex" ? T("Plex token") : T("API key"), key),
-      h(".row", {}, go, p.on && h("button.plain", { type: "button", onclick: () => sure(T`Disconnect ${p.label}?`, T`${p.label} itself keeps running and nothing in it changes.`, T("Disconnect"), async () => { await api("DELETE", "players/" + p.id); show(); }) }, T("Disconnect")))));
+      h(".row", {}, go, p.on && h("button.plain", { type: "button", onclick: () => sure(T`Disconnect ${p.label}?`, T`${p.label} itself keeps running and nothing in it changes.`, T("Disconnect"), async () => { await api("DELETE", "players/" + p.id); show(); }) }, T("Disconnect")))),
+    p.on && [viewerSwitch(p, "requests", T("Show who watched on requests")), viewerSwitch(p, "library", T("Show who watched on films and episodes")),
+      p.ticks_refused && h("p.note.small", {}, T("Plex didn't say who you share with, so for others only what they played counts, not what they ticked."))]);
 }
 const askFirst = (p, all) => all && h(".row", {}, h("button", { onclick: act(async () => { await api("PUT", "subtitles/order", { order: [p.id, ...all.map(x => x.id).filter(x => x !== p.id)] }); show(); }, T("Order saved.")) }, p.id === "release" ? T("Ask this first") : T`Ask ${p.label} first`));
 // A release that is being downloaded for its subtitles
