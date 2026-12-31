@@ -98,8 +98,25 @@ def test_a_player_that_is_off_keeps_what_was_read(w):
 
 
 def test_nothing_connected(w):
-    asyncio.run(w.viewing.fresh())
+    assert w.viewing.fresh() is None
     assert w.asked == []
+
+
+def test_a_page_does_not_wait_for_the_reading(w):
+    w.connect("plex")
+
+    async def open_twice():
+        reading = w.viewing.fresh()
+        assert not reading.done() and w.asked == []         # nothing was asked yet when the page goes on
+        assert w.viewing.fresh() is reading                 # one reading at a time
+        await reading
+        w.asked.clear()
+        w.viewing.fresh()                                   # just read: not again
+        await asyncio.sleep(.05)
+        assert w.asked == []
+
+    asyncio.run(open_twice())
+    assert w.of("tmdb:603") == {"0:0": ["Laura", "Siebe"]}
 
 
 def test_ticked_as_watched_counts(w):
