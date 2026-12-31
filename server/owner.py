@@ -32,6 +32,7 @@ from .stats import Stats, record
 from .store import Store, hash_password
 from .subtitles import REASONS as BAD_SUBTITLE
 from .subtitles import LABELS as SUBTITLE_ORDER
+from .viewing import Viewing
 from .subtitles import Subtitles
 from .torrent.browse import CATEGORIES, Browser
 from .torrent.routine import Routine
@@ -373,7 +374,7 @@ def clean_url(url: str) -> str:
     return url
 
 
-def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser, usenet: Usenet, home: HomeAddress, push: Push, players: Players, subtitles: Subtitles, routine: Routine, week: WeekLink, stats: Stats, popular: Popular):
+def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser, usenet: Usenet, home: HomeAddress, push: Push, players: Players, subtitles: Subtitles, routine: Routine, week: WeekLink, stats: Stats, popular: Popular, viewing: Viewing):
     testing = asyncio.Lock()
     asked: set[asyncio.Task] = set()            # work that goes on after the answer
     app = base_app("owner")
@@ -519,7 +520,8 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         if not t:
             raise HTTPException(404, "This title is no longer in the library.")
         own_film = hub.own_films.about(id) if kind == "film" and hub.built_in(kind) else None
-        return t.dict() | {"looked": hub.own(kind).looked(id) if hub.built_in(kind) else None} | {"episodes": await hub.library(kind).episodes(id), "busy": id in await hub.busy(kind)} | ({"own": own_film} if own_film else {}) | \
+        await viewing.fresh()
+        return t.dict() | {"viewers": viewing.of(t.ref), "looked": hub.own(kind).looked(id) if hub.built_in(kind) else None} | {"episodes": await hub.library(kind).episodes(id), "busy": id in await hub.busy(kind)} | ({"own": own_film} if own_film else {}) | \
             ({"own": {k: hub.own_series.one(id)[k] for k in ("profile", "language", "wanted_language")} | {"languages": CHOICES, "profiles": (await hub.own_series.options())["profiles"]}} if kind == "series" and hub.built_in(kind) else {})
 
     @app.get("/api/library/{kind}/{id}/searches", dependencies=[me])
@@ -951,7 +953,9 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
 
     @app.get("/api/requests", dependencies=[me])
     async def request_list():
-        return await requests.listing()
+        await viewing.fresh()
+        seen = viewing.totals()
+        return [r | {"viewers": seen.get(r["ref"], [])} for r in await requests.listing()]
 
     @app.get("/api/requests/{id}/title", dependencies=[me])
     async def request_title(id: int):

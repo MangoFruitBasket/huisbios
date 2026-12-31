@@ -726,7 +726,7 @@ const parts = {
   },
   async players() {
     const list = await api("GET", "players");
-    return [heading("players"), h("section", {}, h("p.dim", {}, T("When Thuisbios has filed something, it asks your player to look at its folders. This works for what Thuisbios does itself.")), list.map(playerForm))];
+    return [heading("players"), h("section", {}, h("p.dim", {}, T("When Thuisbios has filed something, it asks your player to look at its folders. This works for what Thuisbios does itself.")), h("p.dim", {}, T("Thuisbios also reads who watched what from it, and shows that on requests and on films and episodes.")), list.map(playerForm))];
   },
   async subtitles() {
     const s = await api("GET", "subtitles"), any = s.sites.some(x => x.on && x.id !== "release");
@@ -1195,10 +1195,13 @@ function ticket(r) {
   const open = r.status === "pending";
   return h("article.ticket", { class: open ? "open" : "" }, poster(r),
     h(".body", {}, h("h3", {}, h("button.peek", { onclick: act(() => peek(r)) }, r.title)), h("p.dim.small", {}, [r.kind === "film" ? T("Film") : T("Series|one"), r.year, r.kind === "series" && SCOPE[r.scope]].filter(Boolean).join(", ")),
-      h("p.small", {}, T`For ${r.people.join(", ") || T("a removed friend")}, ${date(r.created * 1000)}`), r.reason && h("p.small", {}, T`Reason: ${r.reason}`)),
+      h("p.small", {}, T`For ${r.people.join(", ") || T("a removed friend")}, ${date(r.created * 1000)}`), r.reason && h("p.small", {}, T`Reason: ${r.reason}`),
+      r.viewers?.length > 0 && h("p.small.good", {}, watchedBy(r.viewers.map(v => r.kind === "series" ? `${v.name} (${one(v.n, "episode")})` : v.name)))),
     h(".stub", {}, open ? [h("button.main", { onclick: act(async () => { try { await api("POST", `requests/${r.id}/approve`, {}); } finally { show(); } }, T`${r.title} approved.`) }, T("Approve")),
       h("button", { onclick: () => decide(r) }, T("More options"))] : stateOf(r.progress)));
 }
+// From Plex and Jellyfin, under the names they have there
+const watchedBy = names => T`Watched by ${names.join(", ")}`;
 // A title that someone said they are finished with: you keep it or remove it
 function finishedRow(x) {
   const answer = remove => api("POST", "finished/" + encodeURIComponent(x.ref), { remove });
@@ -1460,6 +1463,7 @@ async function title(kind, id) {
         h(".acts", {}, h("button.plain", { onclick: () => releases(kind, id, { episode: e.id }, `${t.title} S${s.number}E${e.number}`) }, T("Manual search")),
           t.own && e.have && h("button.plain", { onclick: () => findSubtitles(kind, id, { episode: e.id }, `${t.title} S${s.number}E${e.number}`, again) }, T("Subtitle search"))),
         (x => x && (x.last || x.at || x.next.state !== "waiting" && x.next.state !== "done" && x.next.state !== "unwatched") && h("div.last.small.dim", {}, h("button.plain.others", { onclick: () => searches(kind, id, e.id, `${t.title} S${s.number}E${e.number}`) }, lastSearch(x))))(t.looked?.items[e.id]),
+        t.viewers?.[`${s.number}:${e.number}`] && h("div.last.small.good", {}, watchedBy(t.viewers[`${s.number}:${e.number}`])),
         subs.get(e.id)))));
   };
   // reading the file can wake up a disk, so the rest doesn't wait for it
@@ -1483,7 +1487,7 @@ async function title(kind, id) {
     }
   };
   if (kind === "film" || t.own) setTimeout(follow);
-  const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.year, size(t.size)].filter(Boolean).join(", ")), stateOf(t.busy ? "downloading" : t.state), mine, dates(t))), live, h("p", {}, t.overview), followed(kind, id, t, () => { d.close(); title(kind, id); }),
+  const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.year, size(t.size)].filter(Boolean).join(", ")), stateOf(t.busy ? "downloading" : t.state), kind === "film" && t.viewers?.["0:0"] && h("p.small.good", {}, watchedBy(t.viewers["0:0"])), mine, dates(t))), live, h("p", {}, t.overview), followed(kind, id, t, () => { d.close(); title(kind, id); }),
     h(".row", {}, (t.monitored || !t.own || kind === "series") && h("button.main", { onclick: act(() => api("POST", `library/${kind}/${id}/search`, {}), T("Search started.")) }, kind === "film" ? T("Search now") : T("Search all missing")),
       (kind === "film" || t.own) && h("button", { onclick: () => releases(kind, id, {}, t.title) }, T("Manual search")), search, h("button", { onclick: () => d.close() }, T("Close"))),
     kind === "film" && t.looked && searchInfo(kind, id, null, t.looked, t.looked.news, t.looked.indexers),

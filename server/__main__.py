@@ -19,6 +19,7 @@ from .connectors.torrents import BuiltinTorrents
 from .connectors.usenet import BuiltinUsenet
 from .films.engine import BuiltinFilms
 from .players import Players
+from .viewing import Viewing
 from .popular import Popular
 from .series.engine import BuiltinSeries
 from .stats import Stats
@@ -74,6 +75,7 @@ async def main():
     usenet = Usenet(store)
     browser = Browser(hub, vpn, usenet)
     players = Players(store)
+    viewing = Viewing(store, players)
     subtitles = Subtitles(store, ready=players.ready)
     subtitles.sites.behind(vpn.ask_outside)
     hub.live["torrents"], hub.live["usenet"] = BuiltinTorrents(vpn), BuiltinUsenet(usenet)
@@ -89,7 +91,7 @@ async def main():
     routine = Routine(store, vpn, hub.engines)
     # the friends app is not given the torrent part at all
     servers = [Server(uvicorn.Config(app, host="0.0.0.0", port=port, access_log=False, server_header=False, log_level="info"))
-               for app, port in ((owner.build(store, hub, requests, vpn, browser, usenet, home, push, players, subtitles, routine, week, stats, popular), int(os.environ.get("OWNER_PORT", 8700))),
+               for app, port in ((owner.build(store, hub, requests, vpn, browser, usenet, home, push, players, subtitles, routine, week, stats, popular, viewing), int(os.environ.get("OWNER_PORT", 8700))),
                                  (friends.build(store, hub, requests, push, week), int(os.environ.get("FRIENDS_PORT", 8701))))]
 
     def stop():
@@ -98,7 +100,7 @@ async def main():
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop)
-    keepers = [asyncio.create_task(x.keep()) for x in (vpn, usenet, series, films, home, push, subtitles, routine, stats, popular)] + [asyncio.create_task(watch([series, films]))]
+    keepers = [asyncio.create_task(x.keep()) for x in (vpn, usenet, series, films, home, push, subtitles, routine, stats, popular, viewing)] + [asyncio.create_task(watch([series, films]))]
     await asyncio.gather(*(s._serve() for s in servers))
     for k in keepers:
         k.cancel()
