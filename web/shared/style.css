@@ -59,6 +59,11 @@ input::placeholder, textarea::placeholder { color: var(--dim); }
   border-radius: 4px; font: 600 1rem/1.2 var(--display); padding: .75rem; text-align: center; color: var(--dim); }
 .poster img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .poster .kind { position: absolute; left: .5rem; top: .5rem; padding: .1rem .5rem; border-radius: 4px; background: var(--ticket); color: var(--ink); font: 600 .8125rem/1.5 Atkinson, system-ui, sans-serif; }
+.airing { display: inline-grid; place-items: center; flex: none; width: 1.6rem; height: 1.6rem; border-radius: 50%; color: var(--ink); background: var(--screen); }
+.airing svg { width: 72%; height: 72%; }
+.airing.continuing { background: var(--go); } .airing.undecided { background: var(--ticket); } .airing.upcoming { background: var(--dim); }
+.poster .airing { position: absolute; right: .35rem; top: .35rem; box-shadow: 0 0 0 2px rgb(6 14 17 / .75); }
+.ticket .poster .airing { width: 1.3rem; height: 1.3rem; right: .25rem; top: .25rem; }
 .film .title { display: block; margin-top: .4rem; font-weight: 600; font-size: .9375rem; line-height: 1.25; }
 .film .state { display: flex; }
 .state { display: inline-flex; align-items: center; gap: .4rem; font-size: .875rem; color: var(--dim); }
@@ -99,6 +104,7 @@ input::placeholder, textarea::placeholder { color: var(--dim); }
 @media (max-width: 36rem) {
   .posters { grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr)); gap: 1rem .75rem; }
   .film .title { font-size: .875rem; } .film .small, .film .state { font-size: .8125rem; }
+  .poster .airing { width: 1.35rem; height: 1.35rem; right: .25rem; top: .25rem; }
   .poster .kind { left: .3rem; top: .3rem; padding: 0 .4rem; font-size: .75rem; }
   .ticket { grid-template-columns: 5.5rem 1fr; mask: none; }
   .ticket .stub { grid-column: 1 / -1; width: auto; border-left: 0; border-top: 2px dashed var(--rail); padding: .75rem 1rem; display: flex; flex-wrap: wrap; }

@@ -65,6 +65,7 @@ class Title:
     added: str | None = None
     seasons: list[dict] = field(default_factory=list)
     dates: dict[str, str] = field(default_factory=dict)        # of a film: cinema, digital and disc
+    airing: str | None = None      # of a series: continuing, ended, undecided (may or may not return) or upcoming
     known: float = 0               # in search results: how well known it is, the best known comes first
 
     def dict(self) -> dict:

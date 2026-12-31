@@ -198,7 +198,8 @@ class Sonarr(Arr):
                 state = "unreleased" if s.get("status") == "upcoming" else "wanted"
         return Title("series", f"tvdb:{s.get('tvdbId') or 0}", s["title"], s.get("year") or None,
                      s.get("overview") or "", poster_of(s), s.get("id") or None, state, have, total,
-                     stats.get("sizeOnDisk") or 0, bool(s.get("monitored")), s.get("added"), seasons)
+                     stats.get("sizeOnDisk") or 0, bool(s.get("monitored")), s.get("added"), seasons,
+                     airing={"continuing": "continuing", "ended": "ended", "upcoming": "upcoming"}.get(s.get("status")))
 
     async def add(self, ref, scope="all", profile=None, folder=None) -> int:
         monitor = {"all": "all", "first": "firstSeason", "last": "lastSeason", "future": "future"}[scope]

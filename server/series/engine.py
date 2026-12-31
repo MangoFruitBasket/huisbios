@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS series (
   id INTEGER PRIMARY KEY, tvdb INTEGER NOT NULL UNIQUE, maze INTEGER NOT NULL, title TEXT NOT NULL, year INTEGER, kind TEXT NOT NULL, language TEXT NOT NULL DEFAULT '',
   runtime INTEGER NOT NULL DEFAULT 0, ended INTEGER NOT NULL DEFAULT 0, started INTEGER NOT NULL DEFAULT 1, overview TEXT NOT NULL DEFAULT '', poster TEXT, path TEXT NOT NULL,
   profile INTEGER NOT NULL, monitored INTEGER NOT NULL DEFAULT 1, names TEXT NOT NULL DEFAULT '[]', added REAL NOT NULL, refreshed REAL NOT NULL DEFAULT 0, scene INTEGER NOT NULL DEFAULT 0,
-  warning TEXT NOT NULL DEFAULT '');
+  warning TEXT NOT NULL DEFAULT '', airing TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS episodes (
   id INTEGER PRIMARY KEY, series_id INTEGER NOT NULL REFERENCES series(id) ON DELETE CASCADE, season INTEGER NOT NULL, number INTEGER NOT NULL, absolute INTEGER, title TEXT NOT NULL,
   date TEXT, stamp TEXT, runtime INTEGER NOT NULL DEFAULT 0, monitored INTEGER NOT NULL DEFAULT 1, scene TEXT, scene2 TEXT, file TEXT, searched REAL NOT NULL DEFAULT 0,
@@ -50,6 +50,11 @@ QUARTER, HALF_DAY, RETRY = 900, 43200, 1800
 STALLED = 12          # hours, until the owner chooses another number
 STRAY = 40                  # seconds before a download without a series counts as lost
 SHARE_DAYS = 14        # torrents that never reach the ratio stop after this
+
+
+def airing(s: dict) -> str:
+    """Whether more is coming. Without a word from TVmaze, such as for a series that only Sonarr knew, ended and started tell."""
+    return "ended" if s["ended"] else s.get("airing") or ("continuing" if s["started"] else "upcoming")
 
 
 def airs(e: dict) -> float | None:
@@ -83,6 +88,8 @@ class BuiltinSeries(Library):
                 store.db.execute("ALTER TABLE grabs ADD COLUMN manual INTEGER NOT NULL DEFAULT 0")
             if "wanted_language" not in {r[1] for r in store.db.execute("PRAGMA table_info(series)")}:
                 store.db.execute("ALTER TABLE series ADD COLUMN wanted_language TEXT NOT NULL DEFAULT ''")      # empty: the original version
+            if "airing" not in {r[1] for r in store.db.execute("PRAGMA table_info(series)")}:
+                store.db.execute("ALTER TABLE series ADD COLUMN airing TEXT NOT NULL DEFAULT ''")      # empty until the next look at TVmaze, see airing()
         self.past, self.latest = Searches(store, "episode_searches", "episodes"), News(store, "series_news")
         self.kept, self.line = Kept(browser), Line(self)
         self.disk, self.tidying, self.sweeping, self.tasks = asyncio.Lock(), asyncio.Lock(), asyncio.Lock(), set()
@@ -252,7 +259,7 @@ class BuiltinSeries(Library):
             gaps = any(x["number"] and not x["monitored"] and x["have"] < x["total"] for x in seasons)
             state = ("partial" if gaps or have < due else "available") if have else ("wanted" if s["started"] else "unreleased")
             out.append(Title("series", f"tvdb:{s['tvdb']}", s["title"], s["year"], s["overview"], self.posters.link("series", s["tvdb"], s["poster"], there), s["id"], state, have, due, sum(sizes.get(s["id"], {}).values()), bool(s["monitored"]),
-                             datetime.fromtimestamp(s["added"], timezone.utc).isoformat(), seasons))
+                             datetime.fromtimestamp(s["added"], timezone.utc).isoformat(), seasons, airing=airing(s)))
         return out
 
     async def lookup(self, term: str) -> list[Title]:
@@ -268,7 +275,7 @@ class BuiltinSeries(Library):
 
     @staticmethod
     def found(s: dict) -> Title:
-        return Title("series", f"tvdb:{s['tvdb']}", s["title"], s["year"], s["overview"], s["poster"], known=s.get("known", 0))
+        return Title("series", f"tvdb:{s['tvdb']}", s["title"], s["year"], s["overview"], s["poster"], airing=airing(s), known=s.get("known", 0))
 
     async def preview(self, ref: str) -> tuple[Title | None, list[dict]]:
         shows = await self.shows_of(ref)
@@ -321,8 +328,8 @@ class BuiltinSeries(Library):
         path = path or files.folder_name(s)
         if self.store.one("SELECT 1 FROM series WHERE path=?", path):
             path = f"{path} [{s['tvdb']}]"
-        return self.store.run("INSERT INTO series (tvdb,maze,title,year,kind,language,runtime,ended,started,overview,poster,path,profile,monitored,added) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                              s["tvdb"], s["maze"], s["title"], s["year"], s["kind"], s["language"], s["runtime"], int(s["ended"]), int(s["started"]), s["overview"], s["poster"], path, profile,
+        return self.store.run("INSERT INTO series (tvdb,maze,title,year,kind,language,runtime,ended,started,airing,overview,poster,path,profile,monitored,added) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                              s["tvdb"], s["maze"], s["title"], s["year"], s["kind"], s["language"], s["runtime"], int(s["ended"]), int(s["started"]), s.get("airing", ""), s["overview"], s["poster"], path, profile,
                               int(monitored), time.time()).lastrowid
 
     async def want_all(self, id) -> None:
@@ -652,8 +659,8 @@ class BuiltinSeries(Library):
             for key in set(have) - {(e["season"], e["number"]) for e in eps}:
                 if not have[key]["file"]:
                     self.store.run("DELETE FROM episodes WHERE id=?", have[key]["id"])
-            self.store.run("UPDATE series SET ended=?,started=?,overview=?,poster=?,runtime=?,names=?,refreshed=?,scene=?,warning=CASE WHEN warning LIKE 'Numbering%' OR warning LIKE 'Folder%' THEN warning ELSE ? END WHERE id=?",
-                           int(show["ended"]), int(show["started"]), show["overview"], show["poster"], show["runtime"], json.dumps(other), time.time(), scene, warning, id)
+            self.store.run("UPDATE series SET ended=?,started=?,airing=?,overview=?,poster=?,runtime=?,names=?,refreshed=?,scene=?,warning=CASE WHEN warning LIKE 'Numbering%' OR warning LIKE 'Folder%' THEN warning ELSE ? END WHERE id=?",
+                           int(show["ended"]), int(show["started"]), show.get("airing", ""), show["overview"], show["poster"], show["runtime"], json.dumps(other), time.time(), scene, warning, id)
         await self.posters.keep("series", s["tvdb"], show["poster"])
 
     async def look_at_files(self, id: int) -> tuple[int, list[str]]:

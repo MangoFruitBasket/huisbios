@@ -184,6 +184,7 @@ export const PAGE = {
   "Sonarr does your series": "Sonarr doet je series", "Not in use": "Niet in gebruik", "Copy your list first, then start a trial.": "Kopieer eerst je lijst en start dan een proef.", "Switch to Thuisbios to follow series here.": "Stap over op Thuisbios om hier series te volgen.",
   "The trial has started.": "De proef is gestart.", "Start trial": "Proef starten", "Go back to Sonarr": "Terug naar Sonarr", "Stop trial": "Proef stoppen", 
   "These series are in both Thuisbios and Sonarr, so both download the same episodes: {}. Remove them in Sonarr, or turn off monitoring there.": "Deze series staan in Thuisbios én in Sonarr, dus ze downloaden allebei dezelfde afleveringen: {}. Verwijder ze in Sonarr, of zet het volgen daar uit.",
+  "Ended or continuing": "Afgelopen of loopt nog", "Ended or not": "Afgelopen of niet",
   "Already in {}": "Staat al in {}", "This title is already in {}, so Thuisbios doesn't download it again.": "Deze titel staat al in {}, dus Thuisbios downloadt hem niet nog een keer.",
   "Same choice": "Zelfde keuze", "Another choice": "Andere keuze", "Only Sonarr took it": "Alleen Sonarr nam hem", "This fills up as Sonarr finds new episodes. That can take a few days.": "Dit loopt op zodra Sonarr nieuwe afleveringen vindt. Dat kan een paar dagen duren.",
   "Your series folder is missing": "Je seriemap ontbreekt", "Add this line under volumes in your compose file, with the folder that Sonarr uses now in front.": "Voeg deze regel toe onder volumes in je compose-bestand, met vooraan de map die Sonarr nu gebruikt.",

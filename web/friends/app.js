@@ -1,4 +1,4 @@
-import { h, $, api, toast, poster, modal, shell, logo, inApp, lang, locale, follow, chooser } from "/shared/ui.js";
+import { h, $, api, toast, poster, modal, shell, logo, inApp, lang, locale, follow, chooser, AIRING } from "/shared/ui.js";
 
 const TEXT = {
   en: {
@@ -136,9 +136,10 @@ function open(i, mine = false) {
     } catch (e) { go.disabled = false; lost(e); }
   } }, i.state === "partial" ? t.askRest : t.ask);
   const more = h(".stack", { "aria-live": "polite" }, h("p.dim", {}, i.kind === "film" ? t.loadingFilm : t.loading));
-  api("GET", "title/" + i.ref).then(x => more.replaceChildren(...details(x).flat()), e => { if (e.status === 401) { d.close(); start(); } else more.replaceChildren(h("p.dim", {}, e.status === 429 ? say(e) : t.noInfo)); });
+  const facts = x => [t[i.kind], i.year, AIRING[x.airing], i.kind === "series" && i.seasons ? t.seasons(i.seasons) : null].filter(Boolean).join(", "), line = h("p.dim", {}, facts(i));
+  api("GET", "title/" + i.ref).then(x => { line.textContent = facts(x); more.replaceChildren(...details(x).flat()); }, e => { if (e.status === 401) { d.close(); start(); } else more.replaceChildren(h("p.dim", {}, e.status === 429 ? say(e) : t.noInfo)); });
   const d = modal(h(".stack", {}, h(".head", {}, poster(i), h(".stack", {}, h("h2", {}, i.title),
-      h("p.dim", {}, [t[i.kind], i.year, i.kind === "series" && i.seasons ? t.seasons(i.seasons) : null].filter(Boolean).join(", ")),
+      line,
       (i.asked || i.state) && stateOf(i.asked ? "pending" : i.state))),
     !mine && i.fixed && i.state !== "available" && h("p.note", {}, t.error.already_there),
     h("p", {}, i.overview), pick && h("label", {}, t.which, scope),

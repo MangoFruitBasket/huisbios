@@ -119,6 +119,11 @@ a.watch { display: flex; align-items: center; justify-content: center; color: va
 @media (max-width: 52rem) { .choice { bottom: calc(3.75rem + env(safe-area-inset-bottom)); } }
 .choice[hidden] { display: none; } .many { display: grid; gap: .25rem; margin-top: 1rem; border-top: 1px solid var(--seat); z-index: 1; } .many .tick { min-height: 2.25rem; }
 .many { box-shadow: 0 .75rem 0 var(--night); } body:has(.many:not([hidden])) > .toast { bottom: 8.5rem; } @media (max-width: 52rem) { body:has(.many:not([hidden])) > .toast { bottom: calc(12.5rem + env(safe-area-inset-bottom)); } }
+.picks .poster .airing { display: none; }
+.film[aria-pressed] .poster .airing { right: auto; left: .35rem; }          /* the round mark to tick is on the right */
+.legend { display: flex; flex-wrap: wrap; gap: .35rem 1rem; margin: .5rem 0 0; }
+.legend > span { display: inline-flex; align-items: center; gap: .35rem; }
+.legend .airing { width: 1.15rem; height: 1.15rem; }
 /* a poster to tick: a round mark in the corner, filled once it is chosen */
 .film[aria-pressed] .poster::after { content: ""; position: absolute; right: .4rem; top: .4rem; width: 1.75rem; height: 1.75rem; border-radius: 50%; border: 2px solid var(--screen); background: rgb(6 14 17 / .6); }
 .film[aria-pressed=true] .poster { outline: 3px solid var(--ticket); outline-offset: 2px; }

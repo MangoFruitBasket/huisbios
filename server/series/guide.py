@@ -22,6 +22,9 @@ AGENT = {"user-agent": "Huisbios (home media server)"}
 DAY = 86400
 
 
+AIRING = {"Running": "continuing", "Ended": "ended", "To Be Determined": "undecided", "In Development": "upcoming"}
+
+
 class Guide:
     def __init__(self, store: Store):
         self.store = store
@@ -59,7 +62,7 @@ class Guide:
             kind = "anime"
         picture = (s.get("image") or {}).get("medium") or ""
         return {"maze": s["id"], "tvdb": (s.get("externals") or {}).get("thetvdb") or 0, "title": s["name"], "year": int((s.get("premiered") or "0")[:4]) or None,
-                "ended": s.get("status") == "Ended", "started": bool(s.get("premiered")) and s["premiered"] <= time.strftime("%Y-%m-%d"),
+                "ended": s.get("status") == "Ended", "airing": AIRING.get(s.get("status"), ""), "started": bool(s.get("premiered")) and s["premiered"] <= time.strftime("%Y-%m-%d"),
                 "overview": html.unescape(re.sub(r"<[^>]+>", "", s.get("summary") or "")).strip(), "poster": picture if picture.startswith("https://") else None,
                 "language": s.get("language") or "", "runtime": s.get("averageRuntime") or s.get("runtime") or 0, "kind": kind}
 

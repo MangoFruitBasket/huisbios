@@ -63,8 +63,8 @@ class Requests:
                                    rid, scope)
                 else:
                     rid = self.store.run(
-                        "INSERT INTO requests (kind,ref,title,year,poster,overview,scope,created) VALUES (?,?,?,?,?,?,?,?)",
-                        kind, ref, title.title, title.year, title.poster, title.overview, scope, now).lastrowid
+                        "INSERT INTO requests (kind,ref,title,year,poster,overview,scope,created,airing) VALUES (?,?,?,?,?,?,?,?,?)",
+                        kind, ref, title.title, title.year, title.poster, title.overview, scope, now, title.airing).lastrowid
                 self.store.run("INSERT INTO request_people VALUES (?,?,?)", rid, user["id"], now)
         except sqlite3.IntegrityError:
             raise RequestError("already_asked", "You already asked for this.") from None
@@ -192,6 +192,7 @@ class Requests:
                 if there and r["kind"] == "series":
                     have = there.have
                 r["poster"] = t and t.poster or r["poster"]
+                r["airing"] = there and there.airing or r["airing"]
                 if not t:           # what was asked for before Thuisbios took over can still be in the other app
                     there = outside.get(r["kind"], {}).get(r["ref"])
                     r["progress"] = there and there.state or "removed"

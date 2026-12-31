@@ -56,7 +56,7 @@ def public(t: dict) -> dict:
     if t.get("busy"):
         state = "downloading"
     return {"kind": t["kind"], "ref": t["ref"], "title": t["title"], "year": t["year"], "poster": t["poster"],
-            "overview": t["overview"], "state": state, "fixed": bool(t.get("app")),
+            "overview": t["overview"], "state": state, "airing": t.get("airing"), "fixed": bool(t.get("app")),
             "seasons": len([s for s in t["seasons"] if s["number"] > 0])}
 
 
@@ -168,7 +168,7 @@ def build(store: Store, hub: Hub, requests: Requests, push: Push, week: WeekLink
 
     @app.get("/api/requests")
     async def mine(user: dict = Depends(door.user)):
-        keys = ("id", "kind", "ref", "title", "year", "poster", "overview", "scope", "progress", "reason", "created", "done")
+        keys = ("id", "kind", "ref", "title", "year", "poster", "overview", "scope", "progress", "reason", "created", "done", "airing")
         return [{k: r[k] for k in keys} for r in await requests.listing(user["id"])]
 
     @app.post("/api/requests")

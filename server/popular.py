@@ -113,7 +113,7 @@ class Popular:
             s = self.guide.show(found)
             if s["tvdb"] and s["started"]:
                 out.append({"kind": "series", "ref": f"tvdb:{s['tvdb']}", "title": s["title"], "year": s["year"], "overview": s["overview"],
-                            "poster": s["poster"], "rating": self.rating(x)})
+                            "poster": s["poster"], "airing": "ended" if s["ended"] else s["airing"], "rating": self.rating(x)})
         return out
 
     async def listing(self) -> dict:

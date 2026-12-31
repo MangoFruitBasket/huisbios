@@ -1609,3 +1609,22 @@ async def test_following_a_whole_series(w):
     await w.e.watch_season(id, 1, True)
     await settle(w.e)
     assert on() == {1, 2}
+
+
+@run
+async def test_whether_more_is_coming(w):
+    s, episodes, other = SHOWS[1]
+    now = lambda: w.e.titles()
+    await add(w, 1001)
+    assert (await now())[0].airing == "continuing"
+    for word, expected in (("To Be Determined", "undecided"), ("Ended", "ended")):
+        SHOWS[1] = (s | {"status": word}, episodes, other)
+        try:
+            await w.e.refresh(w.e.every()[0]["id"])
+        finally:
+            SHOWS[1] = (s, episodes, other)
+        assert (await now())[0].airing == expected
+    assert [t.airing for t in await w.e.lookup("lighthouse")] == ["continuing"]          # asked anew
+    # kept from before this was saved
+    w.store.run("UPDATE series SET airing='', ended=0")
+    assert (await now())[0].airing == "continuing"

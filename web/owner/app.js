@@ -1,4 +1,4 @@
-import { h, $, api, toast, poster, modal, shell, logo, inApp, locale, follow, chooser } from "/shared/ui.js";
+import { h, $, api, toast, poster, modal, shell, logo, inApp, locale, follow, chooser, AIRING, airingMark } from "/shared/ui.js";
 import { T, S } from "./words.js";
 
 const root = $("#root");
@@ -200,12 +200,14 @@ function scored(box, t) {
 async function about(t) {
   const more = h("div.stack", {}, h("p.dim", { role: "status" }, T("Loading")));
   const go = h("button.main", { onclick: () => { d.close(); add(t); } }, T("Add")), watch = h("div");
-  const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.kind === "film" ? T("Film") : T("Series|one"), t.year].filter(Boolean).join(", ")), grades(t).length ? h("p.small.scores.inline", {}, grades(t)) : t.rating && h("p.small.dim", {}, T`Rated ${t.rating.toLocaleString(locale)} out of 10 on TMDB`))),
+  const facts = x => [t.kind === "film" ? T("Film") : T("Series|one"), t.year, AIRING[x.airing]].filter(Boolean).join(", "), line = h("p.dim", {}, facts(t));
+  const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), line, grades(t).length ? h("p.small.scores.inline", {}, grades(t)) : t.rating && h("p.small.dim", {}, T`Rated ${t.rating.toLocaleString(locale)} out of 10 on TMDB`))),
     h("p", {}, t.overview), watch, h(".row", {}, go, h("button", { onclick: () => d.close() }, T("Close"))), more));
   // the trailer is looked up on its own: without one, or without TMDB, the rest is all there
   api("GET", "trailer/" + encodeURIComponent(t.ref)).then(({ url }) => url && watch.append(h("a.button.watch", { href: url, target: "_blank", rel: "noreferrer" }, "▶ " + T("Watch trailer"))), () => {});
   try {
     const full = await api("GET", "title/" + encodeURIComponent(t.ref));
+    line.textContent = facts(full);
     if (full.app) go.replaceWith(h("p.note", {}, already(full)));
     more.replaceChildren(...dates(full), ...full.seasons.length ? [h("div", {}, seasonList(full))] : []);
   } catch (e) {
@@ -275,10 +277,12 @@ const views = {
     if (KIND[kind]) libKind = kind;
     const all = await api("GET", "library/" + libKind);
     // what you chose here stays until you go to another page
-    if (browser.library?.kind !== libKind) browser.library = { kind: libKind, name: "", state: "", sort: "title", limit: 120, chosen: new Map(), on: false };
+    // the filters also stay between films and series; what was ticked doesn't
+    if (browser.library?.kind !== libKind) browser.library = { name: "", state: "", airing: "", sort: "title", ...browser.library, kind: libKind, limit: 120, chosen: new Map(), on: false };
     const kept = browser.library;
     const name = h("input", { type: "search", value: kept.name, placeholder: T("Filter by title"), "aria-label": T("Filter by title"), oninput: draw });
     const state = h("select", { "aria-label": T("Status"), onchange: draw }, h("option", { value: "" }, T("Any status")), ["available", "partial", "wanted", "unreleased"].map(s => h("option", { value: s, selected: s === kept.state }, STATE[s])));
+    const airing = libKind === "series" && h("select", { "aria-label": T("Ended or continuing"), onchange: draw }, h("option", { value: "" }, T("Ended or not")), Object.entries(AIRING).map(([k, v]) => h("option", { value: k, selected: k === kept.airing }, v)));
     const sort = h("select", { "aria-label": T("Order"), onchange: draw }, [["title", T("By title")], ["added", T("Newest first")], ["size", T("Largest first")]].map(([k, v]) => h("option", { value: k, selected: k === kept.sort }, v)));
     const grid = h("div"), labels = new Map(), shown = libKind; let rows = [], now = { busy: {}, have: {} };
     // on the poster: the subtitles that are there, and that Thuisbios looks for them. Only these labels change, so the page stays where it was
@@ -295,11 +299,11 @@ const views = {
     };
     function draw(e) {
       if (e) kept.limit = 120;
-      Object.assign(kept, { name: name.value, state: state.value, sort: sort.value });
+      Object.assign(kept, { name: name.value, state: state.value, sort: sort.value }, airing && { airing: airing.value });
       const limit = kept.limit;
       labels.clear();
       const q = name.value.toLowerCase();
-      rows = all.filter(t => t.title.toLowerCase().includes(q) && (!state.value || t.state === state.value))
+      rows = all.filter(t => t.title.toLowerCase().includes(q) && (!state.value || t.state === state.value) && (!airing || !airing.value || t.airing === airing.value))
         .sort(sort.value === "size" ? (a, b) => b.size - a.size : sort.value === "added" ? (a, b) => (b.added ?? "").localeCompare(a.added ?? "") : (a, b) => a.title.localeCompare(b.title));
       grid.replaceChildren(rows.length ? h(".posters", {}, rows.slice(0, limit).map(tile)) : h("p.dim", {}, all.length ? T("No titles match these filters.") : T("Nothing here yet. Search above to add something.")),
         rows.length > limit ? h("p", {}, h("button", { onclick: () => { kept.limit += 240; draw(); } }, T`Show more (${rows.length - limit} left)`)) : "");
@@ -308,7 +312,7 @@ const views = {
     draw();
     (async () => { await ask(); do { await new Promise(r => setTimeout(r, 4000)); if (!document.hidden && grid.isConnected) await ask(); } while (grid.isConnected); })();
     return [h(".row.apart.kinds", {}, h("h1", {}, T("Library")), h(".row", {}, Object.entries(KIND).map(([k, v]) => h("button", { class: k === libKind ? "chosen" : "", "aria-pressed": String(k === libKind), onclick: () => { libKind = k; location.hash === "#library" ? show(true) : location.hash = "library"; } }, v)))),
-      h("section", {}, h(".row.filters", {}, name, state, sort, all.length > 0 && picks.start)), h("section", {}, grid, picks.bar)];
+      h("section", {}, h(".row.filters", {}, name, state, airing, sort, all.length > 0 && picks.start), airing && all.length > 0 && h("p.legend.small.dim", {}, Object.keys(AIRING).filter(k => all.some(t => t.airing === k)).map(k => h("span", {}, airingMark(k), AIRING[k])))), h("section", {}, grid, picks.bar)];
   },
   async missing() {
     const m = await api("GET", "missing"), kept = browser.missing ??= { series: { chosen: new Map(), on: false }, film: { chosen: new Map(), on: false } };
@@ -1218,7 +1222,7 @@ function finishedRow(x) {
 async function peek(r) {
   const t = await api("GET", `requests/${r.id}/title`).catch(e => { if (e.status === 401 || e.status === 404) throw e; toast(e.message, true); }) ?? { ...r, id: null, seasons: [], episodes: [], dates: {} };
   if (t.id) return title(t.kind, t.id);
-  const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.year, r.kind === "series" && SCOPE[r.scope]].filter(Boolean).join(", ")), stateOf(r.progress))), h("p", {}, t.overview),
+  const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.year, AIRING[t.airing], r.kind === "series" && SCOPE[r.scope]].filter(Boolean).join(", ")), stateOf(r.progress))), h("p", {}, t.overview),
     dates(t),
     t.app && h("p.note", {}, already(t)),
     r.status === "pending" && !t.app && h("p.dim.small", {}, T("Approving adds it to the library and starts the search. After that you can also search by hand here.")),
@@ -1254,14 +1258,14 @@ async function decide(r) {
 // In the library of another app that is still running: adding it here would download everything again
 const already = t => T`This title is already in ${t.app}, so Thuisbios doesn't download it again.`;
 function there(t) {
-  const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, t.year ?? ""), t.state && stateOf(t.state), h("p.small", {}, t.overview))),
+  const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.year, AIRING[t.airing]].filter(Boolean).join(", ")), t.state && stateOf(t.state), h("p.small", {}, t.overview))),
     h("p.note", {}, already(t)), h(".row", {}, h("button", { onclick: () => d.close() }, T("Close")))));
 }
 const dates = t => Object.entries(t.dates ?? {}).map(([k, v]) => h("p.small.dim", {}, `${FILM_DATE[k]}: ${date(v)}`));
 async function add(t) {
   try {
     const p = await placement(t.kind, true), scope = scopes("all");
-    const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, t.year ?? ""), dates(t), h("p.small", {}, t.overview))),
+    const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.year, AIRING[t.airing]].filter(Boolean).join(", ")), dates(t), h("p.small", {}, t.overview))),
       t.kind === "series" && h("label", {}, T("Seasons"), scope), p.fields,
       h(".row", {}, h("button.main", { onclick: act(async () => { await api("POST", "library/" + t.kind, { ref: t.ref, scope: scope.value, ...p.value() }); d.close(); show(); }, T`${t.title} added. The search has started.`) }, T("Add and search")), h("button", { onclick: () => d.close() }, T("Cancel")))));
   } catch (e) { lost(e); }
@@ -1487,7 +1491,7 @@ async function title(kind, id) {
     }
   };
   if (kind === "film" || t.own) setTimeout(follow);
-  const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.year, size(t.size)].filter(Boolean).join(", ")), stateOf(t.busy ? "downloading" : t.state), kind === "film" && t.viewers?.["0:0"] && h("p.small.good", {}, watchedBy(t.viewers["0:0"])), kind === "series" && t.watched_all?.length > 0 && h("p.small.good", {}, T`All episodes watched by ${t.watched_all.join(", ")}`), mine, dates(t))), live, h("p", {}, t.overview), followed(kind, id, t, () => { d.close(); title(kind, id); }),
+  const d = modal(h(".stack", {}, h(".head", {}, poster(t), h(".stack", {}, h("h2", {}, t.title), h("p.dim", {}, [t.year, AIRING[t.airing], size(t.size)].filter(Boolean).join(", ")), stateOf(t.busy ? "downloading" : t.state), kind === "film" && t.viewers?.["0:0"] && h("p.small.good", {}, watchedBy(t.viewers["0:0"])), kind === "series" && t.watched_all?.length > 0 && h("p.small.good", {}, T`All episodes watched by ${t.watched_all.join(", ")}`), mine, dates(t))), live, h("p", {}, t.overview), followed(kind, id, t, () => { d.close(); title(kind, id); }),
     h(".row", {}, (t.monitored || !t.own || kind === "series") && h("button.main", { onclick: act(() => api("POST", `library/${kind}/${id}/search`, {}), T("Search started.")) }, kind === "film" ? T("Search now") : T("Search all missing")),
       (kind === "film" || t.own) && h("button", { onclick: () => releases(kind, id, {}, t.title) }, T("Manual search")), search, h("button", { onclick: () => d.close() }, T("Close"))),
     kind === "film" && t.looked && searchInfo(kind, id, null, t.looked, t.looked.news, t.looked.indexers),

@@ -93,6 +93,8 @@ class Store:
             self.db.execute("ALTER TABLE sessions ADD COLUMN door TEXT NOT NULL DEFAULT ''")
         if "lang" not in {c["name"] for c in self.all("PRAGMA table_info(users)")}:          # empty: the same as the device
             self.db.execute("ALTER TABLE users ADD COLUMN lang TEXT NOT NULL DEFAULT ''")
+        if "airing" not in {c["name"] for c in self.all("PRAGMA table_info(requests)")}:     # of a series: ended, continuing and so on
+            self.db.execute("ALTER TABLE requests ADD COLUMN airing TEXT")
         # a restart in the middle of an approval puts the request back in line
         self.db.execute("UPDATE requests SET status='pending' WHERE status='working'")
 
