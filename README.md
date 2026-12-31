@@ -232,6 +232,8 @@ A replaced or removed film stays in `.huisbios-recycle` in the films folder for 
 
 Under Settings, `Plex and Jellyfin`, Huisbios can ask your player to look at its folders when a film or episode is there.
 
+The admin part also shows who watched or ticked a film or episode there, on requests and in the window of a title. Each of those has its own switch per player. For ticks in Plex by people you share your server with, `plex.tv` is asked with your token for their access to it; that is never stored.
+
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 ## Popular titles in the search
