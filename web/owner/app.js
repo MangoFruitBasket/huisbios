@@ -687,7 +687,7 @@ function ranking(path, s) {
     try { await api("PUT", path, { bluray_first: e.target.value === "bluray" }); s.bluray_first = e.target.value === "bluray"; draw(); toast(T("Choice saved.")); }
     catch (x) { e.target.value = s.bluray_first ? "bluray" : "subtitles"; lost(x); }
   } }, [["subtitles", T("Subtitles decide first (standard)")], ["bluray", T("Bluray goes first, also without subtitles")]].map(([k, v]) => h("option", { value: k, selected: (k === "bluray") === s.bluray_first }, v)));
-  const picture = [h("h3.part", {}, T("Picture quality")),
+  const picture = [h("h3.part.picture", {}, T("Picture quality")),
     h("p.dim.small", {}, T("It is two things. The resolution (720p, 1080p, 4K) says how sharp the picture is, and the source what it was made from. A Bluray usually has a little more detail than WEB, the copy from a streaming service, but at the same resolution that is hard to see, and a WEB copy often brings the service's subtitles with it. So by itself subtitles decide first, and Bluray or WEB only when the subtitles are equal. A recording from TV counts as lower than both.")),
     h(".row.filters", {}, h("label", {}, T("Bluray or WEB of the same resolution"), source))];
   return { wishes, reset, picture };

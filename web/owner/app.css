@@ -127,6 +127,7 @@ a.watch { display: flex; align-items: center; justify-content: center; color: va
 .picking { margin-top: 1.25rem; } .picking .filters { margin-bottom: .75rem; } .choice .row { margin: 0; }
 section > p + .filters { margin-top: .75rem; }
 h3.part { margin: 1.1rem 0 .3rem; }
+h3.part.picture { margin: 1.75rem 0 1.5rem; }
 
 /* Statistics */
 .range { margin-top: 1rem; } .range label { flex: 0 1 11rem; } .range select, .range input { width: 100%; }
