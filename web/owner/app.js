@@ -1703,13 +1703,18 @@ async function connection(c) {
   let place;
   if (on && (c.role === "series" || c.role === "film")) place = await placement(c.role).then(p => p.built_in ? null : p, () => null);
   const go = h("button", { class: on ? "" : "main" }, on ? T("Save and test") : T("Connect"));
+  // for Sonarr and Radarr, which you may turn off for a while to try without them
+  const hush = on && (c.role === "series" || c.role === "film") && h("label.tick", {}, h("input", { type: "checkbox", checked: c.quiet, onchange: async e => {
+    try { await api("PUT", `connections/${c.role}/quiet`, { on: e.target.checked }); toast(e.target.checked ? T`No more warnings when ${eng.label} is off.` : T`You are warned again when ${eng.label} is off.`); }
+    catch (x) { lost(x); e.target.checked = !e.target.checked; }
+  } }), T`Don't warn when ${eng.label} is off`);
   return h(".conn", {}, h(".row.apart", {}, h("h3", {}, eng.label), h("span", { class: on ? "good" : "dim" }, on ? T("Connected") : T("Not connected"))),
     h("form", { onsubmit: async e => {
       e.preventDefault(); go.disabled = true;
       try { const r = await api("PUT", "connections/" + c.role, { engine: eng.id, ...Object.fromEntries(Object.entries(f).map(([k, i]) => [k, i.value.trim()])), ...(place?.value() ?? {}) }); sources = null; browser = {}; toast(T`${eng.label} ${r.version} connected.`); show(); }
       catch (x) { lost(x); go.disabled = false; }
     } }, Object.entries(f).map(([k, i]) => h("label", {}, { url: T("Address"), api_key: T("API key"), username: T("Username"), password: T("Password") }[k], i)), place?.fields.map((x, i) => (x.firstChild.data = i ? T("Default folder") : T("Default quality"), x)),
-      h(".row", {}, go, on && h("button.plain", { type: "button", onclick: () => sure(T`Disconnect ${eng.label}?`, T`${eng.label} itself keeps running and nothing in it changes.`, T("Disconnect"), async () => { await api("DELETE", "connections/" + c.role); show(); }) }, T("Disconnect")))));
+      h(".row", {}, go, on && h("button.plain", { type: "button", onclick: () => sure(T`Disconnect ${eng.label}?`, T`${eng.label} itself keeps running and nothing in it changes.`, T("Disconnect"), async () => { await api("DELETE", "connections/" + c.role); show(); }) }, T("Disconnect")))), hush);
 }
 addEventListener("hashchange", () => { document.querySelectorAll("dialog").forEach(d => d.close()); browser = {}; show(); });
 shell(); start();

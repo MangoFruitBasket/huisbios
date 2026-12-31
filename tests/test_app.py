@@ -117,6 +117,11 @@ def test_connection_mistakes(owner):
     assert "rejected" in put(url=url.replace("127.0.0.1", "localhost")).json()["detail"]
     text = owner.get("/api/connections").text
     assert KEY not in text and '"secret"' not in text
+    # no warnings about an app that is off: only for Sonarr and Radarr, and it can be turned on again
+    quiet = lambda: next(c["quiet"] for c in owner.get("/api/connections").json() if c["role"] == "series")
+    assert owner.put("/api/connections/series/quiet", json={"on": True}).status_code == 200 and quiet()
+    assert owner.put("/api/connections/series/quiet", json={"on": False}).status_code == 200 and not quiet()
+    assert owner.put("/api/connections/indexers/quiet", json={"on": True}).status_code == 404
 
 
 def test_overview_and_downloads(owner):

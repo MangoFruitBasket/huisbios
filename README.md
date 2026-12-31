@@ -105,6 +105,8 @@ Huisbios can follow, find, download and file series itself. Under Settings, open
 
 You can also leave Sonarr running for the series it has, and only add new ones in Huisbios. What is in Sonarr is then
 not added or requested again. When Sonarr doesn't answer, its last known list counts, until you remove it under Connected apps.
+Turning Sonarr or Radarr off for a while to try without it? Tick `Don't warn when Sonarr is off` (or Radarr) under Connected apps.
+It stays connected, and other problems with it are still shown.
 
 To move series over one by one, open `Move series from Sonarr` on that page and tick them. Until then they aren't in your library. Huisbios keeps
 the folder, the episodes and what you follow, and turns monitoring off for those series in Sonarr. A series that doesn't fit stays with Sonarr, with

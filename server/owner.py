@@ -62,6 +62,10 @@ class NewPassword(BaseModel):
     new: Password
 
 
+class Quiet(BaseModel):
+    on: bool
+
+
 class Connection(BaseModel):
     engine: str
     url: str = Field(max_length=300)
@@ -1297,7 +1301,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
             config = dict(hub.config(role) or {})
             saved = [s for s in SECRETS if config.pop(s, "")]
             out.append({"role": role, "engines": [{"id": k, "label": c.label, "needs": c.needs}
-                                                  for k, c in engines.items()], "config": config, "saved": saved})
+                                                  for k, c in engines.items()], "config": config, "saved": saved, "quiet": hub.quiet(role)})
         return out
 
     @app.put("/api/connections/{role}", dependencies=[me])
@@ -1317,6 +1321,13 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
             await trial.close()
         await hub.reconnect(role, config)
         return {"version": version}
+
+    @app.put("/api/connections/{role}/quiet", dependencies=[me])
+    async def quiet(role: str, body: Quiet):
+        if role not in KINDS or not hub.config(role):
+            raise HTTPException(404, "Unknown app.")
+        hub.hush(role, body.on)
+        note("connected apps: no warning when it is off" if body.on else "connected apps: warning again when it is off", role=role)
 
     @app.delete("/api/connections/{role}", dependencies=[me])
     async def disconnect(role: str):

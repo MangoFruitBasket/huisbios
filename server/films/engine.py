@@ -13,7 +13,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from ..connectors.base import ConnectorError, Library, QueueItem, Title, own_days
+from ..connectors.base import ConnectorError, Library, QueueItem, Title, Unreachable, own_days
 from ..diary import note, speed
 from ..moving import Mover
 from ..posters import Posters
@@ -228,8 +228,17 @@ class BuiltinFilms(Library):
                                   added=datetime.fromtimestamp((f["file"] or {}).get("added") or f["added"], timezone.utc).isoformat()))
         if radarr := self.theirs():
             mine = {t.ref for t in out}
-            out += [t for t in await radarr.titles() if t.ref not in mine]
+            out += [t for t in await self.along(radarr.titles) if t.ref not in mine]
         return out
+
+    async def along(self, ask) -> list:
+        """What Radarr adds to a list while the two work side by side. Nothing when it is off and you asked not to be told."""
+        try:
+            return await ask()
+        except Unreachable:
+            if self.store.get("quiet.film"):
+                return []
+            raise
 
     @staticmethod
     def found(f: dict, **more) -> Title:
@@ -390,7 +399,7 @@ class BuiltinFilms(Library):
                                  "Torrents" if g["protocol"] == "torrent" else "NZB", g["protocol"], [g["problem"]] if g["problem"] else []))
         if radarr := self.theirs():
             try:
-                out += await radarr.queue()
+                out += await self.along(radarr.queue)
             except ConnectorError:
                 if not out:             # our own downloads are shown anyway
                     raise
@@ -442,7 +451,7 @@ class BuiltinFilms(Library):
             for key, text in (("cinema", "In cinemas"), ("digital", "Digital release"), ("disc", "Disc release")):
                 if f[key] and f["monitored"] and first <= f[key][:10] <= last:
                     out.append(self._row(f, text, f[key][:10]))
-        return out + (await r.calendar(start, end) if (r := self.theirs()) else [])
+        return out + (await self.along(lambda: r.calendar(start, end)) if (r := self.theirs()) else [])
 
     @staticmethod
     def _row(f: dict, detail: str, when: str | None) -> dict:

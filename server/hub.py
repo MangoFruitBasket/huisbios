@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from datetime import time as time_of_day
 
 from .connectors import ENGINES, Connector, ConnectorError, Library, Title
+from .connectors.base import Unreachable
 from .store import Store
 
 KINDS = ("series", "film")
@@ -29,7 +30,7 @@ async def outcome(make) -> dict:
     try:
         return {"ok": True, "data": await make()}
     except ConnectorError as e:
-        return {"ok": False, "error": str(e), "connected": not isinstance(e, NotConnected)}
+        return {"ok": False, "error": str(e), "connected": not isinstance(e, NotConnected), "away": isinstance(e, Unreachable)}
 
 
 class Hub:
@@ -56,6 +57,21 @@ class Hub:
     def config(self, role: str) -> dict | None:
         return self.store.get(f"connection.{role}")
 
+    def quiet(self, role: str) -> bool:
+        """You asked not to be told when this app is off."""
+        return bool(self.store.get(f"quiet.{role}"))
+
+    def hush(self, role: str, quiet: bool) -> None:
+        if quiet:
+            self.store.put(f"quiet.{role}", True)
+        else:
+            self.store.run("DELETE FROM settings WHERE key=?", f"quiet.{role}")
+        self.cache.clear()
+
+    def warned(self, role: str, result: dict) -> bool:
+        """Whether this failure from outcome() is one to show."""
+        return not result["ok"] and result["connected"] and not (result["away"] and self.quiet(role))
+
     def make(self, role: str, config: dict) -> Connector:
         return ENGINES[role][config["engine"]](config)
 
@@ -78,7 +94,7 @@ class Hub:
     async def reconnect(self, role: str, config: dict | None) -> None:
         old = self.live.pop(role, None)
         if config is None:
-            self.store.run("DELETE FROM settings WHERE key=?", f"connection.{role}")
+            self.store.run("DELETE FROM settings WHERE key IN (?, ?)", f"connection.{role}", f"quiet.{role}")
         else:
             self.store.put(f"connection.{role}", config)
         self.cache.clear()
@@ -229,7 +245,7 @@ class Hub:
                       "labels": [], "problems": [d.detail] if d.detail else [], "kind": None, "queue_id": None} for d in (m["data"]["rows"] if m["ok"] else []) if d.id not in listed]
         return {"ok": down["ok"], "error": down.get("error"), "connected": down.get("connected", True),
                 "status": self.together([x["data"]["status"] for x in (down, *mine) if x["ok"]]), "rows": rows,
-                "errors": [q["error"] for q in (*mine, *queues) if not q["ok"] and q["connected"]]}
+                "errors": [q["error"] for q in mine if not q["ok"] and q["connected"]] + [q["error"] for k, q in zip(KINDS, queues) if self.warned(k, q)]}
 
     async def downloading(self) -> bool:
         """Whether something really comes in or is being filed: not what waits, is paused or needs you."""
@@ -281,7 +297,7 @@ class Hub:
     async def between(self, start: datetime, end: datetime) -> dict:
         results = await asyncio.gather(*(outcome(lambda k=k: self.library(k).calendar(start, end)) for k in KINDS))
         items = sorted((i for r in results for i in r.get("data", [])), key=lambda i: i["date"] or "")
-        return {"items": items, "errors": [r["error"] for r in results if not r["ok"] and r["connected"]]}
+        return {"items": items, "errors": [r["error"] for k, r in zip(KINDS, results) if self.warned(k, r)]}
 
     async def health(self) -> list[dict]:
         async def one(role, c=None):
@@ -296,5 +312,5 @@ class Hub:
                     for r, f in zip(roles, found)]
             if self.built_in("film") and self.own_films.theirs():           # both are needed now
                 rows.append({"role": "film", "name": self.own_films.theirs().label, **await outcome(lambda: one("film", self.own_films.theirs()))})
-            return rows
+            return [x for x in rows if x["ok"] or not (x["away"] and self.quiet(x["role"]))]
         return await self.cached("health", 60, everything)

@@ -12,7 +12,7 @@ import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from .connectors.base import ConnectorError
+from .connectors.base import ConnectorError, Unreachable
 from .diary import note
 from .series import hints
 from .store import Store
@@ -79,6 +79,7 @@ class Stats:
         self.copying = asyncio.Lock()
         self.looked: dict[str, float] = {}
         self.problems: dict[str, str] = {}
+        self.away: set[str] = set()     # of those problems, the apps that gave no answer at all
         if not store.get("stats_filled"):
             try:
                 with store.transaction():
@@ -138,11 +139,14 @@ class Stats:
         async with self.copying:
             for app in self.apps():
                 self.looked[app.label] = time.monotonic()
+                self.away.discard(app.label)
                 try:
                     await self.history(app)
                     self.problems.pop(app.label, None)
                 except ConnectorError as e:
                     self.problems[app.label] = str(e)
+                    if isinstance(e, Unreachable):
+                        self.away.add(app.label)
                     note.seldom(f"statistics {app.label}", 3600, "statistics: history not read", app=app.label, error=e)
                 except Exception as e:          # an answer that looks different than expected
                     self.problems[app.label] = f"{app.label} gave an answer that Thuisbios can't read."
@@ -176,6 +180,11 @@ class Stats:
         note("statistics: history read", app=name, lines=len(rows), events=len(together))
 
     # ---- the pages
+    def told(self) -> list[str]:
+        """The problems to show. An app that is off is left out when you asked for that."""
+        return [self.problems[a.label] for a in self.apps()
+                if a.label in self.problems and not (a.label in self.away and self.store.get(f"quiet.{a.kind}"))]
+
     async def fresh(self) -> None:
         if any(time.monotonic() - self.looked.get(app.label, -SOON) >= SOON for app in self.apps()):
             task = asyncio.create_task(self.copy())
@@ -210,7 +219,7 @@ class Stats:
         found = [x for x in reversed(found) if (not kind or x["kind"] == kind) and (not q or q in f"{x['title']} {x['release']} {x['source']}".lower())]
         found.sort(key=lambda x: -x["at"])
         start = next((i + 1 for i, x in enumerate(found) if x["id"] == before), 0) if before else 0
-        return {"rows": found[start:start + SHOWN], "more": len(found) > start + SHOWN, "problems": [self.problems[a.label] for a in self.apps() if a.label in self.problems],
+        return {"rows": found[start:start + SHOWN], "more": len(found) > start + SHOWN, "problems": self.told(),
                 "reading": self.copying.locked()}
 
     def why(self, id: int) -> dict | None:
@@ -258,4 +267,4 @@ class Stats:
         return {"first": first.isoformat(), "last": last.isoformat(), "unit": unit, "columns": columns, "total": total | {"shows": len(shows)},
                 "indexers": sorted(indexers.values(), key=lambda x: (not x["name"], -x["grab"], -x["failed"], x["name"].lower())), "sites": sorted(sites.values(), key=lambda x: -x["n"]),
                 "failed": [{k: r[k] for k in ("at", "title", "release", "source", "why", "app")} for r in reversed(rows) if r["what"] == "failed"][:FAILED],
-                "since": [{"app": k, "at": v} for k, v in start.items()], "problems": [self.problems[a.label] for a in self.apps() if a.label in self.problems]}
+                "since": [{"app": k, "at": v} for k, v in start.items()], "problems": self.told()}

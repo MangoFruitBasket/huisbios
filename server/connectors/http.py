@@ -4,7 +4,7 @@ from typing import Any
 
 import httpx
 
-from .base import ConnectorError
+from .base import ConnectorError, Unreachable
 
 
 class Api:
@@ -24,9 +24,9 @@ class Api:
         try:
             r = await self.client.request(method, path, **kw)
         except httpx.TimeoutException:
-            raise ConnectorError(f"{self.label} did not answer in time.") from None
+            raise Unreachable(f"{self.label} did not answer in time.") from None
         except (httpx.HTTPError, httpx.InvalidURL):
-            raise ConnectorError(f"Can't reach {self.label}. Check the address and that it is running.") from None
+            raise Unreachable(f"Can't reach {self.label}. Check the address and that it is running.") from None
         if r.status_code in (401, 403):
             raise ConnectorError(f"{self.label} rejected the login details. Check them in Settings.")
         if r.is_redirect:
