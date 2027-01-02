@@ -739,6 +739,7 @@ export const SERVER = {
   "No Dutch subtitles found, also not after the last try.": "Geen Nederlandse ondertitels gevonden, ook niet na de laatste poging.",
   // both languages, and completing the library
   "Downloading another release for its subtitles. Goes on by itself when it is there.": "Downloadt een andere release voor de ondertitels. Gaat vanzelf verder als die er is.",
+  "Tried another release for its subtitles, a newer entry says what came of it.": "Een andere release geprobeerd voor de ondertitels, een nieuwere regel zegt wat ervan kwam.",
   "Another release is still being downloaded for its subtitles.": "Er wordt nog een andere release gedownload voor de ondertitels.",
   "Other releases with these subtitles, not too large: {}.": "Andere releases met deze ondertitels, niet te groot: {}.",
   "Left out, because a machine translated them: {} {s}.": "Niet meegeteld in het {1}, omdat een computer ze heeft vertaald: {0}.",

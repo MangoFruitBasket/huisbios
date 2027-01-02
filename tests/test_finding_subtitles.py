@@ -17,7 +17,7 @@ from server.connectors import ConnectorError
 from server.series import align, lines
 from server.series.engine import BuiltinSeries
 from server.series.files import RECYCLE
-from server.subtitles import AGAIN, ALREADY, CUT, LAST, NEVER, Subtitles, Wanted, fingerprint, fits, tomorrow
+from server.subtitles import AGAIN, ALREADY, BORROWING, CUT, LAST, NEVER, WENT_ON, Subtitles, Wanted, fingerprint, fits, tomorrow
 from tests.test_films import add as add_film
 from tests.test_films import round_ as film_round
 from tests.test_films import row as film_row
@@ -458,6 +458,19 @@ async def test_a_bad_english_one_only_replaces_the_english(w):
     assert w.s.now("film", id)["jobs"][0]["rows"][0]["result"] == "English subtitles added." and path.with_suffix(".nl.srt").read_text() == dutch and len([*path.parent.glob("*.srt")]) == 2
 
 
+@run
+async def test_nothing_keeps_saying_that_it_waits(w):
+    """An entry from before this, whose release came in long ago: after a restart it no longer says that it is on its way."""
+    id, _ = await film(w, eng=text(ENGLISH, "en"))
+    w.browser.rows = [film_row("Paper.Harbour.2019.NL.Subs.720p.WEB.H264-GRP", gb=1)]
+    assert (await hand(w, id))["result"] == BORROWING
+    w.s.go_on()
+    assert w.s.now()["jobs"][0]["rows"][0]["result"] == BORROWING          # still coming
+    w.store.run("DELETE FROM subtitle_loans")
+    w.s.go_on()
+    assert w.s.now()["jobs"][0]["rows"][0]["result"] == WENT_ON == w.s.history(10 ** 9)[0]["rows"][0]["result"]
+
+
 async def look_again(w):
     await w.s.borrow.follow(w.s.ended)
     await asyncio.gather(*w.s.tasks)
@@ -511,9 +524,15 @@ async def test_another_release_by_itself(w):
     w.nzb.jobs["job0"].update(state="failed", message="Incomplete.")
     row = await look_again(w)
     assert "The other release didn't come in: Incomplete." in row["steps"] and not w.nzb.jobs and len(w.vpn.jobs) == 1
+    # one search stays one entry: what went before is in it, and nothing of it still says that it waits
+    assert [len(j["rows"]) for j in w.s.now()["jobs"]] == [1, 0] and [len(j["rows"]) for j in w.s.history(10 ** 9)] == [1, 0]
+    assert any(x.startswith(f"Downloading for its subtitles: {names[0]} (") for x in row["steps"]) and row["state"] == "dim"
     mkv(w.down / "Torrent downloads/Movie Downloads" / names[1] / "a.mkv", dut=text(DUTCH, "nl", 2))
     w.vpn.jobs["job0"].update(state="seeding", name=names[1])
-    assert (await look_again(w))["state"] == "good" and not h() and path.with_suffix(".nl.srt").exists()
+    row = await look_again(w)
+    assert row["state"] == "good" and not h() and path.with_suffix(".nl.srt").exists()
+    assert len([j for j in w.s.now()["jobs"] if j["rows"]]) == 1 and all(any(x.startswith(f"Downloading for its subtitles: {n} (") for x in row["steps"]) for n in names)
+    assert not any(BORROWING in r["result"] for j in w.s.history(10 ** 9) for r in j["rows"])
     await look_again(w)
     assert w.vpn.jobs and not w.s.public()["loans"]
     w.vpn.jobs["job0"]["state"] = "done"

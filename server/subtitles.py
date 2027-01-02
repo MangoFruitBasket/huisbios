@@ -154,6 +154,7 @@ class Job:
     number: int = 0             # where it is kept
     library: bool = False
     speech: bool = False        # only tries whether the timing can be checked with the sound
+    before: list[str] = field(default_factory=list)    # the steps of the search that this one goes on with
 
 
 # ---- does a subtitle belong to this release
@@ -735,6 +736,9 @@ class Subtitles:
     def go_on(self) -> None:
         """After a restart: says what was cut off, and starts again what you asked for. The rest is on its own list already."""
         cut, self.cut = self.cut, []
+        for j in self.kept(self.store.all("SELECT * FROM subtitle_jobs WHERE body LIKE ? ORDER BY id", f"%{BORROWING}%")):         # entries that still say they wait, while nothing is coming
+            if self.waits(j, lambda item: not self.borrow.under_way(j.kind, item)):
+                self.save(j)
         for j in cut:
             for row in j.rows:
                 if row["state"] == "running":
@@ -756,7 +760,7 @@ class Subtitles:
         try:
             async with self.lock:
                 for item in job.items:
-                    row = {"item": item, "label": job.label, "steps": [], "state": "running"}
+                    row = {"item": item, "label": job.label, "steps": [*job.before], "state": "running"}
                     job.rows.append(row)
                     self.save(job)
                     await self._one(job, item, row, more)
@@ -897,7 +901,33 @@ class Subtitles:
         if why:
             self.borrow.give_back(loan)
         bad = self.store.one("SELECT id FROM subtitle_bad WHERE kind=? AND item=? AND language IN ('nl','en') AND instead='' ORDER BY id DESC", loan["kind"], loan["item"])
-        self.begin(loan["kind"], loan["title"], loan["label"], [loan["item"]], automatic=bool(loan["automatic"]), more=bool(loan["more"]), loan=loan | {"why": why}, bad=bad["id"] if bad else 0)
+        self.begin(loan["kind"], loan["title"], loan["label"], [loan["item"]], automatic=bool(loan["automatic"]), more=bool(loan["more"]), loan=loan | {"why": why}, bad=bad["id"] if bad else 0, before=self.take_over(loan))
+
+    def kept(self, rows: list[dict]) -> list[Job]:
+        """Searches out of the history. Those at hand are the same ones, so that a change shows right away."""
+        at_hand = {j.number: j for j in self.jobs}
+        return [at_hand.get(r["id"]) or Job(**json.loads(r["body"]) | {"number": r["id"]}) for r in rows]
+
+    @staticmethod
+    def waits(job: Job, over) -> bool:
+        """Says of the videos for which over holds that they no longer wait for another release. Says whether one did."""
+        rows = [r for r in job.rows if r.get("result", "").endswith(BORROWING) and over(r["item"])]
+        for r in rows:
+            r["result"] = r["result"].replace(BORROWING, WENT_ON)
+        return bool(rows)
+
+    def take_over(self, loan: dict) -> list[str]:
+        """The entry that started this download makes way for the one that goes on, which starts with its steps: one search stays
+        one entry. One by hand in the meantime that also waited for it only says that it went on."""
+        before, started = [], f"Downloading for its subtitles: {loan['release']} ("
+        for j in self.kept(self.store.all("SELECT * FROM subtitle_jobs WHERE json_extract(body,'$.kind')=? AND json_extract(body,'$.id')=? ORDER BY id", loan["kind"], loan["title"])):
+            mine = [r for r in j.rows if r["item"] == loan["item"] and r.get("result", "").endswith(BORROWING) and any(x.startswith(started) for x in r["steps"])]
+            if mine:
+                before = mine[-1]["steps"]
+                j.rows = [r for r in j.rows if r not in mine]
+            if self.waits(j, lambda item: item == loan["item"]) or mine:
+                self.save(j)
+        return before
 
     async def by_hand(self, kind: str, id: int, season: int | None = None, episode: int | None = None, timing: bool = False, speech: bool = False) -> None:
         if not (timing or speech) and not self.sites.saved():
@@ -1781,6 +1811,7 @@ def tomorrow() -> float:
 
 
 BORROWING = "Downloading another release for its subtitles. Goes on by itself when it is there."
+WENT_ON = "Tried another release for its subtitles, a newer entry says what came of it."
 CUT = "Stopped by a restart of Thuisbios."
 ALREADY = "Dutch and English subtitles are there already."
 LAST = "No Dutch subtitles found, also not after the last try."

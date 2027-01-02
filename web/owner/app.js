@@ -418,7 +418,7 @@ const views = {
       box.replaceChildren(...[make()].flat(9).filter(Boolean));
       box.querySelectorAll("details").forEach(x => { x.open = open.has(x.dataset.key); });
     };
-    const list = () => { const rows = [...past.values()].sort((a, b) => b.number - a.number); draw(log, rows, () => rows.length ? rows.map(hunt) : h("p.dim", {}, T("Nothing yet."))); };
+    const list = () => { const rows = [...past.values()].filter(j => j.rows.length).sort((a, b) => b.number - a.number); draw(log, rows, () => rows.length ? rows.map(hunt) : h("p.dim", {}, T("Nothing yet."))); };
     const check = x => h("li", {}, h(".grow", {}, h("strong", {}, x.label), h("p.dim.small.num", {}, T`Check ${x.check} of ${x.of}`)),
       h(".when.small", {}, x.next * 1000 <= Date.now() ? T("Soon") : [h("p.num", {}, moment(x.next)), h("p.dim.num", {}, ahead(x.next))]));
     const fill = async () => {
