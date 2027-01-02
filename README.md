@@ -281,6 +281,10 @@ get a notification for every new request, and when something you added yourself 
 
 What you add with the login you made first is told to the account you made admin first.
 
+That account's phone is also told when downloading or filing stands still: a full disk, a series or films folder that
+can't be reached, a VPN without a connection or no working Usenet provider. You can turn this off under Settings,
+`Android app`. The bell at the top of the admin part opens the inbox with everything else that needs you.
+
 A friend can be admin in the same way, and can then do everything you can. They need to be on your wifi or reach your
 server over a VPN. With Tailscale, share only the server and give shared users only port 8700.
 

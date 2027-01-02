@@ -12,6 +12,7 @@ from . import friends, owner
 from .address import HomeAddress
 from .diary import Machine, note
 from .hub import Hub
+from .inbox import Inbox
 from .push import Push
 from .scores import Scores
 from .requests import Requests
@@ -89,9 +90,10 @@ async def main():
     stats = Stats(store, lambda: [hub.connected(k) for k in ("series", "film") if hub.config(k)])
     popular = Popular(store, hub, films.info, series.guide, Scores(store))
     routine = Routine(store, vpn, hub.engines)
+    inbox = Inbox(store, hub, vpn, usenet, push)
     # the friends app is not given the torrent part at all
     servers = [Server(uvicorn.Config(app, host="0.0.0.0", port=port, access_log=False, server_header=False, log_level="info"))
-               for app, port in ((owner.build(store, hub, requests, vpn, browser, usenet, home, push, players, subtitles, routine, week, stats, popular, viewing), int(os.environ.get("OWNER_PORT", 8700))),
+               for app, port in ((owner.build(store, hub, requests, vpn, browser, usenet, home, push, players, subtitles, routine, week, stats, popular, viewing, inbox), int(os.environ.get("OWNER_PORT", 8700))),
                                  (friends.build(store, hub, requests, push, week), int(os.environ.get("FRIENDS_PORT", 8701))))]
 
     def stop():
@@ -100,7 +102,7 @@ async def main():
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop)
-    keepers = [asyncio.create_task(x.keep()) for x in (vpn, usenet, series, films, home, push, subtitles, routine, stats, popular, viewing)] + [asyncio.create_task(watch([series, films])), asyncio.create_task(requests.fill_airing())]
+    keepers = [asyncio.create_task(x.keep()) for x in (vpn, usenet, series, films, home, push, subtitles, routine, stats, popular, viewing, inbox)] + [asyncio.create_task(watch([series, films])), asyncio.create_task(requests.fill_airing())]
     await asyncio.gather(*(s._serve() for s in servers))
     for k in keepers:
         k.cancel()

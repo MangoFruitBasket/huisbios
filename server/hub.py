@@ -308,8 +308,8 @@ class Hub:
 
         async def everything():
             found = await asyncio.gather(*(outcome(lambda r=r: one(r)) for r in roles))
-            rows = [{"role": r, "name": {"series": "Series", "film": "Films"}[r] if self.built_in(r) else ENGINES[r][self.config(r)["engine"]].label, **f}
-                    for r, f in zip(roles, found)]
+            rows = [{"role": r, "name": {"series": "Series", "film": "Films"}[r] if self.built_in(r) else ENGINES[r][self.config(r)["engine"]].label,
+                     "built_in": self.built_in(r), **f} for r, f in zip(roles, found)]
             if self.built_in("film") and self.own_films.theirs():           # both are needed now
                 rows.append({"role": "film", "name": self.own_films.theirs().label, **await outcome(lambda: one("film", self.own_films.theirs()))})
             return [x for x in rows if x["ok"] or not (x["away"] and self.quiet(x["role"]))]

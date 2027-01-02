@@ -62,6 +62,7 @@ class MainActivity : Activity() {
     @Volatile private var home: String? = null
     private var onAdmin = false
     private var wantAdmin = false           // a notification asked for it, but the address isn't known yet
+    private var wantPart = "#requests"      // and which page of it
     private var misses = 0
     private var touched = 0L                // the switch waits while someone is busy, see BUSY
     private var stay = 0L                   // an invitation was opened: its page stays for a moment
@@ -116,6 +117,7 @@ class MainActivity : Activity() {
 
     private fun open(intent: Intent, first: Boolean) {
         wantAdmin = intent.getBooleanExtra(Notifications.ADMIN, false) && Home.addresses(this).isNotEmpty()
+        wantPart = intent.getStringExtra(Notifications.PART)?.takeIf { it == "#inbox" } ?: "#requests"
         val link = intent.data?.toString()?.takeIf { Home.sameSite(it, BuildConfig.SERVER) }
         if (link != null) {
             stay = SystemClock.elapsedRealtime() + 10_000
@@ -216,7 +218,7 @@ class MainActivity : Activity() {
             missing.visibility = View.GONE
             if (wantAdmin) {
                 wantAdmin = false
-                adminPage(there, "#requests")
+                adminPage(there, wantPart)
                 show(true)
             } else if (onAdmin) adminPage(there)
             else toAdmin()

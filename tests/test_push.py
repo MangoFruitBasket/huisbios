@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives import hashes
 
 from server import push
 from server.connectors import ConnectorError, Title
+from server.inbox import Inbox
 from server.push import Push, b64, encrypt, point, private, unb64
 from server.requests import Requests
 from server.store import Store, digest
@@ -193,3 +194,35 @@ def test_what_an_admin_added(w, monkeypatch):
     made(sieb), made(ben)
     w.store.run("DELETE FROM admins WHERE user_id=?", anna)
     assert w.push.main_admin() is None      # doesn't guess
+
+
+def test_alerts_once_per_problem_and_once_a_day(w, monkeypatch):
+    (sieb, _), (anna, _) = map(w.person, ("sieb", "anna"))
+    inbox = Inbox(w.store, None, None, None, w.push)
+    clock = [1_000_000.0]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    said = []
+    monkeypatch.setattr(push, "encrypt", lambda message, *_: said.append(json.loads(message)) or b"x")
+    for token in w.store.all("SELECT token FROM sessions"):
+        w.store.run("UPDATE sessions SET expires=? WHERE token=?", clock[0] + 10 * 86400, token["token"])
+
+    def add(key, what):
+        w.store.run("INSERT OR REPLACE INTO notices (key,source,what,data,since,shown) VALUES (?,'test',?,'{}',?,?)", key, what, clock[0], clock[0])
+    alert = lambda: w.go(inbox.alert)
+    add("folder:series:folder", "folder")
+    add("warning:series:1", "warning")
+    assert alert() == [] and w.store.one("SELECT 1 FROM notices WHERE pushed=0")        # no main admin yet
+    w.store.run("INSERT INTO admins VALUES (?)", sieb)
+    assert alert() == ["sieb"] and said == [{"what": "alert", "code": "folder"}]
+    assert alert() == []                            # once per problem
+    add("folder:film:folder", "folder")
+    assert alert() == []                            # once a day per kind
+    add("vpn", "vpn")
+    assert alert() == ["sieb"] and said[-1]["code"] == "vpn"
+    clock[0] += 86400
+    assert alert() == ["sieb"] and said[-1]["code"] == "folder"       # the second folder, still there a day later
+    w.store.put("alerts", False)
+    add("usenet:disk", "disk")
+    assert alert() == []
+    w.store.put("alerts", True)
+    assert alert() == ["sieb"] and said[-1]["code"] == "disk"

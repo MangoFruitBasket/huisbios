@@ -5,6 +5,14 @@
     <string name="away">Het beheer werkt thuis of met Tailscale aan.</string>
     <string name="admin_gone">Beheer gesloten: geen verbinding met thuis meer.</string>
     <string name="channel">Aanvragen</string>
+    <string name="channel_server">Server</string>
+    <string name="alert_head">Downloaden staat stil</string>
+    <string name="alert_disk">De schijf is vol of er kan niet naar geschreven worden.</string>
+    <string name="alert_folder">De serie- of filmmap is niet bereikbaar.</string>
+    <string name="alert_vpn">De VPN krijgt geen verbinding, dus torrents wachten.</string>
+    <string name="alert_usenet">Geen enkele Usenet-provider werkt, dus NZB-downloads wachten.</string>
+    <string name="alert_other_head">Thuisbios heeft je nodig</string>
+    <string name="alert_other">Open de meldingen om te zien wat er is.</string>
     <string name="accepted">Je aanvraag is goedgekeurd</string>
     <string name="declined">Je aanvraag is afgewezen</string>
     <string name="ready">Klaar om te kijken</string>

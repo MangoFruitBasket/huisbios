@@ -1,4 +1,5 @@
-"""Notifications for the Android app: a request was accepted, declined or is ready to watch, and for the admins: a new one came in.
+"""Notifications for the Android app: a request was accepted, declined or is ready to watch, for the admins: a new one came in,
+and for the owner: downloading or filing stands still.
 
 They go straight from here to Google's push service, encrypted for one phone (web push, RFC 8291 and 8292),
 so Google can't read them and no account with Google is needed.
@@ -132,6 +133,17 @@ class Push:
         phones = self.store.all("SELECT f.* FROM phones f JOIN sessions s ON s.token=f.session JOIN request_people p ON p.user_id=s.user_id "
                                 "WHERE p.request_id=? AND s.expires>? AND s.user_id IS NOT ?", request_id, time.time(), but)
         self.spread(phones, {"what": what, "title": r["title"], "id": request_id} | more)
+
+    def own_phones(self) -> list[dict]:
+        """Of the account that hears about the server: the first that was made admin."""
+        return self.store.all("SELECT f.* FROM phones f JOIN sessions s ON s.token=f.session WHERE s.expires>? AND s.user_id=?",
+                              time.time(), self.main_admin())
+
+    def alert(self, code: str) -> bool:
+        """Something stands still, see inbox.py. The app has the words. False when there is no phone to tell."""
+        phones = self.own_phones()
+        self.spread(phones, {"what": "alert", "code": code})
+        return bool(phones)
 
     def spread(self, phones: list[dict], message: dict) -> None:
         for phone in phones:

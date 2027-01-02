@@ -58,7 +58,7 @@ export const PAGE = {
   // home
   "Connect your apps": "Verbind je apps", "Add Sonarr, Radarr, Prowlarr, NZBGet and Bazarr. You need their address and API key.": "Voeg Sonarr, Radarr, Prowlarr, NZBGet en Bazarr toe. Je hebt hun adres en API-sleutel nodig.",
   "This week": "Deze week", "See all requests": "Alle aanvragen bekijken", "Paused": "Gepauzeerd", "Nothing is downloading.": "Er wordt niets gedownload.", "Server": "Server",
-  "Free for downloads": "Vrij voor downloads", "All connected apps are healthy.": "Alle verbonden apps werken goed.", "Today": "Vandaag", "Tomorrow": "Morgen", " In library": " In bibliotheek", "  In library": "  In bibliotheek",
+  "Free for downloads": "Vrij voor downloads", "Today": "Vandaag", "Tomorrow": "Morgen", " In library": " In bibliotheek", "  In library": "  In bibliotheek",
   "Nothing is scheduled in the next seven days.": "Er staat de komende zeven dagen niets gepland.",
   // library
   "Filter by title": "Filter op titel", "Status": "Status", "Any status": "Elke status", "Order": "Volgorde", "By title": "Op titel", "Newest first": "Nieuwste eerst", "Largest first": "Grootste eerst", "Smallest first": "Kleinste eerst",
@@ -458,6 +458,27 @@ export const PAGE = {
   "only with some episodes: {}": "alleen bij sommige afleveringen: {}",
   "It came by with Dutch and English subtitles expected, so nothing else was looked up.": "Hij kwam voorbij met Nederlandse en Engelse ondertitels verwacht, dus is er niets anders opgezocht.",
   "Without it, this episode would have come with the whole season: {}. {}.": "Zonder was deze aflevering met het hele seizoen meegekomen: {}. {}.",
+  // the inbox
+  "Inbox": "Meldingen", "{} open": "{} open", "Urgent": "Dringend", "Needs you": "Wacht op jou", "Suggestions": "Voorstellen", "Hide": "Verbergen", "Since {}": "Sinds {}",
+  "Hidden. It comes back when something changes.": "Verborgen. Hij komt terug als er iets verandert.",
+  "Nothing needs you.": "Er is niets te doen.", "1 thing needs you": "1 ding wacht op jou", "{} things need you": "{} dingen wachten op jou",
+  "Problems and new requests show up here, and go by themselves once they are solved.": "Problemen en nieuwe aanvragen komen hier te staan, en verdwijnen vanzelf als ze zijn opgelost.",
+  "The disk is full": "De schijf is vol", "NZB downloads wait until there is room again.": "NZB-downloads wachten tot er weer ruimte is.", "Open NZB": "NZB openen", "Open Bin": "Prullenbak openen", "Open Torrents": "Torrents openen",
+  "Downloads can't be written to": "Er kan niet naar Downloads worden geschreven",
+  "The films folder can't be reached": "De filmmap is niet bereikbaar", "The series folder can't be reached": "De seriemap is niet bereikbaar",
+  "The VPN gets no connection, so torrents wait": "De VPN krijgt geen verbinding, dus torrents wachten",
+  "No Usenet provider works, so NZB downloads wait": "Geen enkele Usenet-provider werkt, dus NZB-downloads wachten",
+  "Problem with {}": "Probleem met {}", "{}: downloaded, but not filed": "{}: gedownload, maar niet opgeborgen", "Trying again.": "Er wordt opnieuw geprobeerd.",
+  "{} gives a warning": "{} geeft een waarschuwing", "{} doesn't answer": "{} antwoordt niet",
+  "{} series or films have a warning": "Bij {} series of films staat een waarschuwing", "Show them": "Bekijken",
+  "1 double episode file can go to the bin": "1 dubbel afleveringsbestand kan naar de prullenbak", "{} double episode files can go to the bin": "{} dubbele afleveringsbestanden kunnen naar de prullenbak",
+  "Check the names first, then move them there.": "Controleer eerst de namen en verplaats ze dan.",
+  "Alerts": "Meldingen op je telefoon", "Alert me when downloading stands still": "Waarschuw me als downloaden stilstaat",
+  "You get alerts on your phone.": "Je krijgt meldingen op je telefoon.", "No more alerts on your phone.": "Geen meldingen meer op je telefoon.",
+  "A full disk, a folder that can't be reached, a VPN without connection or no working Usenet provider. Needs version 1.7 of the app.": "Een volle schijf, een onbereikbare map, een VPN zonder verbinding of geen werkende Usenet-provider. Hiervoor is versie 1.7 van de app nodig.",
+  "No phone gets these alerts yet. Make your own account admin under Requests, Friends, Edit. With several admins, they go to the first one.": "Nog geen telefoon krijgt deze meldingen. Maak je eigen account beheerder onder Aanvragen, Vrienden, Wijzigen. Bij meer beheerders gaan ze naar de eerste.",
+  "No phone gets these alerts yet: {} isn't logged in on the app.": "Nog geen telefoon krijgt deze meldingen: {} is niet ingelogd in de app.",
+  "They go to the phone of {}.": "Ze gaan naar de telefoon van {}.",
 };
 
 // What the server says, matched in S of words.js. Change a sentence there and this one has to follow; tests/test_language.py finds what is missing.

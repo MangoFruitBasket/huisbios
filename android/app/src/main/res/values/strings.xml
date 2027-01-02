@@ -6,6 +6,14 @@
     <string name="away">The admin part works at home or with Tailscale on.</string>
     <string name="admin_gone">Admin part closed: no connection to home any more.</string>
     <string name="channel">Requests</string>
+    <string name="channel_server">Server</string>
+    <string name="alert_head">Downloading stands still</string>
+    <string name="alert_disk">The disk is full or can\'t be written to.</string>
+    <string name="alert_folder">The series or films folder can\'t be reached.</string>
+    <string name="alert_vpn">The VPN gets no connection, so torrents wait.</string>
+    <string name="alert_usenet">No Usenet provider works, so NZB downloads wait.</string>
+    <string name="alert_other_head">Thuisbios needs you</string>
+    <string name="alert_other">Open the inbox to see what is wrong.</string>
     <string name="accepted">Your request was accepted</string>
     <string name="declined">Your request was declined</string>
     <string name="ready">Ready to watch</string>

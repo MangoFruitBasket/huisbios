@@ -231,6 +231,22 @@ def run(folder):
         other.execute("UPDATE settings SET value=? WHERE key='home_key'", (key,))
     until("the admin part is back", on_admin)
 
+    # something stands still: the owner's phone hears it, and a tap opens the inbox. No source makes or solves this line.
+    with other:
+        other.execute("INSERT INTO notices (key,source,what,data,since,shown) VALUES ('test','test','vpn',?,?,?)",
+                      (json.dumps({"facts": {"message": ""}, "parts": []}), time.time(), time.time()))
+    until("notification: downloading stands still", notified("Downloading stands still"), 150)
+    shell("cmd statusbar expand-notifications")
+    time.sleep(2)
+    shot("11-alert")
+    shell("cmd statusbar collapse")
+    shell(f"{start} --ez admin true --es part '#inbox'")
+    until("the alert opens the inbox", lambda: js(28700, "location.hash === '#inbox'") and on_admin())
+    until("with the line on it", lambda: js(28700, "!!document.querySelector('.list li.urgent')"))
+    shot("12-inbox")
+    with other:
+        other.execute("DELETE FROM notices WHERE key='test'")
+
     # tapping the notification about a new request
     shell(f"{start} --ez admin true")
     until("it opens the requests in the admin part", lambda: js(28700, "location.hash === '#requests'") and on_admin())

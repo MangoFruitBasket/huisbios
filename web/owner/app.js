@@ -9,7 +9,7 @@ const STATE = { available: T("Complete"), partial: T("Partly there"), downloadin
 const SCOPE = { all: T("All seasons"), first: T("First season"), last: T("Latest season"), future: T("Only new episodes") };
 const PAGES = { home: T("Home"), library: T("Library"), missing: T("Missing"), downloads: T("Downloads"), subtitles: T("Subtitles"), requests: T("Requests"), indexers: T("Indexers"), settings: T("Settings") };
 const BELOW = { torrents: T("Torrents"), nzb: T("NZB"), history: T("History") };          // pages under Downloads: in the menu on a computer, buttons at the top on a phone
-const TITLES = { ...PAGES, ...BELOW, series: T("Series without Sonarr"), films: T("Films without Radarr") };
+const TITLES = { ...PAGES, ...BELOW, series: T("Series without Sonarr"), films: T("Films without Radarr"), inbox: T("Inbox") };
 const START = { digital: T("From digital release"), cinema: T("From cinema release"), now: T("Right away") };
 const EDITION = { "": T("No preference"), extended: T("Extended version"), director: T("Director's cut"), imax: "IMAX", theatrical: T("Normal cinema version") };
 const FILM_DATE = { cinema: T("In cinemas"), digital: T("Digital release"), disc: T("Disc release") };
@@ -31,7 +31,7 @@ const SETTINGS = {
 };
 const NZB = { torrent: T("Torrents"), usenet: T("NZB") };
 const EXTRA = ["missing", "indexers", "settings"];      // behind More on a phone
-let me, turn = 0, poll, libKind = "series", drawn = null;
+let me, turn = 0, poll, ringing, libKind = "series", drawn = null;
 
 const size = b => { if (!b) return "0 GB"; const u = ["B", "KB", "MB", "GB", "TB"]; const i = Math.min(4, Math.floor(Math.log(b) / Math.log(1024))); return `${(b / 1024 ** i).toFixed(i > 2 && b / 1024 ** i < 100 ? 1 : 0)} ${u[i]}`; };
 const pace = b => b >= 1 ? `${size(b)}/s` : "0 MB/s";
@@ -53,7 +53,7 @@ const sure = (title, text, label, work) => {
 };
 
 async function start() {
-  clearInterval(poll); sources = null; browser = {};
+  clearInterval(poll); clearInterval(ringing); sources = null; browser = {};
   try { me = await api("GET", "state"); } catch (e) { return root.replaceChildren(h("main.gate", {}, h("p", {}, e.message))); }
   document.title = me.name;
   if (me.user) { await follow(me); frame(); show(); } else gate();
@@ -81,6 +81,7 @@ function frame() {
     onclick: () => seek(), oninput: () => { const q = input.value; input.value = ""; seek(q); } });
   root.replaceChildren(h("header.mast", {}, logo(me.name),
     h("form.top", { role: "search", onsubmit: e => { e.preventDefault(); seek(); } }, input),
+    bell(),
     h("button.plain", { onclick: async () => { await leave(); } }, T("Log out"))),
   h(".frame", {},
     h("aside.side", {},
@@ -94,6 +95,15 @@ function frame() {
       h("main", { id: "main", oninput: e => e.target.form?.setAttribute("data-touched", ""), onsubmit: e => e.target.removeAttribute("data-touched") }))));
   drawn = null;
   lights();
+  // the number on the bell stays right on every page
+  clearInterval(ringing);
+  ringing = setInterval(() => { if (!document.hidden) count(); }, 30000);
+}
+// Opens the inbox. Its number is how many things are open.
+function bell() {
+  const a = h("a.bell", { href: "#inbox", "aria-label": T("Inbox"), title: T("Inbox") });
+  a.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 0 1 12 0c0 6.500 2.500 8 2.500 8h-17s2.500-1.500 2.500-8M10 20.500a2.100 2.100 0 0 0 4 0"/></svg>';
+  return a;
 }
 // On a phone, a light in the menu shows that something is being downloaded or gets subtitles
 let looking;
@@ -216,9 +226,52 @@ async function about(t) {
   }
 }
 async function count() {
-  const { n } = await api("GET", "pending").catch(() => ({ n: 0 }));
-  const a = $('nav a[href="#requests"]'); if (!a) return;
-  a.querySelector(".count")?.remove(); if (n) a.append(h("span.count", { "aria-label": T`${n} waiting` }, n));
+  const { n, inbox, urgent } = await api("GET", "pending").catch(() => ({}));
+  if (n === undefined) return;          // the next time then
+  const badge = (a, n, label, kind = "") => { if (!a) return; a.querySelector(".count")?.remove(); if (n) a.append(h("span.count", { class: kind, "aria-label": label }, n)); };
+  badge($('nav a[href="#requests"]'), n, T`${n} waiting`);
+  badge($(".bell"), inbox, T`${inbox} open`, urgent ? "urgent" : "");
+}
+// Everything that needs you in one list. The server keeps the lines, here they get their words and buttons.
+const go = (to, label) => h("button", { onclick: () => { location.hash = to; } }, label);
+const open = x => h("button", { onclick: () => title(x.kind, x.title_id) }, T("Open"));
+const LINES = {
+  disk: () => [T("The disk is full"), [T("NZB downloads wait until there is room again.")], [go("nzb", T("Open NZB")), go("settings/bin", T("Open Bin"))]],
+  write: x => [T("Downloads can't be written to"), [S(x.problem)], [go("nzb", T("Open NZB"))]],
+  folder: x => [x.kind === "film" ? T("The films folder can't be reached") : T("The series folder can't be reached"), [S(x.problem)], [go("settings/" + (x.kind === "film" ? "films" : "series"), T("Open Settings"))]],
+  setup: x => [x.kind === "film" ? TITLES.films : TITLES.series, [S(x.problem)], [go("settings/" + (x.kind === "film" ? "films" : "series"), T("Open Settings"))]],
+  vpn: x => [T("The VPN gets no connection, so torrents wait"), [x.message && S(x.message)], [go("torrents", T("Open Torrents"))]],
+  usenet: x => [T("No Usenet provider works, so NZB downloads wait"), x.problems.map(p => S(p)), [go("settings/usenet", T("Open Settings"))]],
+  provider: x => [T`Problem with ${x.host}`, [S(x.problem)], [go("settings/usenet", T("Open Settings"))]],
+  filed: x => [T`${x.title}: downloaded, but not filed`, [x.release, h("span.bad", {}, S(x.problem))], [
+    h("button", { onclick: act(async () => { await api("POST", `${x.kind === "film" ? "films" : "series"}/stuck/${x.id}`); show(); }, T("Trying again.")) }, T("Try again")), open(x)]],
+  app: x => [x.warnings ? T`${x.name} gives a warning` : T`${x.name} doesn't answer`, x.warnings ? x.warnings.map(w => S(w)) : [S(x.problem)], [go("settings/apps", T("Open Settings"))]],
+  warning: x => [x.title, [S(x.problem)], [open(x)]],
+  warnings: x => [T`${x.items.length} series or films have a warning`, [h("details", {}, h("summary", {}, T("Show them")), h("ul.list", {}, x.items.map(w => h("li", {}, h(".grow", {}, h("strong", {}, w.title), h("p.small.dim", {}, S(w.problem))), open(w)))))], []],
+  doubles: x => [x.n === 1 ? T("1 double episode file can go to the bin") : T`${x.n} double episode files can go to the bin`, [T("Check the names first, then move them there.")], [go("settings/series", T("Show them"))]],
+};
+function inboxLine(x) {
+  // a suggestion brings its own words and two answers
+  const [head, text, buttons] = LINES[x.what]?.(x) ?? [x.title, [x.text], (x.actions ?? []).map((a, i) => h("button", { class: i ? "" : "main", onclick: act(async () => { await api("POST", a.path, a.body); show(); }) }, a.label))];
+  const hide = x.group !== "urgent" && h("button.plain", { onclick: act(async () => { await api("POST", "inbox/hide", { key: x.key }); show(); }, T("Hidden. It comes back when something changes.")) }, T("Hide"));
+  return h("li", { class: x.group }, h(".grow", {}, h("strong", {}, head), text.filter(Boolean).map(t => t instanceof Node && t.tagName === "DETAILS" ? t : h("p.small", {}, t)),
+    h("p.dim.small.num", {}, T`Since ${moment(x.since)}`)), h(".row", {}, buttons, hide));
+}
+async function inbox() {
+  const [{ lines }, reqs, over] = await Promise.all([api("GET", "inbox"), api("GET", "requests"), api("GET", "finished")]);
+  count();
+  const waiting = reqs.filter(r => r.status === "pending"), of = group => lines.filter(x => x.group === group);
+  const urgent = of("urgent"), ideas = of("suggestions");
+  let needs = of("needs");
+  const warned = needs.filter(x => x.what === "warning");
+  if (warned.length > 3) needs = [...needs.filter(x => x.what !== "warning"), { key: "warnings", what: "warnings", group: "needs", since: warned[0].since, items: warned }];
+  const group = (name, ...content) => h("section", {}, h("h2", {}, name), content);
+  return [h("h1", {}, T("Inbox")),
+    urgent.length > 0 && group(T("Urgent"), h("ul.list", {}, urgent.map(inboxLine))),
+    (waiting.length || over.length || needs.length) > 0 && group(T("Needs you"), waiting.length > 0 && h(".stack", {}, waiting.map(ticket)),
+      (over.length || needs.length) > 0 && h("ul.list", {}, over.map(finishedRow), needs.map(inboxLine))),
+    ideas.length > 0 && group(T("Suggestions"), h("ul.list", {}, ideas.map(inboxLine))),
+    !(urgent.length || waiting.length || over.length || needs.length || ideas.length) && h("section.empty", {}, h("h2", {}, T("Nothing needs you.")), h("p", {}, T("Problems and new requests show up here, and go by themselves once they are solved.")))];
 }
 // The same page again, after doing something on it, stays as it is until the new one is there: also how far you had scrolled
 async function show(anew = false) {
@@ -229,7 +282,7 @@ async function show(anew = false) {
   clearInterval(poll);
   const mine = ++turn, [page, arg] = (location.hash.slice(1) || "home").split("/");
   const here = page === "indexers" ? "#indexers/" + (NZB[arg] ? arg : "torrent") : page === "series" || page === "films" ? "#settings" : "#" + page;
-  for (const a of document.querySelectorAll("nav a")) a.hash === here ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
+  for (const a of document.querySelectorAll("nav a, a.bell")) a.hash === here ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
   $('.side a[href="#downloads"]').classList.toggle("within", page in BELOW);
   $(".side nav").classList.remove("open"); $(".more").setAttribute("aria-expanded", "false"); $(".more").classList.toggle("chosen", EXTRA.includes(here.slice(1).split("/")[0]));
   count();
@@ -250,17 +303,17 @@ async function show(anew = false) {
   $("#main").inert = same;                        // no second press on what is about to change
   await fresh(true);
   if (mine === turn && $("#main")) $("#main").inert = false;
-  const every = { home: 15000, downloads: 4000, torrents: 3000, nzb: 2000, series: 4000, films: 4000, requests: 30000 }[arg === "move" ? "" : page];          // the page to move titles keeps what you ticked
+  const every = { home: 15000, inbox: 15000, downloads: 4000, torrents: 3000, nzb: 2000, series: 4000, films: 4000, requests: 30000 }[arg === "move" ? "" : page];          // the page to move titles keeps what you ticked
   if (every && mine === turn) poll = setInterval(() => { if (!document.hidden) { fresh(false); if (page !== "downloads") count(); } }, every);
 }
 
 const views = {
   async home() {
-    const [o, reqs] = await Promise.all([api("GET", "overview"), api("GET", "requests")]);
+    const [o, reqs, open] = await Promise.all([api("GET", "overview"), api("GET", "requests"), api("GET", "pending")]);
     if (!o.connected.length) return [h("h1", {}, T("Home")), h("section.empty", {}, h("h2", {}, T("Connect your apps")), h("p", {}, T("Add Sonarr, Radarr, Prowlarr, NZBGet and Bazarr. You need their address and API key.")),
       h("button.main", { onclick: () => location.hash = "settings/apps" }, T("Open Settings")))];
     const waiting = reqs.filter(r => r.status === "pending"), s = o.downloads.status;
-    const active = o.downloads.rows.filter(r => r.state !== "queued").slice(0, 4), troubles = o.health.filter(x => !x.ok || x.data.warnings.length);
+    const active = o.downloads.rows.filter(r => r.state !== "queued").slice(0, 4);
     return [h("h1", {}, T("This week")),
       h("section", {}, programme(o.calendar)),
       waiting.length > 0 && h("section", {}, h("h2", {}, T`${one(waiting.length, "request")} waiting`), h(".stack", {}, waiting.slice(0, 3).map(ticket)), waiting.length > 3 && h("p", {}, h("a", { href: "#requests" }, T("See all requests")))),
@@ -270,9 +323,10 @@ const views = {
         h("section", {}, h("h2", {}, T("Server")),
           h("ul.list", {}, Object.entries(o.libraries).filter(([, v]) => v).map(([k, v]) => h("li", {}, h("span.grow", {}, `${v.count} ${k === "film" ? T("films") : T("series|many")}`), h("span.num.dim", {}, size(v.size)))),
             s && h("li", {}, h("span.grow", {}, T("Free for downloads")), h("span.num.dim", {}, size(s.free))),
-            troubles.map(x => h("li", {}, h(".grow", {}, h("strong.bad", {}, x.name), x.ok ? x.data.warnings.map(w => h("p.small", {}, S(w))) : h("p.small", {}, S(x.error))))),
-            !troubles.length && h("li.good", {}, T("All connected apps are healthy.")))))];
+            h("li", {}, open.inbox ? h("a.grow", { href: "#inbox", class: open.urgent ? "bad" : "" }, open.inbox === 1 ? T("1 thing needs you") : T`${open.inbox} things need you`)
+              : h("span.grow.good", {}, T("Nothing needs you."))))))];
   },
+  inbox,
   async library(kind) {
     if (KIND[kind]) libKind = kind;
     const all = await api("GET", "library/" + libKind);
@@ -1556,7 +1610,16 @@ function adminPart(f) {
   return h("section.stack", {}, h("h2", {}, T("Admin part in the Android app")), h("p.dim", {}, T("The app shows it only when it can reach one of these addresses, so at home or over your VPN. Who may see it is under Requests, Friends, Edit.")),
     h("form.row", { onsubmit: async e => { e.preventDefault(); try { await api("PUT", "friends/admin", { urls: [home.value, away.value] }); toast(T("Addresses saved.")); show(); } catch (x) { lost(x); } } },
       h("label.grow", {}, T("Address at home"), home), h("label.grow", {}, T("Tailscale address (optional)"), away), h("button", {}, T("Save addresses"))),
-    !near && h("p.small", {}, T("Not saved yet.")), appUpdates(f.app));
+    !near && h("p.small", {}, T("Not saved yet.")), appUpdates(f.app), alerts(f.alerts));
+}
+// What stands still also goes to the phone of the owner
+function alerts(a) {
+  return h(".stack", {}, h("h3", {}, T("Alerts")),
+    h("label.tick", {}, h("input", { type: "checkbox", checked: a.on, onchange: async e => { const on = e.target.checked; try { await api("PUT", "alerts", { on }); toast(on ? T("You get alerts on your phone.") : T("No more alerts on your phone.")); } catch (x) { lost(x); e.target.checked = !on; } } }), T("Alert me when downloading stands still")),
+    h("p.dim.small", {}, T("A full disk, a folder that can't be reached, a VPN without connection or no working Usenet provider. Needs version 1.7 of the app.")),
+    !a.to ? h("p.note", {}, T("No phone gets these alerts yet. Make your own account admin under Requests, Friends, Edit. With several admins, they go to the first one."))
+      : !a.phone ? h("p.note", {}, T`No phone gets these alerts yet: ${a.to} isn't logged in on the app.`)
+      : h("p.small", {}, T`They go to the phone of ${a.to}.`));
 }
 function friend(p) {
   const put = (body, text) => act(async () => { await api("PUT", "friends/" + p.id, body); show(); }, text);

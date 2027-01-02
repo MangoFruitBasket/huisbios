@@ -21,6 +21,7 @@ from .diary import about, measure, note, scrub, secrets_of
 from .films import choose as film_choose
 from .films.engine import FIRST
 from .hub import KINDS, Hub, outcome
+from .inbox import Inbox
 from .players import Players
 from .popular import Popular
 from .push import Push, private
@@ -89,6 +90,10 @@ class Add(BaseModel):
 class Move(BaseModel):
     refs: list[Annotated[str, Field(pattern=r"^(tvdb|tmdb):[1-9]\d{0,9}$")]] = Field(min_length=1, max_length=10_000)
     action: Literal["over", "back", "keep", "drop"] = "over"
+
+
+class Hidden(BaseModel):
+    key: str = Field(max_length=300)
 
 
 class Finished(BaseModel):
@@ -379,7 +384,7 @@ def clean_url(url: str) -> str:
     return url
 
 
-def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser, usenet: Usenet, home: HomeAddress, push: Push, players: Players, subtitles: Subtitles, routine: Routine, week: WeekLink, stats: Stats, popular: Popular, viewing: Viewing):
+def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser, usenet: Usenet, home: HomeAddress, push: Push, players: Players, subtitles: Subtitles, routine: Routine, week: WeekLink, stats: Stats, popular: Popular, viewing: Viewing, inbox: Inbox):
     testing = asyncio.Lock()
     asked: set[asyncio.Task] = set()            # work that goes on after the answer
     app = base_app("owner")
@@ -445,8 +450,25 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
 
     @app.get("/api/pending", dependencies=[me])
     async def pending():
-        """The number on Requests: what waits for your answer, new requests and finished titles."""
-        return {"n": store.one("SELECT COUNT(*) n FROM requests WHERE status='pending'")["n"] + len(await requests.done_titles())}
+        """n: the number on Requests, what waits for your answer. inbox: the number on the bell, which has those too."""
+        n = store.one("SELECT COUNT(*) n FROM requests WHERE status='pending'")["n"] + len(await requests.done_titles())
+        other = inbox.count()
+        return {"n": n, "inbox": n + other["n"], "urgent": other["urgent"]}
+
+    # the inbox
+    @app.get("/api/inbox", dependencies=[me])
+    async def in_inbox():
+        await inbox.look()
+        return {"lines": inbox.lines()}
+
+    @app.post("/api/inbox/hide", dependencies=[me])
+    async def hide_line(body: Hidden):
+        inbox.hide([x["key"] for x in inbox.lines() if x["what"] == "warning"] if body.key == "warnings" else [body.key])
+
+    @app.put("/api/alerts", dependencies=[me])
+    async def switch_alerts(body: Switch):
+        store.put("alerts", body.on)
+        note("alerts on the phone: on" if body.on else "alerts on the phone: off")
 
     @app.get("/api/activity", dependencies=[me])
     async def activity():
@@ -978,6 +1000,11 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
     async def decline(id: int, body: Decline):
         requests.decline(id, body.reason.strip())
 
+    def alerts() -> dict:
+        """Where the alerts about the server go."""
+        one = push.main_admin()
+        return {"on": store.get("alerts", True), "to": one and store.one("SELECT name FROM users WHERE id=?", one)["name"], "phone": bool(push.own_phones())}
+
     @app.get("/api/friends", dependencies=[me])
     async def friends():
         store.run("DELETE FROM invites WHERE expires<?", time.time())
@@ -985,7 +1012,8 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         return {"people": [p | {"used": requests.used(p["id"])} for p in people],
                 "invites": store.all("SELECT * FROM invites ORDER BY expires DESC"),
                 "url": store.get("friends_url", ""), "admin_addresses": store.get("admin_addresses", []),
-                "app": {"there": push.app.there(), "version": (push.app.about() or {}).get("name")}}
+                "app": {"there": push.app.there(), "version": (push.app.about() or {}).get("name")},
+                "alerts": alerts()}
 
     @app.post("/api/friends/invite", dependencies=[me])
     async def invite(body: Invite):
@@ -1340,6 +1368,7 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         finally:
             await trial.close()
         await hub.reconnect(role, config)
+        inbox.again()
         return {"version": version}
 
     @app.put("/api/connections/{role}/quiet", dependencies=[me])
@@ -1347,11 +1376,13 @@ def build(store: Store, hub: Hub, requests: Requests, vpn: Vpn, browser: Browser
         if role not in KINDS or not hub.config(role):
             raise HTTPException(404, "Unknown app.")
         hub.hush(role, body.on)
+        inbox.again()
         note("connected apps: no warning when it is off" if body.on else "connected apps: warning again when it is off", role=role)
 
     @app.delete("/api/connections/{role}", dependencies=[me])
     async def disconnect(role: str):
         if role in ENGINES:
             await hub.reconnect(role, None)
+            inbox.again()
 
     return app

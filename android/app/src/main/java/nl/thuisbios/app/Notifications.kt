@@ -29,6 +29,7 @@ class Notifications : PushService() {
     override fun onMessage(message: PushMessage, instance: String) {
         if (!message.decrypted) return
         val m = try { JSONObject(message.content.decodeToString()) } catch (e: Exception) { return }
+        if (m.optString("what") == "alert") return alert(this, m.optString("code"))
         show(this, m.optString("what"), m.optString("title"), m.optString("who"), m.optString("reason"), m.optInt("id"),
             m.optJSONArray("seasons")?.let { a -> List(a.length()) { a.getInt(it) } }.orEmpty())
     }
@@ -38,10 +39,39 @@ class Notifications : PushService() {
 
     companion object {
         const val ADMIN = "admin"
+        const val PART = "part"         // which page of the admin part a tap opens
         private const val CHANNEL = "requests"
+        private const val SERVER = "server"
 
-        fun prepare(c: Context) = c.getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL, Home.local(c).getString(R.string.channel), NotificationManager.IMPORTANCE_DEFAULT))
+        fun prepare(c: Context) {
+            val local = Home.local(c)
+            val manager = c.getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(NotificationChannel(CHANNEL, local.getString(R.string.channel), NotificationManager.IMPORTANCE_DEFAULT))
+            // a channel of its own, so Android lets you set the alerts about the server apart from the requests
+            manager.createNotificationChannel(NotificationChannel(SERVER, local.getString(R.string.channel_server), NotificationManager.IMPORTANCE_HIGH))
+        }
+
+        /** Something stands still at home. A code this version doesn't know gets a general text. */
+        fun alert(service: Context, code: String) {
+            val c = Home.local(service)
+            val known = when (code) {
+                "disk" -> R.string.alert_disk
+                "folder" -> R.string.alert_folder
+                "vpn" -> R.string.alert_vpn
+                "usenet" -> R.string.alert_usenet
+                else -> null
+            }
+            val head = c.getString(if (known == null) R.string.alert_other_head else R.string.alert_head)
+            val text = c.getString(known ?: R.string.alert_other)
+            prepare(service)
+            // the action keeps this tap apart from those of the requests
+            val open = Intent(service, MainActivity::class.java).setAction("alert.$code").putExtra(ADMIN, true).putExtra(PART, "#inbox")
+            service.getSystemService(NotificationManager::class.java).notify("alert.$code", 0, Notification.Builder(service, SERVER)
+                .setSmallIcon(R.drawable.note).setColor(c.getColor(R.color.ticket)).setContentTitle(head).setContentText(text)
+                .setStyle(Notification.BigTextStyle().bigText(text)).setAutoCancel(true)
+                .setContentIntent(PendingIntent.getActivity(service, 0, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+                .build())
+        }
 
         fun show(service: Context, what: String, title: String, who: String, reason: String, id: Int, seasons: List<Int>) {
             val c = Home.local(service)
